@@ -7,7 +7,7 @@
  *      checks_YYYYMM   例行工作打勾紀錄，一個期間一筆（id 例如 d-2026-11-24、w-2026-W48、m-2026-11），依「日期」（date）的年月分檔
  *      slots           面試時段（線上應徵表單用）
  *      jobs            職缺條件（面試時對照；管理頁編輯）
- *      manual          工作清冊：雲端後端從「HR工作清冊」試算表整理的，只能讀
+ *      manual          工作手冊：原本由雲端後端從「HR工作清冊」試算表整理（只能讀），搬到看板後在看板編輯
  *      outbox          104 寄件匣：看板排入的邀約／感謝函／訊息，104 自動送出程式送出後回報狀態
  *      tpl             訊息範本與邀約預設值（_cfg）
  *      recruit         招募進度：雲端後端從「履歷篩選」試算表整理的，只能讀（READONLY，裝置不上傳也不重建）
@@ -30,7 +30,7 @@
   var LABELS = { hires: '人事資料', routines: '例行工作項目', checks: '例行工作打勾', slots: '面試時段', recruit: '招募進度', jobs: '職缺條件', manual: '工作清冊', outbox: '104 寄件匣', tpl: '訊息範本', chat: '104 聊聊', staff: '員工名單', depts: '部門班表連結', sched: '班表', events: '行事曆事項' };
   var MONTHLY = ['checks', 'sched'];   // 依日期年月分檔的種類（資料要有 date 欄位）
   var KEY_RE = /^(hires|routines|slots|recruit|jobs|manual|outbox|tpl|chat|staff|depts|events|(checks|sched)_\d{6})$/;
-  var READONLY = ['recruit', 'manual', 'chat'];   // 雲端後端寫的類別：只下載
+  var READONLY = ['recruit', 'chat'];   // 雲端後端寫的類別：只下載（manual 搬到看板後由看板編輯，2026-11-30 拿掉）
 
   var parts = Object.create(null);   // 類別 -> JSON 字串（目前本機值，陣列）
   var bases = Object.create(null);   // 類別 -> 上次與雲端一致時的 JSON 字串（僅本機有未上傳修改時保存）

@@ -19,7 +19,8 @@
  *             另外 freq: 'sheetcfg' 的紀錄 { id: 'mncfg-工作清冊 id', ref: 工作清冊 id, day } 是看板替工作清冊項目設的最後完成日（試算表不動）
  *   checks    { id: d-YYYY-MM-DD | w-YYYY-Www | m-YYYY-MM | y-YYYY, date: 期間第一天, freq, done: { 項目 id（每年是 id@起始月）: { at, by } } }
  *   jobs      { id, title, keys: 應徵職位關鍵字（逗號分開）, text: 條件（# 段落、- 條件）, order }（職缺條件，管理頁編輯）；hires.crit = { job, ok: [已勾條件的 key] }
- *   manual    （只能讀，雲端後端從「HR工作清冊」試算表寫）{ id, sec, kind: daily|weekly|monthly|yearly|adhoc|project, weekday, day, months, title, owner, parts:[說明、程序、參考…], dues:[到期提醒] }
+ *   manual    （搬到看板前：只能讀，雲端後端從「HR工作清冊」試算表寫；_meta.local 有時間＝已搬到看板，在「工作手冊」頁新增、修改、刪除，
+ *              週期性和到期提醒由 js/manual-parse.js 依文字算）{ id, sec, kind: daily|weekly|monthly|yearly|adhoc|project, weekday, day, months, title, owner, parts:[說明、程序、參考…], dues:[到期提醒] }
  *             例行工作清單＝清冊項目（rtItems 的 sheet: true）＋ routines；「工作手冊」頁（#manual）列出全部；總覽提醒 dues。
  *   events    { id, date, time, title, note, createdAt, createdBy, updatedAt, updatedBy }（行事曆上自己新增的事項；要有人事資料編輯權限才能新增、修改、刪除）
  *   recruit   （只能讀，雲端後端寫）{ id, src: screen 篩選名單 | invite 面試邀約 | result 面試結果追蹤 | meta, name, job, ... }
@@ -165,7 +166,7 @@ const S = {
   openId:null, creating:false, confirm:null, uploading:{}, pendingSlot:null, showId:false,
   rtEdit:{}, rtConfirm:null, imp:null,
   batch:false, sel:new Set(), batchConfirm:false, batchDate:'', jobs:[],
-  mnQ:'', mnOpen:new Set(), mnFocus:'', rtMn:new Set(),
+  mnQ:'', mnOpen:new Set(), mnFocus:'', rtMn:new Set(), mnEdit:null, mnErr:'',   // 工作手冊：正在新增／修改的項目（{id, d: 草稿}）
   calMonth:'', calSel:'', calOff:new Set(), calEdit:null, calErr:'',   // 行事曆：顯示的月份、選的日期、關掉的類別、正在新增／修改的事項
   outbox:[], tpl:[], cfg:{company:'起士公爵', place:'', contactName:'', contactPhone:'', replyDays:3},
   chat:{unread:0, total:0, items:[]}, chatAll:false
@@ -911,8 +912,17 @@ function buildManual(){
   const all = ST.list('manual').filter(r => r && typeof r === 'object' && r.id != null);
   const m = all.find(r => r.id === '_meta');
   M.meta = m ? {sheet: typeof m.sheet === 'string' ? m.sheet : ''} : null;
-  M.items = all.filter(r => r.id !== '_meta' && typeof r.title === 'string' && r.title.trim()).map(cleanManual);
+  M.local = m && Number(m.local) > 0 ? {at:Number(m.local), by:typeof m.localBy === 'string' ? m.localBy : '', from:typeof m.from === 'string' ? m.from : 'HR工作清冊'} : null;
+  const rows = all.filter(r => r.id !== '_meta' && typeof r.title === 'string' && r.title.trim());
+  M.items = (M.local && window.HRManualParse ? rows.map(r => Object.assign({}, r, mnDerive(r))) : rows).map(cleanManual);
   M.byId = new Map(M.items.map(i => [i.id, i]));
+}
+/** 搬到看板後：依週期性和說明文字算出 kind、weekday、day、months、dues（規則和雲端後端相同，見 js/manual-parse.js） */
+function mnDerive(r){
+  const P = window.HRManualParse, sec = r.sec === 'project' ? 'project' : 'routine';
+  const f = Object.assign({weekday:-1, day:0, months:[]}, P.freq(sec, r.freqRaw || ''));
+  const parts = Array.isArray(r.parts) ? r.parts.map(obj) : [];
+  return Object.assign(f, {dues:P.dues({title:String(r.title || ''), parts, kind:f.kind, months:f.months, day:f.day})});
 }
 const WD7 = '日一二三四五六';
 function mnDue(i){
@@ -929,7 +939,7 @@ function mnRoutineItems(freq){
       ...(freq === 'yearly' ? {ck:`${i.id}@${runStart(i.months, month)}`} : {})}));
 }
 /** 工作清冊項目的最後完成日：看板設的優先，沒有就用週期性寫的「每月幾號」 */
-const mnDay = i => S.rtCfg.get(i.id) || (i.kind === 'monthly' ? i.day : 0);
+const mnDay = i => (!M.local && S.rtCfg.get(i.id)) || (i.kind === 'monthly' ? i.day : 0);   // 搬到看板後，日期直接在工作手冊的週期性改
 /** 最後完成日在 ym 這個月的哪一天：每月 → 那個月的 N 號；每年 → 連續月份的最後一個月的 N 號（不是就回傳 ''） */
 function rtDueIn(x, ym){
   if (!x.day) return '';
@@ -1009,7 +1019,7 @@ function mnDetailHTML(i){
     return body ? `<div class="mn-part">${multi ? `<b class="mn-pn">${n + 1}</b>` : ''}<div>${body}</div></div>` : '';
   }).join('');
   const meta = [i.owner && `建議執行人：${i.owner}`, i.taught && `教學：${i.taught}`, i.duration && `時間：${i.duration}`].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join('');
-  return `${meta ? `<div class="mn-meta">${meta}</div>` : ''}${parts || '<p class="muted">工作清冊裡沒有寫說明。</p>'}`;
+  return `${meta ? `<div class="mn-meta">${meta}</div>` : ''}${parts || '<p class="muted">還沒有寫說明。</p>'}`;
 }
 
 /* ================= 職缺條件（面試時對照；資料類別 jobs，管理頁編輯） ================= */
@@ -2016,6 +2026,7 @@ function rtItemHTML(r, st){
 }
 function rtEditRow(r){
   const md2 = r.freq === 'monthly' || r.freq === 'yearly';
+  if (r.sheet && M.local) return `<div class="rt-edit locked"><span class="t">${esc(r.title)}</span><button class="btn sm ghost" type="button" data-mn-go2="${esc(r.id)}">到工作手冊改</button></div>`;
   if (r.sheet) {
     const id = esc(r.id), own = S.rtCfg.get(r.id) || '';
     return `<div class="rt-edit locked${md2 ? ' d' : ''}"><span class="t">${esc(r.title)}</span>${md2 ? `<input class="inp dd" type="number" min="1" max="31" inputmode="numeric" id="rt-dd-${id}" data-rt-cfg="${id}" value="${own}" placeholder="${r.sheetDay || '幾號'}" aria-label="${esc(r.title)} 的最後完成日（幾號）">` : ''}<span class="muted">工作清冊</span></div>`;
@@ -2039,7 +2050,7 @@ function rtColHTML(f){
       ${y ? '<input class="inp mo" id="rt-newmo-yearly" maxlength="40" placeholder="幾月" aria-label="哪幾個月（例：3 或 2,5,8,11）">' : ''}
       ${md2 ? `<input class="inp dd" type="number" min="1" max="31" inputmode="numeric" id="rt-newday-${f.key}" placeholder="幾號" aria-label="最後完成日（幾號，可不填）">` : ''}
       <input class="inp due" id="rt-newdue-${f.key}" maxlength="40" placeholder="備註（選填）" aria-label="備註"><button class="btn sm primary" type="submit">新增</button></form>
-      ${md2 ? `<p class="rt-hint">${y ? '每年的項目只在填的月份出現在清單上；連續的月份（例如 11,12）算同一次，打一次勾就好。' : ''}「幾號」是最後完成日，清單依日期排序，快到（3 天內）或過了還沒打勾會出現在總覽「需要處理」。工作清冊的項目也可以在這裡設最後完成日（試算表不會改）。</p>` : ''}`;
+      ${md2 ? `<p class="rt-hint">${y ? '每年的項目只在填的月份出現在清單上；連續的月份（例如 11,12）算同一次，打一次勾就好。' : ''}「幾號」是最後完成日，清單依日期排序，快到（3 天內）或過了還沒打勾會出現在總覽「需要處理」。${M.local ? '工作手冊的項目要改日期，到工作手冊把週期性改成像「每月5號」這樣。' : '工作清冊的項目也可以在這裡設最後完成日（試算表不會改）。'}</p>` : ''}`;
   else if (!items.length) list = `<p class="rt-empty">${f.empty}${manage ? '，按「編輯」新增項目。' : '。'}</p>`;
   else list = `<ul class="rt-list">${items.map(r => rtItemHTML(r, done[ckOf(r)])).join('')}</ul>`;
   if (y && !editing && S.loaded) { const nx = rtYearNext(); if (nx) list += `<p class="rt-next">下一批：${nx.m} 月・${esc(nx.ts.slice(0, 4).join('、'))}${nx.ts.length > 4 ? ` 等 ${nx.ts.length} 項` : ''}</p>`; }
@@ -2072,14 +2083,90 @@ function mnCardHTML(i){
   const chips = [i.freqRaw && chip(i.freqRaw), i.owner && chip(i.owner), i.duration && chip(i.duration)]
     .concat(i.dues.map(d => { const x = dueNext(d, t), n = dayDiff(t, x), lb = d.label || '到期'; return chip(d.type === 'date' && /\d/.test(lb) ? lb : `${lb}・${md(x)}`, isFinite(n) && n <= d.lead && n >= -dueGrace(d) ? 'warn' : ''); }))
     .filter(Boolean).join('');
-  return `<details class="mn-item" id="mn-${esc(i.id)}" data-mn="${esc(i.id)}"${S.mnOpen.has(i.id) ? ' open' : ''}><summary><span class="mn-t">${esc(i.title)}</span><span class="chips">${chips}</span></summary><div class="mn-body">${mnDetailHTML(i)}</div></details>`;
+  const editing = S.mnEdit && S.mnEdit.id === i.id;
+  const body = editing ? mnFormHTML() : mnDetailHTML(i) + (canManual() ? `<div class="mn-acts"><button class="btn sm" type="button" data-mn-act="edit" data-id="${esc(i.id)}">修改</button></div>` : '');
+  return `<details class="mn-item${editing ? ' editing' : ''}" id="mn-${esc(i.id)}" data-mn="${esc(i.id)}"${editing || S.mnOpen.has(i.id) ? ' open' : ''}><summary><span class="mn-t">${esc(i.title)}</span><span class="chips">${chips}</span></summary><div class="mn-body">${body}</div></details>`;
+}
+/* ---------- 工作手冊在看板編輯（搬到看板後；要有「例行工作設定」權限） ---------- */
+const canManual = () => !!M.local && canRoutine();
+const MN_PART_F = [['desc', '工作說明', 2000, 3], ['steps', '程序', 2000, 4], ['ref', '參考事項／備註（路徑、網址一行一個）', 2000, 3], ['file', '檔案', 600, 2], ['teachFile', '教學檔案', 200, 0], ['teachVideo', '教學影片連結', 400, 0]];
+const MN_TOP_F = [['title', '工作項目 *', 80], ['freqRaw', '週期性', 40], ['owner', '建議執行人', 40], ['duration', '時間', 40], ['taught', '教學時間', 40]];
+/** 週期性讀成什麼（表單下方即時顯示） */
+function mnParseText(d){
+  if (!window.HRManualParse) return '';
+  const x = cleanManual(Object.assign({id:'x', title:d.title || 'x'}, d, mnDerive(d)));
+  const what = x.kind === 'project' ? '專案性' : x.kind === 'adhoc' ? '不定期' : x.kind === 'daily' ? '每日' : x.kind === 'weekly' ? (x.weekday >= 0 ? `每週${WD7[x.weekday]}` : '每週')
+    : x.kind === 'monthly' ? (x.day ? `每月 ${x.day} 號（最後完成日）` : '每月（沒寫幾號）') : `每年 ${x.months.join('、')} 月`;
+  const t = today(), ds = x.dues.map(u => md(dueNext(u, t)));
+  return `看板讀成：${what}${ds.length ? `；到期提醒 ${ds.length} 個（${ds.slice(0, 5).join('、')}${ds.length > 5 ? '…' : ''}）` : ''}`;
+}
+function mnFormHTML(){
+  const e = S.mnEdit, d = e.d, edit = !!e.id;
+  const top = MN_TOP_F.map(([k, label, n]) => `<div class="f${k === 'title' || k === 'freqRaw' ? ' wide' : ''}"><label for="mnf-${k}">${k === 'freqRaw' && d.sec === 'project' ? '專案名稱' : label}</label><input id="mnf-${k}" maxlength="${n}" value="${esc(d[k] || '')}"${k === 'freqRaw' ? ' placeholder="例：每日、每週二、每月5號、每年2、5、8、11月、不定期"' : ''}>${k === 'freqRaw' ? `<span class="mn-parse" id="mnf-parse" aria-live="polite">${esc(mnParseText(d))}</span>` : ''}</div>`).join('');
+  const parts = d.parts.map((p, n) => `<fieldset class="mn-pf"><legend>第 ${n + 1} 段說明</legend>${d.parts.length > 1 ? `<button class="btn sm ghost danger mn-pdel" type="button" data-mn-act="part-del" data-n="${n}">刪除這段</button>` : ''}
+    ${MN_PART_F.map(([k, label, max, rows]) => `<div class="f"><label for="mnf-p${n}-${k}">${label}</label>${rows ? `<textarea id="mnf-p${n}-${k}" rows="${rows}" maxlength="${max}">${esc(p[k] || '')}</textarea>` : `<input id="mnf-p${n}-${k}" maxlength="${max}" value="${esc(p[k] || '')}">`}</div>`).join('')}</fieldset>`).join('');
+  return `<form class="mn-form" id="mn-form" novalidate aria-label="${edit ? '修改工作' : '新增工作'}">
+    <div class="mn-fg"><div class="f"><label for="mnf-sec">類別</label><select id="mnf-sec"><option value="routine"${d.sec !== 'project' ? ' selected' : ''}>例行／不定期</option><option value="project"${d.sec === 'project' ? ' selected' : ''}>專案性</option></select></div>${top}</div>
+    ${parts}
+    <button class="btn sm" type="button" data-mn-act="part-add">＋ 加一段說明</button>
+    ${S.mnErr ? `<p class="cal-err" role="alert">${esc(S.mnErr)}</p>` : ''}
+    <div class="cal-fa"><button class="btn primary" type="submit">${edit ? '儲存修改' : '新增'}</button><button class="btn" type="button" data-mn-act="cancel">取消</button>${edit ? '<span class="sp"></span><button class="btn danger" type="button" data-mn-act="del">刪除這項工作</button>' : ''}</div>
+  </form>`;
+}
+function mnStartEdit(id){
+  if (!canManual()) return;
+  S.mnErr = '';
+  if (!id) S.mnEdit = {id:'', d:{sec:'routine', title:'', freqRaw:'', owner:'', duration:'', taught:'', parts:[{}]}};
+  else {
+    const r = ST.get('manual', id);
+    if (!r) return;
+    const parts = (Array.isArray(r.parts) && r.parts.length ? r.parts : [{}]).map(p => Object.assign({}, obj(p)));
+    S.mnEdit = {id, d:{sec:r.sec === 'project' ? 'project' : 'routine', title:r.title || '', freqRaw:r.freqRaw || '', owner:r.owner || '', duration:r.duration || '', taught:r.taught || '', parts}};
+  }
+  renderManual();
+  const el = $('#mnf-title'); if (el) { el.focus(); el.closest('.mn-item, .mn-new').scrollIntoView({block:'nearest'}); }
+}
+function mnStopEdit(){ const id = S.mnEdit && S.mnEdit.id; S.mnEdit = null; S.mnErr = ''; renderManual(); const b = $(id ? `#mn-${CSS.escape(id)} [data-mn-act="edit"]` : '#manual-view [data-mn-act="add"]'); if (b) b.focus(); }
+function mnSave(){
+  const e = S.mnEdit;
+  if (!e || !canManual()) return;
+  const d = e.d, title = d.title.trim();
+  if (!title) { S.mnErr = '請填工作項目。'; renderManual(); const el = $('#mnf-title'); if (el) el.focus(); return; }
+  const tx = (v, n) => String(v || '').replace(/\r\n?/g, '\n').trim().slice(0, n);
+  const parts = d.parts.map(p => { const o = {}; for (const [k, , n] of MN_PART_F) { const v = tx(p[k], n); if (v) o[k] = v; } return o; }).filter(p => Object.keys(p).length);
+  const old = e.id ? ST.get('manual', e.id) : null, now = Date.now();
+  const raw = {sec:d.sec === 'project' ? 'project' : 'routine', title:title.slice(0, 80), freqRaw:tx(d.freqRaw, 40), owner:tx(d.owner, 40), duration:tx(d.duration, 40), taught:tx(d.taught, 40), parts:parts.length ? parts : [{}]};
+  // 週期和提醒也一起存（舊版看板直接讀這些欄位）；新版看板讀的時候會依文字重算
+  const rec = Object.assign({}, old || {id:'mn-' + rid('').slice(0, 12), createdAt:now, createdBy:myName()}, raw, mnDerive(raw), {updatedAt:now, updatedBy:myName()});
+  ST.save('manual', rec);
+  S.mnEdit = null; S.mnErr = ''; S.mnOpen.add(rec.id); S.mnFocus = rec.id;
+  renderManual();
+  toast(old ? `已儲存：${rec.title}` : `已新增：${rec.title}`);
+}
+function mnDelete(){
+  const e = S.mnEdit;
+  if (!e || !e.id || !canManual()) return;
+  const old = ST.get('manual', e.id);
+  if (!old) { mnStopEdit(); return; }
+  ST.remove('manual', e.id);
+  S.mnEdit = null; S.mnErr = '';
+  renderManual();
+  toast(`已刪除：${old.title}`, () => { ST.save('manual', old); renderManual(); }, 10000);
 }
 function renderManual(){
   const root = $('#manual-view');
-  if (!root.querySelector('#mn-q')) root.innerHTML = `<div class="mn-top"><input class="inp" type="search" id="mn-q" placeholder="搜尋工作項目、說明、程序、路徑" aria-label="搜尋工作手冊"><span class="muted" id="mn-src"></span></div><div id="mn-body"></div>`;
-  $('#mn-src').textContent = M.meta ? `來源：「HR工作清冊」試算表的「${M.meta.sheet || '工作清冊'}」分頁・共 ${M.items.length} 項・要修改請改試算表` : '';
+  if (!root.querySelector('#mn-q')) root.innerHTML = `<div class="mn-top"><input class="inp" type="search" id="mn-q" placeholder="搜尋工作項目、說明、程序、路徑" aria-label="搜尋工作手冊"><span class="muted" id="mn-src"></span><span class="sp"></span><span id="mn-addw"></span></div><div id="mn-body"></div>`;
+  if (S.mnEdit && !canManual()) S.mnEdit = null;
+  const a = document.activeElement, inBody = a && $('#mn-body').contains(a) && /^mnf-/.test(a.id || '') ? a.id : '';
+  let caret = null;
+  try { if (inBody && typeof a.selectionStart === 'number') caret = [a.selectionStart, a.selectionEnd]; } catch {}
+  const when = ms => { const d = new Date(ms); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
+  $('#mn-src').textContent = !M.meta ? '' : M.local
+    ? `共 ${M.items.length} 項・在看板編輯（${when(M.local.at)} 從「${M.local.from}」試算表搬過來）${canManual() ? '' : '・要修改請找有「例行工作設定」權限的人'}`
+    : `來源：「HR工作清冊」試算表的「${M.meta.sheet || '工作清冊'}」分頁・共 ${M.items.length} 項・要修改請改試算表`;
+  $('#mn-addw').innerHTML = canManual() ? `<button class="btn primary" type="button" data-mn-act="add"${S.mnEdit && !S.mnEdit.id ? ' disabled' : ''}>＋ 新增工作</button>` : '';
   const q = S.mnQ.toLowerCase();
-  const hit = i => !q || [i.title, i.freqRaw, i.owner].concat(i.parts.flatMap(p => Object.values(p))).some(v => String(v).toLowerCase().includes(q));
+  const hit = i => !q || (S.mnEdit && S.mnEdit.id === i.id) || [i.title, i.freqRaw, i.owner].concat(i.parts.flatMap(p => Object.values(p))).some(v => String(v).toLowerCase().includes(q));
   let body;
   if (!S.loaded) body = '<p class="rt-empty">讀取中…</p>';
   else if (!M.meta) body = `<p class="rt-empty">${isAdmin() ? '還沒有連結「HR工作清冊」試算表。到「管理」頁的「工作清冊」貼上試算表網址。' : '管理員還沒有連結「HR工作清冊」試算表。'}</p>`;
@@ -2087,7 +2174,9 @@ function renderManual(){
     const list = M.items.filter(i => i.kind === k && hit(i));
     return list.length ? `<section class="mn-group" aria-labelledby="mn-g-${k}"><h2 id="mn-g-${k}">${title}<span class="h-count">${list.length}</span></h2>${list.map(mnCardHTML).join('')}</section>` : '';
   }).join('') || '<p class="rt-empty">沒有符合搜尋的工作。</p>';
+  if (S.mnEdit && !S.mnEdit.id) body = `<section class="mn-new ov-card" aria-labelledby="mn-new-h"><header class="ov-h"><h2 id="mn-new-h">新增工作</h2></header>${mnFormHTML()}</section>` + body;
   $('#mn-body').innerHTML = body;
+  if (inBody) { const el = document.getElementById(inBody); if (el) { el.focus(); if (caret) try { el.setSelectionRange(caret[0], caret[1]); } catch {} } }
   if (S.mnFocus) {
     const el = document.getElementById('mn-' + S.mnFocus);
     S.mnFocus = '';
@@ -2302,10 +2391,11 @@ function renderUsers(){
 }
 
 /* ---------- 工作清冊：連結「HR工作清冊」試算表（只讀） ---------- */
-const MC = {configured:null, url:'', name:'', sheet:'', count:0, lastSync:0, lastError:'', shareTo:'', draft:null, busy:false, msg:'', msgErr:false, confirmUnlink:false};
+const MC = {configured:null, local:0, url:'', name:'', sheet:'', count:0, lastSync:0, lastError:'', shareTo:'', draft:null, busy:false, msg:'', msgErr:false, confirmUnlink:false, confirmAdopt:false};
 function applyManualStatus(j){
   if (!j || typeof j !== 'object') return;
   MC.configured = !!j.configured;
+  MC.local = Number(j.local) || 0;
   if (typeof j.url === 'string') MC.url = j.url;
   MC.name = typeof j.name === 'string' ? j.name : MC.name; MC.sheet = typeof j.sheet === 'string' ? j.sheet : MC.sheet;
   MC.count = Number(j.count) || 0; MC.lastSync = j.lastSync || 0; MC.lastError = j.lastError || '';
@@ -2317,6 +2407,10 @@ function manualSectionHTML(){
     : MC.configured ? `已連結「${MC.name || 'HR工作清冊'}」的「${MC.sheet || '工作清冊'}」分頁・上次同步 ${when(MC.lastSync)}・每 10 分鐘自動同步${MC.lastSync ? `（${MC.count} 項工作）` : ''}`
     : '尚未連結：「例行工作」只有在 App 裡新增的項目，「工作手冊」頁是空的。';
   const url = MC.draft != null ? MC.draft : MC.url;
+  if (MC.local) return `<section class="ov-card" aria-labelledby="mc-h"><header class="ov-h"><h2 id="mc-h">工作清冊（例行工作與工作手冊）</h2></header>
+    <p>工作手冊已經搬到看板編輯（${new Date(MC.local).toLocaleDateString('zh-TW')}）。之後在「工作手冊」頁新增、修改、刪除，例行工作和到期提醒跟著變；不再讀「HR工作清冊」試算表（試算表沒有被改或刪，只是看板不再讀它）。</p>
+    <p class="muted">修改工作手冊要有「例行工作設定」權限。</p>
+  </section>`;
   return `<section class="ov-card" aria-labelledby="mc-h"><header class="ov-h"><h2 id="mc-h">工作清冊（例行工作與工作手冊）</h2></header>
     <p class="muted">貼上 hr@cheeseduke.com.tw 的「HR工作清冊」試算表網址（讀「工作清冊」分頁）。要先用擁有試算表的帳號，把試算表共用給 <b>${esc(MC.shareTo || FS.shareTo || '管理員的 Gmail')}</b>（檢視者）。App 只讀不寫：每日、每週、每月、每年的項目會出現在「例行工作」可以打勾，全部工作的說明與程序在「工作手冊」，清冊裡寫的到期日會在總覽提醒。項目要新增或修改，請改試算表。</p>
     <p class="${MC.configured ? '' : 'muted'}">${esc(status)}</p>
@@ -2329,6 +2423,9 @@ function manualSectionHTML(){
     ${MC.configured ? `<div class="fl-row">${MC.confirmUnlink
       ? '<span class="confirm-q" style="width:auto">確定取消連結？例行工作裡清冊的項目和工作手冊會清空（打勾紀錄留著），試算表不受影響。</span><button class="btn sm danger-solid" type="button" data-u="mc-unlink-yes">取消連結</button><button class="btn sm ghost" type="button" data-u="mc-cancel">不要</button>'
       : `<button class="btn sm" type="button" data-u="mc-sync"${MC.busy ? ' disabled' : ''}>立即同步</button><button class="btn sm ghost danger" type="button" data-u="mc-unlink">取消連結</button>`}</div>` : ''}
+    ${MC.configured ? `<div class="mc-adopt"><h3>搬到看板編輯</h3><p class="muted">最後讀一次試算表，之後工作手冊直接在看板新增、修改、刪除，不再讀試算表（試算表不會被改或刪）。搬過去之後不能再連結試算表。</p>
+      ${MC.confirmAdopt ? `<div class="fl-row"><span class="confirm-q" style="width:auto">確定搬到看板？之後改試算表看板不會跟著變。</span><button class="btn sm primary" type="button" data-u="mc-adopt-yes"${MC.busy ? ' disabled' : ''}>確定搬</button><button class="btn sm ghost" type="button" data-u="mc-cancel">不要</button></div>`
+        : `<button class="btn sm" type="button" data-u="mc-adopt"${MC.busy ? ' disabled' : ''}>搬到看板編輯…</button>`}</div>` : ''}
   </section>`;
 }
 async function manualAdmin(action, payload, okMsg){
@@ -2337,7 +2434,7 @@ async function manualAdmin(action, payload, okMsg){
     const j = await AU.api(action, payload || {});
     if (action === 'formSync') applyFormStatus(j); else applyManualStatus(j);
     const st = action === 'formSync' ? j.mc : j;
-    MC.draft = null; MC.confirmUnlink = false;
+    MC.draft = null; MC.confirmUnlink = false; MC.confirmAdopt = false;
     MC.msg = okMsg(st || {}); MC.msgErr = !!(st && st.lastError);
     ST.syncNow();
   } catch (e) { MC.msg = e.message; MC.msgErr = true; }
@@ -3355,7 +3452,9 @@ $('#users-view').addEventListener('click', e => {
   else if (act === 'mc-sync') manualAdmin('formSync', {force:true}, j => j.lastError ? '同步失敗，原因見上方。' : j.changed ? '已同步，有新的變動。' : '已同步，工作清冊沒有新的變動。');
   else if (act === 'mc-unlink') { MC.confirmUnlink = true; renderUsers(); }
   else if (act === 'mc-unlink-yes') manualAdmin('manualUnlink', {}, () => '已取消連結。');
-  else if (act === 'mc-cancel') { MC.confirmUnlink = false; renderUsers(); }
+  else if (act === 'mc-cancel') { MC.confirmUnlink = false; MC.confirmAdopt = false; renderUsers(); }
+  else if (act === 'mc-adopt') { MC.confirmAdopt = true; renderUsers(); }
+  else if (act === 'mc-adopt-yes') manualAdmin('manualAdopt', {}, j => `已搬到看板：${j.count | 0} 項工作。之後在「工作手冊」頁修改。`);
 });
 $('#users-view').addEventListener('input', e => { if (e.target.id === 'fl-url') FS.draft = e.target.value; else if (e.target.id === 'rc-url') RC.draft = e.target.value; else if (e.target.id === 'mc-url') MC.draft = e.target.value; });
 $('#users-view').addEventListener('change', e => { if (e.target.id === 'fl-days') FS.draftDays = Number(e.target.value); });
@@ -3522,7 +3621,30 @@ $('#users-view').addEventListener('change', e => {
   else if (t.dataset && t.dataset.te === 'kind' && t.dataset.id) (TE.drafts[t.dataset.id] = TE.drafts[t.dataset.id] || {}).kind = t.value;
 });
 $('#users-view').addEventListener('toggle', e => { const d = e.target; if (d.matches && d.matches('details.tpl-ed')) { if (d.open) TE.open = d.dataset.tpl; else if (TE.open === d.dataset.tpl) TE.open = ''; } }, true);
-$('#manual-view').addEventListener('input', e => { if (e.target.id === 'mn-q') { S.mnQ = e.target.value.trim(); renderManual(); } });
+$('#manual-view').addEventListener('input', e => {
+  const t = e.target;
+  if (t.id === 'mn-q') { S.mnQ = t.value.trim(); renderManual(); return; }
+  if (!S.mnEdit || !/^mnf-/.test(t.id)) return;
+  const d = S.mnEdit.d, pm = t.id.match(/^mnf-p(\d+)-(\w+)$/);
+  if (pm) { if (d.parts[+pm[1]]) d.parts[+pm[1]][pm[2]] = t.value; }
+  else if (t.id === 'mnf-sec') { d.sec = t.value; renderManual(); return; }
+  else d[t.id.slice(4)] = t.value;
+  if (t.id === 'mnf-freqRaw' || pm || t.id === 'mnf-title') { const pz = $('#mnf-parse'); if (pz) pz.textContent = mnParseText(d); }
+});
+$('#manual-view').addEventListener('change', e => { if (e.target.id === 'mnf-sec' && S.mnEdit) { S.mnEdit.d.sec = e.target.value; renderManual(); } });
+$('#manual-view').addEventListener('submit', e => { if (e.target.id === 'mn-form') { e.preventDefault(); mnSave(); } });
+$('#manual-view').addEventListener('keydown', e => { if (e.key === 'Escape' && S.mnEdit && e.target.closest('#mn-form')) { e.preventDefault(); mnStopEdit(); } });
+$('#manual-view').addEventListener('click', e => {
+  const b = e.target.closest('[data-mn-act]');
+  if (!b) return;
+  const act = b.dataset.mnAct;
+  if (act === 'add') mnStartEdit('');
+  else if (act === 'edit') { e.preventDefault(); mnStartEdit(b.dataset.id); }
+  else if (act === 'cancel') mnStopEdit();
+  else if (act === 'del') mnDelete();
+  else if (act === 'part-add' && S.mnEdit) { S.mnEdit.d.parts.push({}); renderManual(); const el = $(`#mnf-p${S.mnEdit.d.parts.length - 1}-desc`); if (el) el.focus(); }
+  else if (act === 'part-del' && S.mnEdit) { S.mnEdit.d.parts.splice(+b.dataset.n, 1); if (!S.mnEdit.d.parts.length) S.mnEdit.d.parts.push({}); renderManual(); }
+});
 $('#manual-view').addEventListener('toggle', e => { const d = e.target; if (d.matches && d.matches('details.mn-item')) { if (d.open) S.mnOpen.add(d.dataset.mn); else S.mnOpen.delete(d.dataset.mn); } }, true);
 document.addEventListener('click', e => {
   const c = e.target.closest('[data-copy]');
@@ -3530,7 +3652,7 @@ document.addEventListener('click', e => {
   const v = c.dataset.copy;
   Promise.resolve(navigator.clipboard && navigator.clipboard.writeText(v)).then(() => toast('已複製路徑')).catch(() => toast('無法自動複製，請手動選取'));
 });
-$('#routine-view').addEventListener('click', e => { const b = e.target.closest('[data-mn-open]'); if (!b) return; const id = b.dataset.mnOpen; if (S.rtMn.has(id)) S.rtMn.delete(id); else S.rtMn.add(id); renderRoutine(); });
+$('#routine-view').addEventListener('click', e => { const g = e.target.closest('[data-mn-go2]'); if (g) { S.mnFocus = g.dataset.mnGo2; S.mnOpen.add(S.mnFocus); setView('manual'); mnStartEdit(g.dataset.mnGo2); return; } const b = e.target.closest('[data-mn-open]'); if (!b) return; const id = b.dataset.mnOpen; if (S.rtMn.has(id)) S.rtMn.delete(id); else S.rtMn.add(id); renderRoutine(); });
 $('#d-job').addEventListener('change', e => {
   const id = S.openId, t = e.target;
   if (!id || S.creating || !canEdit() || !S.hires.has(id)) return;
