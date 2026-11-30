@@ -20,6 +20,7 @@
  *   jobs      { id, title, keys: 應徵職位關鍵字（逗號分開）, text: 條件（# 段落、- 條件）, order }（職缺條件，管理頁編輯）；hires.crit = { job, ok: [已勾條件的 key] }
  *   manual    （只能讀，雲端後端從「HR工作清冊」試算表寫）{ id, sec, kind: daily|weekly|monthly|yearly|adhoc|project, weekday, day, months, title, owner, parts:[說明、程序、參考…], dues:[到期提醒] }
  *             例行工作清單＝清冊項目（rtItems 的 sheet: true）＋ routines；「工作手冊」頁（#manual）列出全部；總覽提醒 dues。
+ *   events    { id, date, time, title, note, createdAt, createdBy, updatedAt, updatedBy }（行事曆上自己新增的事項；要有人事資料編輯權限才能新增、修改、刪除）
  *   recruit   （只能讀，雲端後端寫）{ id, src: screen 篩選名單 | invite 面試邀約 | result 面試結果追蹤 | meta, name, job, ... }
  *             對到看板上的人：result 用「資料表連結」的文件 id（= hires 的 doc-文件id），其他用姓名＋日期相近（extFor）。
  * 權限（HRAuth.can）：edit 人事資料編輯、pii 查看證件、routine 例行工作設定；管理員全部都有。
@@ -163,7 +164,7 @@ const S = {
   rtEdit:{}, rtConfirm:null, imp:null,
   batch:false, sel:new Set(), batchConfirm:false, batchDate:'', jobs:[],
   mnQ:'', mnOpen:new Set(), mnFocus:'', rtMn:new Set(),
-  calMonth:'', calSel:'', calOff:new Set(),   // 行事曆：顯示的月份、選的日期、關掉的類別
+  calMonth:'', calSel:'', calOff:new Set(), calEdit:null, calErr:'',   // 行事曆：顯示的月份、選的日期、關掉的類別、正在新增／修改的事項
   outbox:[], tpl:[], cfg:{company:'起士公爵', place:'', contactName:'', contactPhone:'', replyDays:3},
   chat:{unread:0, total:0, items:[]}, chatAll:false
 };
@@ -2011,8 +2012,8 @@ function renderManual(){
   }
 }
 /* ================= 行事曆（面試、報到、工作手冊到期／週期事項、每週例行、國定假日；只彙整，不另外存資料） ================= */
-const CAL_KINDS = [['iv','面試'],['start','報到'],['due','工作手冊'],['wk','每週例行'],['hol','國定假日']];
-const CAL_LABEL = Object.fromEntries(CAL_KINDS), CAL_ORD = {hol:0, iv:1, start:2, due:3, wk:4};
+const CAL_KINDS = [['own','自訂事項'],['iv','面試'],['start','報到'],['due','工作手冊'],['wk','每週例行'],['hol','國定假日']];
+const CAL_LABEL = Object.fromEntries(CAL_KINDS), CAL_ORD = {hol:0, iv:1, own:2, start:3, due:4, wk:5};
 const realDate = x => isDate(x) && new Date(x + 'T00:00:00').getDate() === +x.slice(8, 10);
 /** 工作手冊的一個提醒在 ym 這個月落在哪一天（沒有就回傳 ''） */
 function dueInMonth(d, ym){
@@ -2041,19 +2042,82 @@ function calEvents(ym){
         for (let dd = 1; dd <= last; dd++) if (new Date(y, m - 1, dd).getDay() === i.weekday) ev.push({k:'wk', date:`${ym}-${pad(dd)}`, time:'', title:i.title, sub:`每週${WD7[i.weekday]}${i.owner ? '・' + i.owner : ''}`, mn:i.id});
     }
   }
+  for (const x of calOwnList()) if (x.date.startsWith(ym)) ev.push({k:'own', date:x.date, time:x.time, title:x.title, sub:[x.createdBy && `${x.createdBy} 新增`, x.updatedBy && x.updatedBy !== x.createdBy && `${x.updatedBy} 修改`].filter(Boolean).join('・'), note:x.note, ev:x.id});
   const hol = obj(ST.get('sched', ym + '|_m')).hol;
   if (Array.isArray(hol)) for (const d of hol) { const x = `${ym}-${pad(parseInt(d, 10))}`; if (realDate(x)) ev.push({k:'hol', date:x, time:'', title:'國定假日', sub:'班表「每月設定」填的國定假日'}); }
   const key = e => `${e.date}${CAL_ORD[e.k]}${e.time || '99:99'}`;
   return ev.filter(e => !S.calOff.has(e.k)).sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
 }
+/** 自己新增的事項（events），格式不對的略過 */
+function calOwnList(){
+  return ST.list('events').filter(r => r && r.id != null && realDate(r.date) && typeof r.title === 'string' && r.title.trim())
+    .map(r => ({id:String(r.id), date:r.date, time:/^\d{2}:\d{2}$/.test(r.time || '') ? r.time : '', title:r.title.slice(0, 60), note:typeof r.note === 'string' ? r.note.slice(0, 500) : '',
+      createdAt:r.createdAt || 0, createdBy:typeof r.createdBy === 'string' ? r.createdBy : '', updatedBy:typeof r.updatedBy === 'string' ? r.updatedBy : ''}));
+}
 function calRowHTML(e){
-  const attr = e.open && S.hires.has(e.open) ? `data-open="${esc(e.open)}"` : e.mn ? `data-mn-go="${esc(e.mn)}"` : e.go ? `data-go="recruit" data-tab="${e.go}"` : '';
-  const inner = `<span class="cal-mark k-${e.k}" aria-hidden="true"></span><span class="ov-who"><span class="ov-name">${esc(e.title)}</span>${e.sub ? `<span class="ov-sub">${esc(e.sub)}</span>` : ''}</span>${chip(e.time || CAL_LABEL[e.k])}`;
+  const attr = e.ev ? (canEdit() ? `data-cal-edit="${esc(e.ev)}" aria-label="修改事項：${esc(e.title)}"` : '') : e.open && S.hires.has(e.open) ? `data-open="${esc(e.open)}"` : e.mn ? `data-mn-go="${esc(e.mn)}"` : e.go ? `data-go="recruit" data-tab="${e.go}"` : '';
+  const inner = `<span class="cal-mark k-${e.k}" aria-hidden="true"></span><span class="ov-who"><span class="ov-name">${esc(e.title)}</span>${e.sub ? `<span class="ov-sub">${esc(e.sub)}</span>` : ''}${e.note ? `<span class="cal-note">${lineHTML(e.note)}</span>` : ''}</span>${chip(e.time || CAL_LABEL[e.k])}`;
   return `<li>${attr ? `<button class="ov-row" type="button" ${attr}>${inner}</button>` : `<div class="ov-row cal-static">${inner}</div>`}</li>`;
+}
+/** 新增／修改事項的表單（放在右邊當天清單的位置） */
+function calFormHTML(){
+  const f = S.calEdit, edit = !!f.id;
+  return `<form class="cal-form" id="cal-form" novalidate aria-labelledby="cal-ag-h">
+    <div class="f"><label for="cal-f-title">事項 *</label><input id="cal-f-title" maxlength="60" value="${esc(f.title)}" placeholder="例：消防演練、主管會議、勞檢" autocomplete="off"></div>
+    <div class="cal-f2"><div class="f"><label for="cal-f-date">日期 *</label><input type="date" id="cal-f-date" value="${esc(f.date)}"></div>
+      <div class="f"><label for="cal-f-time">時間（可不填）</label><input type="time" id="cal-f-time" value="${esc(f.time)}"></div></div>
+    <div class="f"><label for="cal-f-note">備註（可不填）</label><textarea id="cal-f-note" rows="3" maxlength="500">${esc(f.note)}</textarea></div>
+    ${S.calErr ? `<p class="cal-err" role="alert">${esc(S.calErr)}</p>` : ''}
+    <div class="cal-fa"><button class="btn primary" type="submit">${edit ? '儲存修改' : '新增'}</button><button class="btn" type="button" data-cal="cancel">取消</button>${edit ? '<span class="sp"></span><button class="btn danger" type="button" data-cal="del">刪除</button>' : ''}</div>
+    ${edit && f.by ? `<p class="muted">${esc(f.by)}</p>` : ''}
+  </form>`;
+}
+const CAL_F = {'cal-f-title':'title', 'cal-f-date':'date', 'cal-f-time':'time', 'cal-f-note':'note'};
+function calStartEdit(id){
+  if (!canEdit()) return;
+  S.calErr = '';
+  if (!id) S.calEdit = {id:'', date:S.calSel || today(), time:'', title:'', note:''};
+  else {
+    const x = calOwnList().find(r => r.id === id);
+    if (!x) return;
+    const by = [x.createdBy && `${x.createdBy} 新增`, x.updatedBy && x.updatedBy !== x.createdBy && `${x.updatedBy} 修改`].filter(Boolean).join('・');
+    S.calEdit = {id:x.id, date:x.date, time:x.time, title:x.title, note:x.note, by};
+  }
+  renderCal();
+  const el = $('#cal-f-title'); if (el) el.focus();
+  if (matchMedia('(max-width:760px)').matches) $('#cal-agenda').scrollIntoView({block:'nearest'});
+}
+function calStopEdit(){ S.calEdit = null; S.calErr = ''; renderCal(); const b = $('#cal-view [data-cal="add"]'); if (b) b.focus(); }
+function calSave(){
+  const f = S.calEdit;
+  if (!f || !canEdit()) return;
+  const title = f.title.trim(), note = f.note.trim();
+  const err = !title ? '請填事項。' : !realDate(f.date) ? '請選日期。' : f.time && !/^\d{2}:\d{2}$/.test(f.time) ? '時間格式不對。' : '';
+  if (err) { S.calErr = err; renderCal(); const el = $(!title ? '#cal-f-title' : !realDate(f.date) ? '#cal-f-date' : '#cal-f-time'); if (el) el.focus(); return; }
+  const old = f.id ? ST.get('events', f.id) : null, now = Date.now();
+  const rec = Object.assign({}, old || {id:rid('ev'), createdAt:now, createdBy:myName()}, {date:f.date, time:f.time, title:title.slice(0, 60), note:note.slice(0, 500)}, old ? {updatedAt:now, updatedBy:myName()} : {});
+  ST.save('events', rec);
+  S.calEdit = null; S.calErr = ''; S.calSel = rec.date; S.calMonth = rec.date.slice(0, 7);
+  renderCal();
+  toast(old ? '已儲存修改' : `已新增事項：${md(rec.date)} ${rec.title}`);
+}
+function calDelete(){
+  const f = S.calEdit;
+  if (!f || !f.id || !canEdit()) return;
+  const old = ST.get('events', f.id);
+  if (!old) { calStopEdit(); return; }
+  ST.remove('events', f.id);
+  S.calEdit = null; S.calErr = '';
+  renderCal();
+  toast(`已刪除事項：${old.title}`, () => { ST.save('events', old); renderCal(); });
 }
 function renderCal(){
   const root = $('#cal-view'), t = today();
-  const a = document.activeElement, focusSel = a && root.contains(a) ? ['data-cal-day','data-cal','data-cal-k'].map(n => a.hasAttribute(n) ? `[${n}="${a.getAttribute(n)}"]` : '').find(Boolean) : '';
+  const a = document.activeElement, inRoot = a && root.contains(a);
+  const focusSel = inRoot ? (CAL_F[a.id] ? '#' + a.id : ['data-cal-day','data-cal','data-cal-k','data-cal-edit'].map(n => a.hasAttribute(n) ? `[${n}="${a.getAttribute(n)}"]` : '').find(Boolean)) : '';
+  let caret = null;
+  try { if (inRoot && CAL_F[a.id] && typeof a.selectionStart === 'number') caret = [a.selectionStart, a.selectionEnd]; } catch {}
+  if (S.calEdit && !canEdit()) S.calEdit = null;
   if (!/^\d{4}-\d{2}$/.test(S.calMonth)) S.calMonth = curMonth();
   const ym = S.calMonth, y = +ym.slice(0, 4), m = +ym.slice(5, 7);
   if (!S.calSel.startsWith(ym)) S.calSel = t.startsWith(ym) ? t : `${ym}-01`;
@@ -2070,19 +2134,21 @@ function renderCal(){
   }
   while (cells.length % 7) cells.push('<div class="cal-cell blank" aria-hidden="true"></div>');
   const sel = by.get(S.calSel) || [], sd = new Date(S.calSel + 'T00:00:00');
-  const agenda = !S.loaded ? '<p class="rt-empty">讀取中…</p>' : sel.length ? `<ul class="ov-list">${sel.map(calRowHTML).join('')}</ul>` : '<p class="rt-empty">這天沒有排定的事項。</p>';
+  const agenda = S.calEdit ? calFormHTML() : !S.loaded ? '<p class="rt-empty">讀取中…</p>' : sel.length ? `<ul class="ov-list">${sel.map(calRowHTML).join('')}</ul>` : '<p class="rt-empty">這天沒有排定的事項。</p>';
+  const agH = S.calEdit ? (S.calEdit.id ? '修改事項' : '新增事項') : `${sd.getMonth() + 1}/${sd.getDate()}（${WD7[sd.getDay()]}）${S.calSel === t ? '・今天' : ''}`;
   root.innerHTML = `<div class="cal-top">
       <div class="month" role="group" aria-label="行事曆月份"><button class="btn icon" type="button" data-cal="prev" aria-label="上個月">‹</button><span class="m-label">${y} 年 ${m} 月</span><button class="btn icon" type="button" data-cal="next" aria-label="下個月">›</button></div>
       <button class="btn" type="button" data-cal="today"${ym === curMonth() && S.calSel === t ? ' disabled' : ''}>今天</button>
+      ${canEdit() ? `<button class="btn primary" type="button" data-cal="add"${S.calEdit && !S.calEdit.id ? ' disabled' : ''}>＋ 新增事項</button>` : ''}
       <span class="sp"></span>
       <div class="cal-legend" role="group" aria-label="顯示哪些事項">${CAL_KINDS.map(([k, l]) => `<button type="button" class="cal-lg" data-cal-k="${k}" aria-pressed="${!S.calOff.has(k)}"><i class="k-${k}" aria-hidden="true"></i>${l}</button>`).join('')}</div>
     </div>
     <div class="cal-wrap">
       <div class="cal-grid"><div class="cal-wd" aria-hidden="true">${[...WD7].map((w, i) => `<span${i === 0 || i === 6 ? ' class="off"' : ''}>${w}</span>`).join('')}</div><div class="cal-days">${cells.join('')}</div></div>
-      <section class="ov-card cal-agenda" id="cal-agenda" aria-labelledby="cal-ag-h" aria-live="polite"><header class="ov-h"><h2 id="cal-ag-h">${sd.getMonth() + 1}/${sd.getDate()}（${WD7[sd.getDay()]}）${S.calSel === t ? '・今天' : ''}</h2><span class="muted">${sel.length ? `${sel.length} 件` : ''}</span></header>${agenda}</section>
+      <section class="ov-card cal-agenda" id="cal-agenda" aria-labelledby="cal-ag-h" aria-live="polite"><header class="ov-h"><h2 id="cal-ag-h">${agH}</h2><span class="muted">${!S.calEdit && sel.length ? `${sel.length} 件` : ''}</span></header>${agenda}</section>
     </div>
-    <p class="foot-note">面試、報到來自看板上的人和「已約面試」；工作手冊的事項來自「HR工作清冊」寫的到期日和週期（點了會打開那一項，提醒會提前出現在總覽和工作手冊）；國定假日來自班表的「每月設定」。${M.meta ? '' : '工作清冊還沒連結，所以看不到工作手冊的事項。'}</p>`;
-  if (focusSel) { const f = root.querySelector(focusSel); if (f) f.focus(); }
+    <p class="foot-note">「自訂事項」是在這裡新增的，大家都看得到${canEdit() ? '，點清單裡的事項可以修改或刪除' : '（有人事資料編輯權限的人可以新增、修改）'}；面試、報到來自看板上的人和「已約面試」；工作手冊的事項來自「HR工作清冊」寫的到期日和週期（點了會打開那一項，提醒會提前出現在總覽和工作手冊）；國定假日來自班表的「每月設定」。${M.meta ? '' : '工作清冊還沒連結，所以看不到工作手冊的事項。'}</p>`;
+  if (focusSel) { const f = root.querySelector(focusSel); if (f) { f.focus(); if (caret) try { f.setSelectionRange(caret[0], caret[1]); } catch {} } }
 }
 function toggleCheck(freq, itemId, on){
   if (!FREQ_KEYS.includes(freq)) return;
@@ -3087,6 +3153,11 @@ $('#overview-view').addEventListener('click', e => {
 });
 $('#cal-view').addEventListener('click', e => {
   const c = e.target.closest('[data-cal]');
+  if (c && c.dataset.cal === 'add') { calStartEdit(''); return; }
+  if (c && c.dataset.cal === 'cancel') { calStopEdit(); return; }
+  if (c && c.dataset.cal === 'del') { calDelete(); return; }
+  const ce = e.target.closest('[data-cal-edit]');
+  if (ce) { calStartEdit(ce.dataset.calEdit); return; }
   if (c) {
     if (c.dataset.cal === 'today') { S.calMonth = curMonth(); S.calSel = today(); }
     else { const [y, m] = S.calMonth.split('-').map(Number), d = new Date(y, m - 1 + (c.dataset.cal === 'prev' ? -1 : 1), 1); S.calMonth = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; S.calSel = ''; }
@@ -3095,7 +3166,11 @@ $('#cal-view').addEventListener('click', e => {
   const k = e.target.closest('[data-cal-k]');
   if (k) { const x = k.dataset.calK; if (S.calOff.has(x)) S.calOff.delete(x); else S.calOff.add(x); renderCal(); return; }
   const dc = e.target.closest('[data-cal-day]');
-  if (dc) { S.calSel = dc.dataset.calDay; renderCal(); if (matchMedia('(max-width:760px)').matches) $('#cal-agenda').scrollIntoView({block:'nearest'}); return; }
+  if (dc) {
+    S.calSel = dc.dataset.calDay;
+    if (S.calEdit) { S.calEdit.date = S.calSel; S.calErr = ''; }   // 正在填表單時點日期 → 改成那一天
+    renderCal(); if (matchMedia('(max-width:760px)').matches) $('#cal-agenda').scrollIntoView({block:'nearest'}); return;
+  }
   const mg = e.target.closest('[data-mn-go]');
   if (mg) { S.mnFocus = mg.dataset.mnGo; S.mnOpen.add(S.mnFocus); setView('manual'); return; }
   const g = e.target.closest('[data-go]');
@@ -3103,6 +3178,9 @@ $('#cal-view').addEventListener('click', e => {
   const o = e.target.closest('[data-open]');
   if (o && S.hires.has(o.dataset.open)) openDrawer(o.dataset.open, S.hires.get(o.dataset.open).stage === 'interview' ? 'comment' : null);
 });
+$('#cal-view').addEventListener('input', e => { const k = CAL_F[e.target.id]; if (k && S.calEdit) S.calEdit[k] = e.target.value; });
+$('#cal-view').addEventListener('submit', e => { if (e.target.id === 'cal-form') { e.preventDefault(); calSave(); } });
+$('#cal-view').addEventListener('keydown', e => { if (e.key === 'Escape' && S.calEdit && e.target.closest('#cal-form')) { e.preventDefault(); calStopEdit(); } });
 $('#overview-view').addEventListener('change', e => {
   const t = e.target;
   if (t.matches('input[data-rt="check"]')) toggleCheck(t.dataset.freq, t.dataset.id, t.checked);

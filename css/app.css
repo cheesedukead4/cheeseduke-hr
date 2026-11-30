@@ -584,6 +584,7 @@ html.auth-locked .app{display:none}
   --kwk-bg:#102619; --kwk-ink:#D3C7A8; --kwk-dot:#BFB293;
   --kho-bg:#3A3220; --kho-ink:var(--cd-gold-light); --kho-dot:var(--cd-gold-light);
 }
+.k-own{--k-bg:var(--surface);--k-ink:var(--ink);--k-dot:var(--ink)}
 .k-iv{--k-bg:var(--kiv-bg);--k-ink:var(--kiv-ink);--k-dot:var(--kiv-dot)}
 .k-start{--k-bg:var(--kst-bg);--k-ink:var(--kst-ink);--k-dot:var(--kst-dot)}
 .k-due{--k-bg:var(--kdu-bg);--k-ink:var(--kdu-ink);--k-dot:var(--kdu-dot)}
@@ -617,6 +618,16 @@ html.auth-locked .app{display:none}
 .cal-evs{display:flex;flex-direction:column;gap:2px;min-width:0}
 .cal-ev{font-size:11.5px;line-height:1.35;padding:2px 5px;border-radius:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:var(--k-bg);color:var(--k-ink)}
 .cal-ev b{font-weight:500;font-variant-numeric:tabular-nums}
+.cal-ev.k-own{box-shadow:inset 0 0 0 1px var(--line-2)}   /* 自訂事項：白底加框，和其他色塊分開 */
+.cal-lg i.k-own,.cal-dots i.k-own{background:transparent;box-shadow:inset 0 0 0 1.5px var(--ink-2)}   /* 圖例、手機圓點用空心，和面試的深綠分開 */
+.cal-mark.k-own{background:repeating-linear-gradient(var(--ink-2) 0 4px,transparent 4px 7px)}
+.cal-note{font-size:12px;color:var(--ink-2);margin-top:2px;overflow-wrap:anywhere}
+.cal-form{display:flex;flex-direction:column;gap:10px}
+.cal-f2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.cal-fa{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.cal-fa .sp{flex:1}
+.cal-err{margin:0;font-size:13px;color:var(--danger)}
+.cal-form .muted{margin:0}
 .cal-more{font-size:11px;color:var(--ink-3);padding-left:5px}
 .cal-dots{display:none}
 .cal-agenda{position:sticky;top:12px}
