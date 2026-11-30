@@ -15,7 +15,8 @@
  *               interviewer, rating: A|B|C|D, comment, ivAt, ivBy（面試紀錄）,
  *               form: {...}, formAt, source: 'form'（從「起士公爵人事資料表」回覆匯入；id 是 form-雜湊，重複匯入會略過）,
  *               createdAt, createdBy, updatedAt, updatedBy }
- *   routines  { id, freq: daily|weekly|monthly|yearly, title, due, order, months（每年：哪幾個月，1–12）, createdAt, createdBy }
+ *   routines  { id, freq: daily|weekly|monthly|yearly, title, due（備註）, order, months（每年：哪幾個月，1–12）, day（最後完成日：每月／每年那個月的幾號）, createdAt, createdBy }
+ *             另外 freq: 'sheetcfg' 的紀錄 { id: 'mncfg-工作清冊 id', ref: 工作清冊 id, day } 是看板替工作清冊項目設的最後完成日（試算表不動）
  *   checks    { id: d-YYYY-MM-DD | w-YYYY-Www | m-YYYY-MM | y-YYYY, date: 期間第一天, freq, done: { 項目 id（每年是 id@起始月）: { at, by } } }
  *   jobs      { id, title, keys: 應徵職位關鍵字（逗號分開）, text: 條件（# 段落、- 條件）, order }（職缺條件，管理頁編輯）；hires.crit = { job, ok: [已勾條件的 key] }
  *   manual    （只能讀，雲端後端從「HR工作清冊」試算表寫）{ id, sec, kind: daily|weekly|monthly|yearly|adhoc|project, weekday, day, months, title, owner, parts:[說明、程序、參考…], dues:[到期提醒] }
@@ -159,7 +160,7 @@ const myName = () => (AU && (AU.name() || AU.email())) || '我';
 
 /* ================= 狀態 ================= */
 const S = {
-  hires:new Map(), routines:new Map(), checks:{daily:{done:{}}, weekly:{done:{}}, monthly:{done:{}}, yearly:{done:{}}}, loaded:false,
+  hires:new Map(), routines:new Map(), rtCfg:new Map(), checks:{daily:{done:{}}, weekly:{done:{}}, monthly:{done:{}}, yearly:{done:{}}}, loaded:false,
   month:curMonth(), q:'', tabs:{recruit:'interview', pipeline:'docs'}, open:{}, view:'overview',
   openId:null, creating:false, confirm:null, uploading:{}, pendingSlot:null, showId:false,
   rtEdit:{}, rtConfirm:null, imp:null,
@@ -215,7 +216,15 @@ function normRt(id, d){
   d = obj(d);
   if (!FREQ_KEYS.includes(d.freq) || !str(d.title)) return null;
   return {id, freq:d.freq, title:str(d.title), due:str(d.due), order: typeof d.order === 'number' ? d.order : 0,
-    months: d.freq === 'yearly' && Array.isArray(d.months) ? [...new Set(d.months.filter(m => Number.isInteger(m) && m >= 1 && m <= 12))].sort((a, b) => a - b) : []};
+    months: d.freq === 'yearly' && Array.isArray(d.months) ? [...new Set(d.months.filter(m => Number.isInteger(m) && m >= 1 && m <= 12))].sort((a, b) => a - b) : [],
+    day: (d.freq === 'monthly' || d.freq === 'yearly') && Number.isInteger(d.day) && d.day >= 1 && d.day <= 31 ? d.day : 0};
+}
+/** 看板替工作清冊項目設的最後完成日：工作清冊 id → 幾號 */
+const RT_CFG = 'sheetcfg';
+function rtCfgMap(){
+  const m = new Map();
+  for (const r of ST.list('routines')) if (r && r.freq === RT_CFG && r.ref != null && Number.isInteger(r.day) && r.day >= 1 && r.day <= 31) m.set(String(r.ref), r.day);
+  return m;
 }
 /** 月份文字 → [1–12]：「3」「2,5,8,11」「11.12」「1-3」（區間會展開） */
 function parseMonths(v){
@@ -231,6 +240,7 @@ const ckOf = r => r.ck || r.id;
 function pullFromStore(){
   S.hires = new Map(ST.list('hires').map(d => [d.id, norm(d.id, d)]));
   S.routines = new Map(ST.list('routines').map(d => [d.id, normRt(d.id, d)]).filter(([, r]) => r));
+  S.rtCfg = rtCfgMap();
   const keys = periodKeys();
   for (const f of FREQS) { const rec = ST.get('checks', keys[f.key]); S.checks[f.key] = {done: rec ? obj(rec.done) : {}}; }
   S.jobs = ST.list('jobs').map(normJob).filter(Boolean).sort((a, b) => a.order - b.order || (a.title < b.title ? -1 : 1));
@@ -915,7 +925,45 @@ function mnDue(i){
 function mnRoutineItems(freq){
   const month = new Date().getMonth() + 1;
   return M.items.filter(i => i.sec === 'routine' && i.kind === freq && (freq !== 'yearly' || i.months.includes(month)))
-    .map((i, n) => ({id:i.id, freq, title:i.title, due:mnDue(i), order:n, sheet:true, ...(freq === 'yearly' ? {ck:`${i.id}@${runStart(i.months, month)}`} : {})}));
+    .map((i, n) => ({id:i.id, freq, title:i.title, due:mnDue(i), order:n, sheet:true, months:i.months, day:mnDay(i), sheetDay: i.kind === 'monthly' ? i.day : 0,
+      ...(freq === 'yearly' ? {ck:`${i.id}@${runStart(i.months, month)}`} : {})}));
+}
+/** 工作清冊項目的最後完成日：看板設的優先，沒有就用週期性寫的「每月幾號」 */
+const mnDay = i => S.rtCfg.get(i.id) || (i.kind === 'monthly' ? i.day : 0);
+/** 最後完成日在 ym 這個月的哪一天：每月 → 那個月的 N 號；每年 → 連續月份的最後一個月的 N 號（不是就回傳 ''） */
+function rtDueIn(x, ym){
+  if (!x.day) return '';
+  const y = +ym.slice(0, 4), m = +ym.slice(5, 7);
+  if (x.freq === 'monthly') return mdayOf(x, y, m);
+  if (x.freq === 'yearly' && (x.months || []).includes(m) && !(x.months || []).includes(m + 1)) return mdayOf(x, y, m);
+  return '';
+}
+/** 這一次的最後完成日（每年：這一次最後一個月的 N 號） */
+function rtDeadline(r){
+  if (!r.day || (r.freq !== 'monthly' && r.freq !== 'yearly')) return '';
+  const d = new Date(), y = d.getFullYear(); let m = d.getMonth() + 1;
+  if (r.freq === 'yearly') { const ms = r.months || []; while (m < 12 && ms.includes(m + 1)) m++; }
+  return mdayOf(r, y, m);
+}
+/** 有最後完成日的每月／每年工作（工作清冊＋App 新增），給行事曆用 */
+function rtWithDay(){
+  return M.items.filter(i => i.sec === 'routine' && (i.kind === 'monthly' || i.kind === 'yearly')).map(i => ({title:i.title, freq:i.kind, months:i.months, day:mnDay(i), mn:i.id}))
+    .concat([...S.routines.values()].filter(r => r.freq === 'monthly' || r.freq === 'yearly').map(r => ({title:r.title, freq:r.freq, months:r.months, day:r.day, note:r.due})))
+    .filter(x => x.day);
+}
+/** 快到（3 天內）或過了最後完成日、還沒打勾的例行工作（總覽「需要處理」） */
+function rtDueAlerts(){
+  const t = today(), out = [];
+  for (const f of ['monthly', 'yearly']) {
+    const done = S.checks[f].done;
+    for (const r of rtItems(f)) {
+      const dl = rtDeadline(r), st = done[ckOf(r)];
+      if (!dl || (st && st.at)) continue;
+      const n = dayDiff(t, dl);
+      if (n <= 3) out.push({r, dl, n});
+    }
+  }
+  return out.sort((a, b) => a.n - b.n);
 }
 /** 到期提醒：下一次的日期（每年的日期過了 14 天就算明年的；每月幾號過了 3 天就算下個月的） */
 const dueGrace = d => d.type === 'date' ? 30 : d.type === 'mday' ? 3 : 14;
@@ -935,6 +983,7 @@ function dueNext(d, t){
 function mnReminders(){
   const t = today(), out = [];
   for (const i of M.items) for (const d of i.dues) {
+    if (d.type === 'mday' && i.sec === 'routine' && mnDay(i)) continue;   // 例行工作有最後完成日：由例行工作提醒（打勾後就不提醒）
     const date = dueNext(d, t), n = dayDiff(t, date);
     if (isFinite(n) && n <= d.lead && n >= -dueGrace(d)) out.push({i, d, date, n});
   }
@@ -1864,7 +1913,8 @@ function renderOverview(){
     const docsMissing = [...S.hires.values()].filter(h => h.stage === 'docs' && !docsReady(h)).length;
     const fresh = R.meta ? extItems('x_screen', false) : [], top = fresh.filter(r => r.tier === '推薦面試').length;
     const remRows = (M.meta ? mnReminders() : []).map(x => `<li><button class="ov-row" type="button" data-mn-go="${esc(x.i.id)}"><span class="ov-who"><span class="ov-name">${esc(x.d.label || x.i.title)}</span><span class="ov-sub">${esc(x.i.title)}・${x.date.replace(/-/g, '/')}</span></span>${chip(dueText(x.n), x.n <= 7 ? 'warn' : '')}</button></li>`).join('');
-    alertBody = (rows || remRows ? `<ul class="ov-list">${rows}${remRows}</ul>` : '<p class="rt-empty">目前沒有報到、加保或到期事項需要處理。</p>')
+    const rtRows = rtDueAlerts().map(x => `<li><button class="ov-row" type="button" data-go="routine"><span class="ov-who"><span class="ov-name">${esc(x.r.title)}</span><span class="ov-sub">例行工作・最後完成日 ${x.dl.replace(/-/g, '/')}${x.r.due && !x.r.sheet ? '・' + esc(x.r.due) : ''}</span></span>${chip(x.n < 0 ? `已過 ${-x.n} 天・還沒打勾` : dueText(x.n), 'warn')}</button></li>`).join('');
+    alertBody = (rows || rtRows || remRows ? `<ul class="ov-list">${rows}${rtRows}${remRows}</ul>` : '<p class="rt-empty">目前沒有報到、加保或到期事項需要處理。</p>')
       + (docsMissing ? `<button class="ov-more" type="button" data-go="pipeline" data-tab="docs">已報到、證件還沒上傳 ${docsMissing} 位 →</button>` : '')
       + (S.chat.unread ? `<button class="ov-more" type="button" data-go="recruit" data-tab="x_screen">104 聊聊未讀 ${S.chat.unread} 則 →</button>` : '')
       + (S.outbox.some(o => o.status === 'failed') ? `<button class="ov-more" type="button" data-go="recruit" data-tab="x_screen">104 送出失敗 ${S.outbox.filter(o => o.status === 'failed').length} 筆 →</button>` : '')
@@ -1936,7 +1986,10 @@ const rtItems = (freq, all) => {
   const month = new Date().getMonth() + 1;
   const own = [...S.routines.values()].filter(r => r.freq === freq && (freq !== 'yearly' || all || r.months.includes(month))).sort((a, b) => a.order - b.order)
     .map(r => freq === 'yearly' && r.months.includes(month) ? Object.assign({}, r, {ck:`${r.id}@${runStart(r.months, month)}`, when:`每年 ${r.months.join('、')} 月`}) : r);
-  return mnRoutineItems(freq).concat(own);
+  const list = mnRoutineItems(freq).concat(own);
+  if (freq !== 'monthly' && freq !== 'yearly') return list;
+  const key = r => rtDeadline(r) || '9999';   // 有最後完成日的照日期排前面
+  return list.map((r, i) => ({r, i, k:key(r)})).sort((a, b) => a.k < b.k ? -1 : a.k > b.k ? 1 : a.i - b.i).map(x => x.r);
 };
 /** 每年：下一個有新工作開始的月份（顯示「下一批」） */
 function rtYearNext(){
@@ -1951,32 +2004,42 @@ function rtYearNext(){
 }
 function rtItemHTML(r, st){
   const checked = !!(st && st.at);
-  const ck = ckOf(r), cid = esc(`chk-${r.freq}-${ck}`), mi = r.sheet ? M.byId.get(r.id) : null, open = !!mi && S.rtMn.has(r.id), due = r.due || r.when || '';
+  const ck = ckOf(r), cid = esc(`chk-${r.freq}-${ck}`), mi = r.sheet ? M.byId.get(r.id) : null, open = !!mi && S.rtMn.has(r.id);
+  const dl = rtDeadline(r), n = dl ? dayDiff(today(), dl) : NaN, urgent = dl && !checked && n <= 3;
+  const sched = r.sheet ? (r.freq === 'monthly' && dl ? '' : r.due) : (r.when || '');   // 工作清冊的週期文字；每月有最後完成日就不用再寫「每月 N 號」
+  const dlTxt = dl ? `最後完成日 ${md(dl)}${checked ? '' : n < 0 ? `・已過 ${-n} 天` : n === 0 ? '・今天' : n <= 3 ? `・還有 ${n} 天` : ''}` : '';
+  const due = [sched, dlTxt].filter(Boolean).join('・'), note = r.sheet ? '' : r.due;
   return `<li class="rt-item${checked ? ' checked' : ''}"><input type="checkbox" id="${cid}" data-rt="check" data-id="${esc(ck)}" data-freq="${r.freq}"${checked ? ' checked' : ''}>
-    <label for="${cid}"><span class="rt-t">${esc(r.title)}</span>${due ? `<span class="rt-due">${esc(due)}</span>` : ''}${checked ? `<span class="rt-by">${fmtTime(st.at)}${st.by ? '・' + esc(st.by) : ''}</span>` : ''}</label>
+    <label for="${cid}"><span class="rt-t">${esc(r.title)}</span>${due ? `<span class="rt-due${urgent ? ' urgent' : ''}">${esc(due)}</span>` : ''}${note ? `<span class="rt-note">${esc(note)}</span>` : ''}${checked ? `<span class="rt-by">${fmtTime(st.at)}${st.by ? '・' + esc(st.by) : ''}</span>` : ''}</label>
     ${mi ? `<button class="rt-more" type="button" data-mn-open="${esc(r.id)}" aria-expanded="${open}">${open ? '收起' : '步驟'}</button>` : ''}
     ${open ? `<div class="rt-detail">${mnDetailHTML(mi)}</div>` : ''}</li>`;
 }
 function rtEditRow(r){
-  if (r.sheet) return `<div class="rt-edit locked"><span class="t">${esc(r.title)}</span><span class="muted">工作清冊・請改試算表</span></div>`;
+  const md2 = r.freq === 'monthly' || r.freq === 'yearly';
+  if (r.sheet) {
+    const id = esc(r.id), own = S.rtCfg.get(r.id) || '';
+    return `<div class="rt-edit locked${md2 ? ' d' : ''}"><span class="t">${esc(r.title)}</span>${md2 ? `<input class="inp dd" type="number" min="1" max="31" inputmode="numeric" id="rt-dd-${id}" data-rt-cfg="${id}" value="${own}" placeholder="${r.sheetDay || '幾號'}" aria-label="${esc(r.title)} 的最後完成日（幾號）">` : ''}<span class="muted">工作清冊</span></div>`;
+  }
   const confirming = S.rtConfirm === r.id, id = esc(r.id), y = r.freq === 'yearly';
-  return `<div class="rt-edit${y ? ' y' : ''}"><input class="inp t" id="rt-t-${id}" data-rt-field="title" data-id="${id}" value="${esc(r.title)}" maxlength="80" aria-label="項目名稱">
+  return `<div class="rt-edit${y ? ' y' : md2 ? ' m' : ''}"><input class="inp t" id="rt-t-${id}" data-rt-field="title" data-id="${id}" value="${esc(r.title)}" maxlength="80" aria-label="項目名稱">
     ${y ? `<input class="inp mo" id="rt-m-${id}" data-rt-field="months" data-id="${id}" value="${esc(r.months.join(','))}" maxlength="40" placeholder="幾月" aria-label="哪幾個月（例：3 或 2,5,8,11）">` : ''}
-    <input class="inp due" id="rt-d-${id}" data-rt-field="due" data-id="${id}" value="${esc(r.due)}" maxlength="30" placeholder="期限（選填）" aria-label="期限">
+    ${md2 ? `<input class="inp dd" type="number" min="1" max="31" inputmode="numeric" id="rt-dd-${id}" data-rt-field="day" data-id="${id}" value="${r.day || ''}" placeholder="幾號" aria-label="最後完成日（幾號）">` : ''}
+    <input class="inp due" id="rt-d-${id}" data-rt-field="due" data-id="${id}" value="${esc(r.due)}" maxlength="40" placeholder="備註（選填）" aria-label="備註">
     <button class="btn sm ${confirming ? 'danger-solid' : 'ghost danger'}" type="button" data-rt="${confirming ? 'del-yes' : 'del'}" data-id="${id}">${confirming ? '確定刪除' : '刪除'}</button></div>`;
 }
 function rtColHTML(f){
-  const items = rtItems(f.key), done = S.checks[f.key].done, y = f.key === 'yearly';
+  const items = rtItems(f.key), done = S.checks[f.key].done, y = f.key === 'yearly', md2 = y || f.key === 'monthly';
   const n = items.filter(r => done[ckOf(r)] && done[ckOf(r)].at).length;
   const manage = canRoutine();
   const editing = !!S.rtEdit[f.key] && manage;
   let list;
   if (!S.loaded) list = '<p class="rt-empty">讀取中…</p>';
   else if (editing) list = rtItems(f.key, true).map(rtEditRow).join('') +
-    `<form class="rt-add${y ? ' y' : ''}" data-freq="${f.key}"><input class="inp t" id="rt-new-${f.key}" maxlength="80" placeholder="例如：${esc(f.ex)}" aria-label="新增${f.title}項目">
+    `<form class="rt-add${y ? ' y' : md2 ? ' m' : ''}" data-freq="${f.key}"><input class="inp t" id="rt-new-${f.key}" maxlength="80" placeholder="例如：${esc(f.ex)}" aria-label="新增${f.title}項目">
       ${y ? '<input class="inp mo" id="rt-newmo-yearly" maxlength="40" placeholder="幾月" aria-label="哪幾個月（例：3 或 2,5,8,11）">' : ''}
-      <input class="inp due" id="rt-newdue-${f.key}" maxlength="30" placeholder="期限（選填）" aria-label="期限"><button class="btn sm primary" type="submit">新增</button></form>
-      ${y ? '<p class="rt-hint">每年的項目只在填的月份出現在清單上；連續的月份（例如 11,12）算同一次，打一次勾就好。</p>' : ''}`;
+      ${md2 ? `<input class="inp dd" type="number" min="1" max="31" inputmode="numeric" id="rt-newday-${f.key}" placeholder="幾號" aria-label="最後完成日（幾號，可不填）">` : ''}
+      <input class="inp due" id="rt-newdue-${f.key}" maxlength="40" placeholder="備註（選填）" aria-label="備註"><button class="btn sm primary" type="submit">新增</button></form>
+      ${md2 ? `<p class="rt-hint">${y ? '每年的項目只在填的月份出現在清單上；連續的月份（例如 11,12）算同一次，打一次勾就好。' : ''}「幾號」是最後完成日，清單依日期排序，快到（3 天內）或過了還沒打勾會出現在總覽「需要處理」。工作清冊的項目也可以在這裡設最後完成日（試算表不會改）。</p>` : ''}`;
   else if (!items.length) list = `<p class="rt-empty">${f.empty}${manage ? '，按「編輯」新增項目。' : '。'}</p>`;
   else list = `<ul class="rt-list">${items.map(r => rtItemHTML(r, done[ckOf(r)])).join('')}</ul>`;
   if (y && !editing && S.loaded) { const nx = rtYearNext(); if (nx) list += `<p class="rt-next">下一批：${nx.m} 月・${esc(nx.ts.slice(0, 4).join('、'))}${nx.ts.length > 4 ? ` 等 ${nx.ts.length} 項` : ''}</p>`; }
@@ -2032,7 +2095,7 @@ function renderManual(){
   }
 }
 /* ================= 行事曆（面試、報到、工作手冊到期／週期事項、每週例行、國定假日；只彙整，不另外存資料） ================= */
-const CAL_KINDS = [['own','自訂事項'],['iv','面試'],['start','報到'],['due','工作手冊'],['wk','每週例行'],['hol','國定假日']];
+const CAL_KINDS = [['own','自訂事項'],['iv','面試'],['start','報到'],['due','工作手冊'],['wk','例行工作'],['hol','國定假日']];
 const CAL_LABEL = Object.fromEntries(CAL_KINDS), CAL_ORD = {hol:0, iv:1, own:2, start:3, due:4, wk:5};
 const realDate = x => isDate(x) && new Date(x + 'T00:00:00').getDate() === +x.slice(8, 10);
 /** 工作手冊的一個提醒在 ym 這個月落在哪一天（沒有就回傳 ''） */
@@ -2057,11 +2120,15 @@ function calEvents(ym){
   if (M.meta) {
     const y = +ym.slice(0, 4), m = +ym.slice(5, 7), last = new Date(y, m, 0).getDate();
     for (const i of M.items) {
-      for (const d of i.dues) { const x = dueInMonth(d, ym); if (x) ev.push({k:'due', date:x, time:'', title:d.label || i.title, sub:`${i.title}・提前 ${d.lead} 天提醒`, mn:i.id}); }
+      for (const d of i.dues) {
+        if (d.type === 'mday' && i.sec === 'routine' && mnDay(i)) continue;   // 有最後完成日的例行工作，下面另外放
+        const x = dueInMonth(d, ym); if (x) ev.push({k:'due', date:x, time:'', title:d.label || i.title, sub:`${i.title}・提前 ${d.lead} 天提醒`, mn:i.id});
+      }
       if (i.sec === 'routine' && i.kind === 'weekly' && i.weekday >= 0)
         for (let dd = 1; dd <= last; dd++) if (new Date(y, m - 1, dd).getDay() === i.weekday) ev.push({k:'wk', date:`${ym}-${pad(dd)}`, time:'', title:i.title, sub:`每週${WD7[i.weekday]}${i.owner ? '・' + i.owner : ''}`, mn:i.id});
     }
   }
+  for (const x of rtWithDay()) { const d = rtDueIn(x, ym); if (d) ev.push({k:'wk', date:d, time:'', title:x.title, sub:`例行工作・最後完成日${x.note ? '・' + x.note : ''}`, ...(x.mn ? {mn:x.mn} : {go2:'routine'})}); }
   for (const x of calOwnList()) if (x.date.startsWith(ym)) ev.push({k:'own', date:x.date, time:x.time, title:x.title, sub:[x.createdBy && `${x.createdBy} 新增`, x.updatedBy && x.updatedBy !== x.createdBy && `${x.updatedBy} 修改`].filter(Boolean).join('・'), note:x.note, ev:x.id});
   const hol = obj(ST.get('sched', ym + '|_m')).hol;
   if (Array.isArray(hol)) for (const d of hol) { const x = `${ym}-${pad(parseInt(d, 10))}`; if (realDate(x)) ev.push({k:'hol', date:x, time:'', title:'國定假日', sub:'班表「每月設定」填的國定假日'}); }
@@ -2075,7 +2142,7 @@ function calOwnList(){
       createdAt:r.createdAt || 0, createdBy:typeof r.createdBy === 'string' ? r.createdBy : '', updatedBy:typeof r.updatedBy === 'string' ? r.updatedBy : ''}));
 }
 function calRowHTML(e){
-  const attr = e.ev ? (canEdit() ? `data-cal-edit="${esc(e.ev)}" aria-label="修改事項：${esc(e.title)}"` : '') : e.open && S.hires.has(e.open) ? `data-open="${esc(e.open)}"` : e.mn ? `data-mn-go="${esc(e.mn)}"` : e.go ? `data-go="recruit" data-tab="${e.go}"` : '';
+  const attr = e.ev ? (canEdit() ? `data-cal-edit="${esc(e.ev)}" aria-label="修改事項：${esc(e.title)}"` : '') : e.open && S.hires.has(e.open) ? `data-open="${esc(e.open)}"` : e.mn ? `data-mn-go="${esc(e.mn)}"` : e.go ? `data-go="recruit" data-tab="${e.go}"` : e.go2 ? `data-go="${e.go2}"` : '';
   const inner = `<span class="cal-mark k-${e.k}" aria-hidden="true"></span><span class="ov-who"><span class="ov-name">${esc(e.title)}</span>${e.sub ? `<span class="ov-sub">${esc(e.sub)}</span>` : ''}${e.note ? `<span class="cal-note">${lineHTML(e.note)}</span>` : ''}</span>${chip(e.time || CAL_LABEL[e.k])}`;
   return `<li>${attr ? `<button class="ov-row" type="button" ${attr}>${inner}</button>` : `<div class="ov-row cal-static">${inner}</div>`}</li>`;
 }
@@ -2181,13 +2248,14 @@ function toggleCheck(freq, itemId, on){
 function addRoutine(freq){
   if (!FREQ_KEYS.includes(freq) || !canRoutine()) return;
   const t = $('#rt-new-' + freq), du = $('#rt-newdue-' + freq), mo = freq === 'yearly' ? $('#rt-newmo-yearly') : null;
+  const dd = $('#rt-newday-' + freq), dv = dd ? parseInt(dd.value, 10) : 0, day = dv >= 1 && dv <= 31 ? dv : 0;
   const title = t.value.trim(), due = du.value.trim(), months = mo ? parseMonths(mo.value) : [];
   if (!title) { t.focus(); return; }
   if (mo && !months.length) { mo.focus(); toast('請填這項工作在哪幾個月做（1–12，例如 3 或 2,5,8,11）'); return; }
-  t.value = ''; du.value = ''; if (mo) mo.value = '';
+  t.value = ''; du.value = ''; if (mo) mo.value = ''; if (dd) dd.value = '';
   const items = rtItems(freq, true).filter(i => !i.sheet);
   const order = items.length ? Math.max(...items.map(i => i.order)) + 1 : 1;
-  ST.save('routines', {id:rid('r'), freq, title, due, order, ...(mo ? {months} : {}), createdAt:Date.now(), createdBy:myName()});
+  ST.save('routines', {id:rid('r'), freq, title, due, order, ...(mo ? {months} : {}), ...(day ? {day} : {}), createdAt:Date.now(), createdBy:myName()});
   if (mo && !months.includes(new Date().getMonth() + 1)) toast(`已新增，會在每年 ${months.join('、')} 月出現在清單上`);
   const t2 = $('#rt-new-' + freq); if (t2) t2.focus();
 }
@@ -3214,8 +3282,21 @@ rv.addEventListener('click', e => {
 rv.addEventListener('change', e => {
   const t = e.target;
   if (t.matches('input[data-rt="check"]')) { toggleCheck(t.dataset.freq, t.dataset.id, t.checked); return; }
+  if (t.matches('[data-rt-cfg]') && canRoutine()) {   // 工作清冊項目的最後完成日（存在看板，試算表不動）
+    const ref = t.dataset.rtCfg, v = parseInt(t.value, 10), id = 'mncfg-' + ref, cur = ST.get('routines', id);
+    if (!t.value.trim()) { if (cur) ST.remove('routines', id); return; }
+    if (!(v >= 1 && v <= 31)) { t.value = S.rtCfg.get(ref) || ''; toast('最後完成日要填 1–31'); return; }
+    if (!cur || cur.day !== v) ST.save('routines', Object.assign({}, cur || {id, freq:RT_CFG, ref, createdAt:Date.now(), createdBy:myName()}, {day:v, updatedAt:Date.now(), updatedBy:myName()}));
+    return;
+  }
   if (t.matches('[data-rt-field]') && canRoutine()) {
     const cur = ST.get('routines', t.dataset.id); if (!cur) return;
+    if (t.dataset.rtField === 'day') {
+      const v = parseInt(t.value, 10), day = v >= 1 && v <= 31 ? v : 0;
+      if (t.value.trim() && !day) { t.value = cur.day || ''; toast('最後完成日要填 1–31'); return; }
+      if (day !== (cur.day || 0)) { const nx = JSON.parse(JSON.stringify(cur)); if (day) nx.day = day; else delete nx.day; ST.save('routines', nx); }
+      return;
+    }
     const field = ['due', 'months'].includes(t.dataset.rtField) ? t.dataset.rtField : 'title';
     if (field === 'months') {
       const ms = parseMonths(t.value), old = Array.isArray(cur.months) ? cur.months : [];
@@ -3230,7 +3311,7 @@ rv.addEventListener('change', e => {
     ST.save('routines', Object.assign(JSON.parse(JSON.stringify(cur)), {[field]:v}));
   }
 });
-rv.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('[data-rt-field]')) { e.preventDefault(); e.target.blur(); } });
+rv.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('[data-rt-field], [data-rt-cfg]')) { e.preventDefault(); e.target.blur(); } });
 rv.addEventListener('submit', e => { const f = e.target.closest('form.rt-add'); if (!f) return; e.preventDefault(); addRoutine(f.dataset.freq); });
 
 $('#users-view').addEventListener('click', e => {
