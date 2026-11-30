@@ -1865,21 +1865,6 @@ function renderOverview(){
   };
   const flow = `<h3 class="fm-h">招募</h3><div class="flow-mini">${BOARDS.recruit.map(fm).join('')}</div>`
     + `<h3 class="fm-h">新進人員・勞健保</h3><div class="flow-mini">${BOARDS.pipeline.filter(s => s.key !== 'done').map(fm).join('')}</div>`;
-  const rt = FREQS.map((f, i) => {
-    const items = rtItems(f.key), done = S.checks[f.key].done;
-    const left = items.filter(r => !(done[r.id] && done[r.id].at));
-    const n = items.length - left.length;
-    let body;
-    if (!S.loaded) body = '<p class="rt-empty">讀取中…</p>';
-    else if (!items.length) body = `<p class="rt-empty">${f.empty}</p>`;
-    else if (!left.length) body = '<p class="rt-empty ok">✓ 全部完成</p>';
-    else body = `<ul class="rt-list">${left.slice(0, 5).map(r => {
-      const cid = esc(`ov-chk-${r.freq}-${r.id}`);
-      return `<li class="rt-item"><input type="checkbox" id="${cid}" data-rt="check" data-id="${esc(r.id)}" data-freq="${r.freq}"><label for="${cid}"><span class="rt-t">${esc(r.title)}</span>${r.due ? `<span class="rt-due">${esc(r.due)}</span>` : ''}</label></li>`;
-    }).join('')}</ul>${left.length > 5 ? `<button class="ov-more" type="button" data-go="routine">還有 ${left.length - 5} 項 →</button>` : ''}`;
-    const pct = items.length ? Math.round(n / items.length * 100) : 0;
-    return `<div class="ov-rt${i === 0 ? ' first' : ''}"><div class="rt-h"><h3>${f.title}</h3><span class="rt-period">${periodLabel(f.key)}</span><span class="rt-prog">${items.length ? `${n}/${items.length}` : ''}</span></div>${items.length ? `<div class="rt-bar" aria-hidden="true"><i style="width:${pct}%"></i></div>` : ''}${body}</div>`;
-  }).join('');
   const t0 = today();
   // 近期面試：看板上的人（面試日期沒填就用試算表的面試時間）＋試算表裡已約、還沒填人事資料表的人
   const ups = [...S.hires.values()].filter(h => h.stage === 'interview').map(h => {
@@ -1897,10 +1882,9 @@ function renderOverview(){
       <div class="ov-col">
         <section class="ov-card" aria-labelledby="ov-up-h"><header class="ov-h"><h2 id="ov-up-h">近期面試</h2>${canEdit() ? '<button class="link" type="button" data-slots="1">面試時段 →</button>' : ''}</header>${upHTML}</section>
         <section class="ov-card" aria-labelledby="ov-alert-h"><header class="ov-h"><h2 id="ov-alert-h">需要處理</h2></header>${alertBody}</section>
-        <section class="ov-card" aria-labelledby="ov-flow-h"><header class="ov-h"><h2 id="ov-flow-h">招募・新進人員</h2><button class="link" type="button" data-go="recruit">開啟招募 →</button></header>${flow}</section>
       </div>
-      <section class="ov-card" aria-labelledby="ov-rt-h"><header class="ov-h"><h2 id="ov-rt-h">例行工作・未完成</h2><button class="link" type="button" data-go="routine">${canRoutine() ? '管理清單' : '查看全部'} →</button></header>${rt}</section>
-    </div>`;
+      <section class="ov-card" aria-labelledby="ov-flow-h"><header class="ov-h"><h2 id="ov-flow-h">招募・新進人員</h2><button class="link" type="button" data-go="recruit">開啟招募 →</button></header>${flow}</section>
+    </div>`;   // 例行工作不放總覽（2026-11-30 使用者要求），在「例行工作」頁打勾
 }
 
 /* ================= 例行工作 ================= */
@@ -3181,10 +3165,6 @@ $('#cal-view').addEventListener('click', e => {
 $('#cal-view').addEventListener('input', e => { const k = CAL_F[e.target.id]; if (k && S.calEdit) S.calEdit[k] = e.target.value; });
 $('#cal-view').addEventListener('submit', e => { if (e.target.id === 'cal-form') { e.preventDefault(); calSave(); } });
 $('#cal-view').addEventListener('keydown', e => { if (e.key === 'Escape' && S.calEdit && e.target.closest('#cal-form')) { e.preventDefault(); calStopEdit(); } });
-$('#overview-view').addEventListener('change', e => {
-  const t = e.target;
-  if (t.matches('input[data-rt="check"]')) toggleCheck(t.dataset.freq, t.dataset.id, t.checked);
-});
 const rv = $('#routine-view');
 rv.addEventListener('click', e => {
   const b = e.target.closest('button[data-rt]'); if (!b) return;
