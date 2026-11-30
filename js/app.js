@@ -15,8 +15,8 @@
  *               interviewer, rating: A|B|C|D, comment, ivAt, ivBy（面試紀錄）,
  *               form: {...}, formAt, source: 'form'（從「起士公爵人事資料表」回覆匯入；id 是 form-雜湊，重複匯入會略過）,
  *               createdAt, createdBy, updatedAt, updatedBy }
- *   routines  { id, freq: daily|weekly|monthly, title, due, order, createdAt, createdBy }
- *   checks    { id: d-YYYY-MM-DD | w-YYYY-Www | m-YYYY-MM, date: 期間第一天, freq, done: { 項目 id: { at, by } } }
+ *   routines  { id, freq: daily|weekly|monthly|yearly, title, due, order, months（每年：哪幾個月，1–12）, createdAt, createdBy }
+ *   checks    { id: d-YYYY-MM-DD | w-YYYY-Www | m-YYYY-MM | y-YYYY, date: 期間第一天, freq, done: { 項目 id（每年是 id@起始月）: { at, by } } }
  *   jobs      { id, title, keys: 應徵職位關鍵字（逗號分開）, text: 條件（# 段落、- 條件）, order }（職缺條件，管理頁編輯）；hires.crit = { job, ok: [已勾條件的 key] }
  *   manual    （只能讀，雲端後端從「HR工作清冊」試算表寫）{ id, sec, kind: daily|weekly|monthly|yearly|adhoc|project, weekday, day, months, title, owner, parts:[說明、程序、參考…], dues:[到期提醒] }
  *             例行工作清單＝清冊項目（rtItems 的 sheet: true）＋ routines；「工作手冊」頁（#manual）列出全部；總覽提醒 dues。
@@ -98,7 +98,8 @@ const RATING_KEYS = ['A','B','C','D'];
 const FREQS = [
   {key:'daily',   title:'每日', empty:'尚未設定每日項目',     ex:'確認今日到職人員已加保'},
   {key:'weekly',  title:'每週', empty:'尚未設定每週項目',     ex:'核對本週離職人員退保'},
-  {key:'monthly', title:'每月', empty:'尚未設定每月固定項目', ex:'核對勞健保繳款單'}
+  {key:'monthly', title:'每月', empty:'尚未設定每月固定項目', ex:'核對勞健保繳款單'},
+  {key:'yearly',  title:'每年', empty:'這個月沒有每年要做的項目', ex:'年度所得扣繳申報'}   // 只在要處理的月份出現；打勾紀錄以年計
 ];
 const FREQ_KEYS = FREQS.map(f => f.key);
 const PERMS = [
@@ -158,7 +159,7 @@ const myName = () => (AU && (AU.name() || AU.email())) || '我';
 
 /* ================= 狀態 ================= */
 const S = {
-  hires:new Map(), routines:new Map(), checks:{daily:{done:{}}, weekly:{done:{}}, monthly:{done:{}}}, loaded:false,
+  hires:new Map(), routines:new Map(), checks:{daily:{done:{}}, weekly:{done:{}}, monthly:{done:{}}, yearly:{done:{}}}, loaded:false,
   month:curMonth(), q:'', tabs:{recruit:'interview', pipeline:'docs'}, open:{}, view:'overview',
   openId:null, creating:false, confirm:null, uploading:{}, pendingSlot:null, showId:false,
   rtEdit:{}, rtConfirm:null, imp:null,
@@ -213,8 +214,20 @@ function normForm(f){
 function normRt(id, d){
   d = obj(d);
   if (!FREQ_KEYS.includes(d.freq) || !str(d.title)) return null;
-  return {id, freq:d.freq, title:str(d.title), due:str(d.due), order: typeof d.order === 'number' ? d.order : 0};
+  return {id, freq:d.freq, title:str(d.title), due:str(d.due), order: typeof d.order === 'number' ? d.order : 0,
+    months: d.freq === 'yearly' && Array.isArray(d.months) ? [...new Set(d.months.filter(m => Number.isInteger(m) && m >= 1 && m <= 12))].sort((a, b) => a - b) : []};
 }
+/** 月份文字 → [1–12]：「3」「2,5,8,11」「11.12」「1-3」（區間會展開） */
+function parseMonths(v){
+  const out = new Set();
+  String(v || '').replace(/(\d{1,2})\s*[-~～到至]\s*(\d{1,2})/g, (_, a, b) => { for (let m = +a; m <= +b && m <= 12; m++) out.add(m); return ' '; })
+    .split(/[^0-9]+/).filter(Boolean).forEach(x => out.add(+x));
+  return [...out].filter(m => m >= 1 && m <= 12).sort((a, b) => a - b);
+}
+/** 連續的月份（例如 11、12 月）算同一次：回傳這一次從幾月開始 */
+const runStart = (months, m) => { let s = m; while (s > 1 && months.includes(s - 1)) s--; return s; };
+/** 打勾用的代號：每年的項目是「id@這一次的起始月」，同一年的不同次（例如 2、5、8、11 月）分開打勾 */
+const ckOf = r => r.ck || r.id;
 function pullFromStore(){
   S.hires = new Map(ST.list('hires').map(d => [d.id, norm(d.id, d)]));
   S.routines = new Map(ST.list('routines').map(d => [d.id, normRt(d.id, d)]).filter(([, r]) => r));
@@ -898,11 +911,11 @@ function mnDue(i){
   if (i.kind === 'yearly') return `每年 ${i.months.join('、')} 月`;
   return '';
 }
-/** 工作清冊裡這個期間要做的項目（每年的項目只在那幾個月出現在「每月」） */
+/** 工作清冊裡這個期間要做的項目（每年的項目只在要處理的月份出現在「每年」） */
 function mnRoutineItems(freq){
   const month = new Date().getMonth() + 1;
-  return M.items.filter(i => i.sec === 'routine' && (freq === 'daily' ? i.kind === 'daily' : freq === 'weekly' ? i.kind === 'weekly' : (i.kind === 'monthly' || (i.kind === 'yearly' && i.months.includes(month)))))
-    .map((i, n) => ({id:i.id, freq, title:i.title, due:mnDue(i), order:n, sheet:true}));
+  return M.items.filter(i => i.sec === 'routine' && i.kind === freq && (freq !== 'yearly' || i.months.includes(month)))
+    .map((i, n) => ({id:i.id, freq, title:i.title, due:mnDue(i), order:n, sheet:true, ...(freq === 'yearly' ? {ck:`${i.id}@${runStart(i.months, month)}`} : {})}));
 }
 /** 到期提醒：下一次的日期（每年的日期過了 14 天就算明年的；每月幾號過了 3 天就算下個月的） */
 const dueGrace = d => d.type === 'date' ? 30 : d.type === 'mday' ? 3 : 14;
@@ -1248,7 +1261,7 @@ function renderViews(){
   const inRecruit = all.filter(h => ['interview','confirm','offer'].includes(h.stage)).length;
   const inFlow = all.filter(h => ACTIVE.includes(h.stage)).length;
   let left = 0;
-  for (const f of FREQS) { const d = S.checks[f.key].done; left += rtItems(f.key).filter(r => !(d[r.id] && d[r.id].at)).length; }
+  for (const f of FREQS) { const d = S.checks[f.key].done; left += rtItems(f.key).filter(r => !(d[ckOf(r)] && d[ckOf(r)].at)).length; }
   const urgent = S.loaded ? overviewAlerts().filter(a => a.sev >= 2).length : 0;
   const remN = M.meta ? mnReminders().length : 0;
   const tabs = [
@@ -1898,12 +1911,13 @@ function isoWeek(d){
 const mondayOf = d => new Date(d.getFullYear(), d.getMonth(), d.getDate() - (d.getDay() + 6) % 7);
 function periodKeys(){
   const d = new Date(), wk = isoWeek(d);
-  return {daily:'d-' + ymd(d), weekly:`w-${wk.y}-W${pad(wk.w)}`, monthly:'m-' + ymd(d).slice(0, 7)};
+  return {daily:'d-' + ymd(d), weekly:`w-${wk.y}-W${pad(wk.w)}`, monthly:'m-' + ymd(d).slice(0, 7), yearly:'y-' + d.getFullYear()};
 }
 function periodStart(freq){
   const d = new Date();
   if (freq === 'daily') return ymd(d);
   if (freq === 'weekly') return ymd(mondayOf(d));
+  if (freq === 'yearly') return d.getFullYear() + '-01-01';
   return ymd(d).slice(0, 7) + '-01';
 }
 function periodLabel(freq){
@@ -1913,37 +1927,59 @@ function periodLabel(freq){
     const mon = mondayOf(d), sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6);
     return `${mon.getMonth() + 1}/${mon.getDate()}–${sun.getMonth() + 1}/${sun.getDate()}`;
   }
+  if (freq === 'yearly') return `${d.getMonth() + 1} 月要做的`;
   return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`;
 }
-/** 例行工作清單：工作清冊的項目（sheet: true，只能在試算表改）＋在 App 裡新增的項目 */
-const rtItems = freq => mnRoutineItems(freq).concat([...S.routines.values()].filter(r => r.freq === freq).sort((a, b) => a.order - b.order));
+/** 例行工作清單：工作清冊的項目（sheet: true，只能在試算表改）＋在 App 裡新增的項目。
+ *  每年的項目只在要處理的月份出現（all: true 時列出 App 新增的全部每年項目，給「編輯」用） */
+const rtItems = (freq, all) => {
+  const month = new Date().getMonth() + 1;
+  const own = [...S.routines.values()].filter(r => r.freq === freq && (freq !== 'yearly' || all || r.months.includes(month))).sort((a, b) => a.order - b.order)
+    .map(r => freq === 'yearly' && r.months.includes(month) ? Object.assign({}, r, {ck:`${r.id}@${runStart(r.months, month)}`, when:`每年 ${r.months.join('、')} 月`}) : r);
+  return mnRoutineItems(freq).concat(own);
+};
+/** 每年：下一個有新工作開始的月份（顯示「下一批」） */
+function rtYearNext(){
+  const m0 = new Date().getMonth() + 1;
+  for (let k = 1; k <= 12; k++) {
+    const m = (m0 + k - 1) % 12 + 1, starts = ms => ms.includes(m) && runStart(ms, m) === m;
+    const ts = M.items.filter(i => i.sec === 'routine' && i.kind === 'yearly' && starts(i.months)).map(i => i.title)
+      .concat([...S.routines.values()].filter(r => r.freq === 'yearly' && starts(r.months)).map(r => r.title));
+    if (ts.length) return {m, ts};
+  }
+  return null;
+}
 function rtItemHTML(r, st){
   const checked = !!(st && st.at);
-  const cid = esc(`chk-${r.freq}-${r.id}`), mi = r.sheet ? M.byId.get(r.id) : null, open = !!mi && S.rtMn.has(r.id);
-  return `<li class="rt-item${checked ? ' checked' : ''}"><input type="checkbox" id="${cid}" data-rt="check" data-id="${esc(r.id)}" data-freq="${r.freq}"${checked ? ' checked' : ''}>
-    <label for="${cid}"><span class="rt-t">${esc(r.title)}</span>${r.due ? `<span class="rt-due">${esc(r.due)}</span>` : ''}${checked ? `<span class="rt-by">${fmtTime(st.at)}${st.by ? '・' + esc(st.by) : ''}</span>` : ''}</label>
+  const ck = ckOf(r), cid = esc(`chk-${r.freq}-${ck}`), mi = r.sheet ? M.byId.get(r.id) : null, open = !!mi && S.rtMn.has(r.id), due = r.due || r.when || '';
+  return `<li class="rt-item${checked ? ' checked' : ''}"><input type="checkbox" id="${cid}" data-rt="check" data-id="${esc(ck)}" data-freq="${r.freq}"${checked ? ' checked' : ''}>
+    <label for="${cid}"><span class="rt-t">${esc(r.title)}</span>${due ? `<span class="rt-due">${esc(due)}</span>` : ''}${checked ? `<span class="rt-by">${fmtTime(st.at)}${st.by ? '・' + esc(st.by) : ''}</span>` : ''}</label>
     ${mi ? `<button class="rt-more" type="button" data-mn-open="${esc(r.id)}" aria-expanded="${open}">${open ? '收起' : '步驟'}</button>` : ''}
     ${open ? `<div class="rt-detail">${mnDetailHTML(mi)}</div>` : ''}</li>`;
 }
 function rtEditRow(r){
   if (r.sheet) return `<div class="rt-edit locked"><span class="t">${esc(r.title)}</span><span class="muted">工作清冊・請改試算表</span></div>`;
-  const confirming = S.rtConfirm === r.id, id = esc(r.id);
-  return `<div class="rt-edit"><input class="inp t" id="rt-t-${id}" data-rt-field="title" data-id="${id}" value="${esc(r.title)}" maxlength="80" aria-label="項目名稱">
+  const confirming = S.rtConfirm === r.id, id = esc(r.id), y = r.freq === 'yearly';
+  return `<div class="rt-edit${y ? ' y' : ''}"><input class="inp t" id="rt-t-${id}" data-rt-field="title" data-id="${id}" value="${esc(r.title)}" maxlength="80" aria-label="項目名稱">
+    ${y ? `<input class="inp mo" id="rt-m-${id}" data-rt-field="months" data-id="${id}" value="${esc(r.months.join(','))}" maxlength="40" placeholder="幾月" aria-label="哪幾個月（例：3 或 2,5,8,11）">` : ''}
     <input class="inp due" id="rt-d-${id}" data-rt-field="due" data-id="${id}" value="${esc(r.due)}" maxlength="30" placeholder="期限（選填）" aria-label="期限">
     <button class="btn sm ${confirming ? 'danger-solid' : 'ghost danger'}" type="button" data-rt="${confirming ? 'del-yes' : 'del'}" data-id="${id}">${confirming ? '確定刪除' : '刪除'}</button></div>`;
 }
 function rtColHTML(f){
-  const items = rtItems(f.key), done = S.checks[f.key].done;
-  const n = items.filter(r => done[r.id] && done[r.id].at).length;
+  const items = rtItems(f.key), done = S.checks[f.key].done, y = f.key === 'yearly';
+  const n = items.filter(r => done[ckOf(r)] && done[ckOf(r)].at).length;
   const manage = canRoutine();
   const editing = !!S.rtEdit[f.key] && manage;
   let list;
   if (!S.loaded) list = '<p class="rt-empty">讀取中…</p>';
-  else if (editing) list = items.map(rtEditRow).join('') +
-    `<form class="rt-add" data-freq="${f.key}"><input class="inp t" id="rt-new-${f.key}" maxlength="80" placeholder="例如：${esc(f.ex)}" aria-label="新增${f.title}項目">
-      <input class="inp due" id="rt-newdue-${f.key}" maxlength="30" placeholder="期限（選填）" aria-label="期限"><button class="btn sm primary" type="submit">新增</button></form>`;
+  else if (editing) list = rtItems(f.key, true).map(rtEditRow).join('') +
+    `<form class="rt-add${y ? ' y' : ''}" data-freq="${f.key}"><input class="inp t" id="rt-new-${f.key}" maxlength="80" placeholder="例如：${esc(f.ex)}" aria-label="新增${f.title}項目">
+      ${y ? '<input class="inp mo" id="rt-newmo-yearly" maxlength="40" placeholder="幾月" aria-label="哪幾個月（例：3 或 2,5,8,11）">' : ''}
+      <input class="inp due" id="rt-newdue-${f.key}" maxlength="30" placeholder="期限（選填）" aria-label="期限"><button class="btn sm primary" type="submit">新增</button></form>
+      ${y ? '<p class="rt-hint">每年的項目只在填的月份出現在清單上；連續的月份（例如 11,12）算同一次，打一次勾就好。</p>' : ''}`;
   else if (!items.length) list = `<p class="rt-empty">${f.empty}${manage ? '，按「編輯」新增項目。' : '。'}</p>`;
-  else list = `<ul class="rt-list">${items.map(r => rtItemHTML(r, done[r.id])).join('')}</ul>`;
+  else list = `<ul class="rt-list">${items.map(r => rtItemHTML(r, done[ckOf(r)])).join('')}</ul>`;
+  if (y && !editing && S.loaded) { const nx = rtYearNext(); if (nx) list += `<p class="rt-next">下一批：${nx.m} 月・${esc(nx.ts.slice(0, 4).join('、'))}${nx.ts.length > 4 ? ` 等 ${nx.ts.length} 項` : ''}</p>`; }
   const pct = items.length ? Math.round(n / items.length * 100) : 0;
   return `<section class="rt-col" aria-labelledby="rt-${f.key}">
     <header class="rt-h"><h2 id="rt-${f.key}">${f.title}</h2><span class="rt-period">${periodLabel(f.key)}</span><span class="rt-prog">${items.length ? `${n}/${items.length}` : ''}</span>${manage && S.loaded ? `<button class="btn sm ghost" type="button" data-rt="edit" data-freq="${f.key}">${editing ? '完成' : '編輯'}</button>` : ''}</header>
@@ -1959,7 +1995,7 @@ function renderRoutine(){
   try { if (aid && typeof active.selectionStart === 'number') sel = [active.selectionStart, active.selectionEnd]; } catch {}
   const vals = {};
   root.querySelectorAll('.inp').forEach(i => { if (i.id) vals[i.id] = i.value; });
-  root.innerHTML = `<p class="rt-intro">勾選紀錄依期間自動重新開始：每日於午夜、每週於週一、每月於 1 日。每個人都可以打勾，會記下時間和打勾的人。項目來自「HR工作清冊」試算表（每年的項目只在那幾個月出現），按「步驟」看說明與程序；也可以在 App 裡另外新增。</p>
+  root.innerHTML = `<p class="rt-intro">勾選紀錄依期間自動重新開始：每日於午夜、每週於週一、每月於 1 日、每年於 1 月 1 日（每年的項目只在要處理的月份出現）。每個人都可以打勾，會記下時間和打勾的人。項目來自「HR工作清冊」試算表，按「步驟」看說明與程序；也可以在 App 裡另外新增。</p>
     <div class="rt-grid">${FREQS.map(rtColHTML).join('')}</div>`;
   for (const [id, v] of Object.entries(vals)) { const el = document.getElementById(id); if (el && root.contains(el)) el.value = v; }
   if (aid) {
@@ -2144,13 +2180,15 @@ function toggleCheck(freq, itemId, on){
 }
 function addRoutine(freq){
   if (!FREQ_KEYS.includes(freq) || !canRoutine()) return;
-  const t = $('#rt-new-' + freq), du = $('#rt-newdue-' + freq);
-  const title = t.value.trim(), due = du.value.trim();
+  const t = $('#rt-new-' + freq), du = $('#rt-newdue-' + freq), mo = freq === 'yearly' ? $('#rt-newmo-yearly') : null;
+  const title = t.value.trim(), due = du.value.trim(), months = mo ? parseMonths(mo.value) : [];
   if (!title) { t.focus(); return; }
-  t.value = ''; du.value = '';
-  const items = rtItems(freq).filter(i => !i.sheet);
+  if (mo && !months.length) { mo.focus(); toast('請填這項工作在哪幾個月做（1–12，例如 3 或 2,5,8,11）'); return; }
+  t.value = ''; du.value = ''; if (mo) mo.value = '';
+  const items = rtItems(freq, true).filter(i => !i.sheet);
   const order = items.length ? Math.max(...items.map(i => i.order)) + 1 : 1;
-  ST.save('routines', {id:rid('r'), freq, title, due, order, createdAt:Date.now(), createdBy:myName()});
+  ST.save('routines', {id:rid('r'), freq, title, due, order, ...(mo ? {months} : {}), createdAt:Date.now(), createdBy:myName()});
+  if (mo && !months.includes(new Date().getMonth() + 1)) toast(`已新增，會在每年 ${months.join('、')} 月出現在清單上`);
   const t2 = $('#rt-new-' + freq); if (t2) t2.focus();
 }
 
@@ -3178,7 +3216,14 @@ rv.addEventListener('change', e => {
   if (t.matches('input[data-rt="check"]')) { toggleCheck(t.dataset.freq, t.dataset.id, t.checked); return; }
   if (t.matches('[data-rt-field]') && canRoutine()) {
     const cur = ST.get('routines', t.dataset.id); if (!cur) return;
-    const field = t.dataset.rtField === 'due' ? 'due' : 'title';
+    const field = ['due', 'months'].includes(t.dataset.rtField) ? t.dataset.rtField : 'title';
+    if (field === 'months') {
+      const ms = parseMonths(t.value), old = Array.isArray(cur.months) ? cur.months : [];
+      if (!ms.length) { t.value = old.join(','); toast('月份要填 1–12，例如 3 或 2,5,8,11'); return; }
+      t.value = ms.join(',');
+      if (ms.join() !== old.join()) ST.save('routines', Object.assign(JSON.parse(JSON.stringify(cur)), {months:ms}));
+      return;
+    }
     const v = t.value.trim();
     if (field === 'title' && !v) { t.value = cur.title; return; }
     if (v === (cur[field] || '')) return;
