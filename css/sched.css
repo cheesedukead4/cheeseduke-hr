@@ -215,7 +215,7 @@ details.sc-card[open] > .sc-sum{margin-bottom:10px}
 .sc-shifts tr.need .sh-t{border-style:dashed}
 .sc-shifts .sh-n{min-width:9em}
 .sc-shifts .sh-d{min-width:7em}
-.sc-impd > summary{cursor:pointer;font-weight:700;font-size:14px;margin:6px 0 8px}
+.sc-impd > summary,.sc-lnd > summary{cursor:pointer;font-weight:700;font-size:14px;margin:6px 0 8px}
 /* Apollo 匯出結果、班別必選、班別很多時可捲動 */
 .sc-exp{flex-basis:100%;position:relative;padding:10px 44px 10px 14px;border-radius:10px;background:var(--accent-soft);color:var(--ink);font-size:13.5px}
 .sc-exp ul{margin:6px 0 0;padding-left:20px}
@@ -224,3 +224,13 @@ details.sc-card[open] > .sc-sum{margin-bottom:10px}
 .sg-req{font-weight:400;font-size:12.5px;color:var(--ink-3)}
 .sg-shq{height:40px;margin-bottom:8px;font-family:var(--font);font-size:15px}
 .sg-shifts.many{max-height:232px;overflow:auto;padding:2px;border:1px solid var(--line);border-radius:10px}
+/* LINE 群組改班表 */
+.sc-steps{list-style:none;margin:8px 0 4px;padding:0;display:grid;gap:6px}
+.sc-steps .sc-h3{margin:10px 0 4px}
+.sc-ln-in{flex:1 1 260px;min-width:0;max-width:560px}
+.sc-ln-hook{font-family:var(--mono);font-size:12.5px}
+.sc-ok{font-weight:700;color:var(--ink)}
+.sc-ln-code{font-size:14px}
+.sc-ln-code b{font-family:var(--mono);font-size:18px;letter-spacing:.06em;color:var(--accent)}
+.sc-lnd{margin-top:12px}
+.sc-ln-help{margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);white-space:pre-wrap;font-family:var(--font);font-size:13px;line-height:1.75;color:var(--ink)}

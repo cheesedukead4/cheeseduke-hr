@@ -10,6 +10,8 @@
  * 權限：sched（班表管理）才能匯入名單、產生連結、修改、鎖定、匯出；其他人只能看。
  * 匯出：Apollo 班表匯入檔（.xlsx，格式照 Apollo「班表匯入範本」的「匯入檔」工作表；對照規則在 sched-core.js 的 apolloRows），另有明細／總表 CSV。
  *   國定假日、整天請假要匯成哪個 Apollo 狀態代碼存在 depts 的 _cfg.apollo = { H, L }（「班表設定」）。
+ * LINE 群組改班表：設定（金鑰、Webhook 代碼、綁定的群組）存在雲端後端指令碼屬性，這裡用 lineStatus／lineToken／lineCode／lineUnbind 操作；
+ *   群組訊息的解析和改班表在 Code.gs 的 lineHook_（改完一樣寫進 sched_YYYYMM，這裡同步後就看得到）。
  */
 (function () {
 'use strict';
@@ -106,6 +108,7 @@ function render(){
       <section class="ov-card sc-card" id="sc-gridsec" aria-label="部門班表" hidden></section>
       <details class="ov-card sc-card" id="sc-shift"><summary class="sc-sum"></summary><div id="sc-shift-body"></div></details>
       <details class="ov-card sc-card" id="sc-staff"><summary class="sc-sum"></summary><div id="sc-staff-body"></div></details>
+      <details class="ov-card sc-card" id="sc-line"><summary class="sc-sum">LINE 群組改班表</summary><div id="sc-line-body"></div></details>
       <details class="ov-card sc-card" id="sc-set"><summary class="sc-sum">班表設定</summary><div id="sc-set-body"></div></details>`;
     bind(root);
   }
@@ -116,6 +119,7 @@ function render(){
   renderGrid();
   keep(document.getElementById('sc-shift'), renderShifts);
   keep(document.getElementById('sc-staff'), renderStaff);
+  keep(document.getElementById('sc-line'), renderLine);
   keep(document.getElementById('sc-set'), renderSet);
 }
 function renderTop(){
@@ -507,6 +511,69 @@ function renderSet(){
     </div>
     <p class="sc-sub">選「不匯出」的日子不會出現在匯入檔裡（請假請在 Apollo 另外請假）。</p>`;
 }
+/* ---------- LINE 群組改班表（設定存在雲端後端：金鑰、Webhook 代碼、綁定的群組；這裡只顯示和操作）---------- */
+const LN = {data:null, busy:false, err:'', tokEdit:false, helpOpen:false};
+const LINE_HELP = [
+  '12/5 王小明 13-22 休1　→ 上班 13:00–22:00、休息 1 小時',
+  '12/5 王小明 A001　→ 用班別 A001 的時間',
+  '12/5 王小明 休30分　→ 只改休息時間',
+  '12/5 王小明 9-18 加班2',
+  '12/5~12/7 王小明 休　→ 連續幾天休息日',
+  '其他：例（例假）、國定、特休、病假4、清除、備註：文字',
+  '查班 王小明 12月　→ 看整個月',
+  '復原　→ 取消自己最後一次修改（6 小時內）',
+  '一次可以傳很多行；私訊機器人也可以（要是綁定群組的成員）'].join('\n');
+const isAdmin = () => !!(AU && AU.isAdmin && AU.isAdmin());
+function hookUrl(){
+  const u = ((window.HR_CLOUD || {}).url || '').trim();
+  return LN.data && LN.data.hook && u ? `${u}${u.includes('?') ? '&' : '?'}line=${LN.data.hook}` : '';
+}
+const renderLineKeep = () => { const el = document.getElementById('sc-line'); if (el) keep(el, renderLine); };
+async function lineCall(action, payload){
+  if (LN.busy) return false;
+  LN.busy = true; LN.err = ''; renderLineKeep();
+  try { const j = await AU.api(action, payload || {}); LN.data = j.line || LN.data; return true; }
+  catch (e) { LN.err = (e && e.message) || '連不到雲端，請稍後再試'; return false; }
+  finally { LN.busy = false; renderLineKeep(); }
+}
+async function copyText(text, msg){
+  try { await navigator.clipboard.writeText(text); toast(msg); }
+  catch { window.prompt('請複製', text); }
+}
+function renderLine(){
+  const el = document.getElementById('sc-line'), body = document.getElementById('sc-line-body');
+  if (!el || !body) return;
+  el.hidden = !can();
+  const d = LN.data;
+  el.querySelector('.sc-sum').textContent = 'LINE 群組改班表' + (d ? (d.group ? `（已綁定：${d.group.name}）` : '（還沒綁定群組）') : '');
+  if (!d) {
+    body.innerHTML = LN.err ? `<p class="sc-warn" role="alert">${esc(LN.err)}</p><div class="sc-row"><button class="btn" type="button" data-sc="ln-retry">重試</button></div>` : `<p class="sc-sub">${LN.busy ? '讀取中…' : '打開這一區時會讀取設定。'}</p>`;
+    return;
+  }
+  const dis = LN.busy ? ' disabled' : '', code = d.code && d.code.x > Date.now() ? d.code : null, bot = d.bot || {};
+  const tokHTML = d.token && !LN.tokEdit
+    ? `<div class="sc-row"><span class="sc-ok">已設定：${esc(bot.name || 'LINE 機器人')}${bot.id ? `（${esc(bot.id)}）` : ''}</span>${isAdmin() ? `<button class="btn" type="button" data-sc="ln-tok-edit"${dis}>更換</button>` : ''}</div>`
+    : isAdmin()
+      ? `<div class="sc-row"><input class="inp sc-ln-in" id="sc-ln-tok" type="password" autocomplete="off" spellcheck="false" placeholder="貼上 Channel access token（長期）" aria-label="LINE Channel access token" data-keep="1">
+          <button class="btn primary" type="button" data-sc="ln-tok"${dis}>${LN.busy ? '確認中…' : '儲存'}</button>${d.token ? '<button class="btn" type="button" data-sc="ln-tok-cancel">取消</button>' : ''}</div>
+        <p class="sc-sub">在 LINE Developers 打開這個官方帳號的 Channel →「Messaging API」分頁最下面的 Channel access token（long-lived），按 Issue 後複製貼上。儲存時會先向 LINE 確認；金鑰只存在雲端後端，之後不會再顯示。</p>`
+      : '<span class="sc-sub">還沒設定，請管理員設定。</span>';
+  body.innerHTML = `
+    <p class="sc-sub">把 LINE 官方帳號（機器人）加進群組，群組裡的人傳「12/5 王小明 13-22 休1」就會直接改班表，機器人會回覆改了什麼和這次多出來的工時問題。人資鎖定的月份不能改；只能改上個月到後兩個月；群組裡一般聊天不會回應。</p>
+    ${LN.err ? `<p class="sc-warn" role="alert">${esc(LN.err)}</p>` : ''}
+    <ol class="sc-steps">
+      <li><h3 class="sc-h3">1. LINE 金鑰</h3>${tokHTML}</li>
+      <li><h3 class="sc-h3">2. Webhook 網址</h3>
+        <div class="sc-row"><input class="inp sc-ln-in sc-ln-hook" id="sc-ln-hook" type="text" readonly value="${esc(hookUrl())}" aria-label="Webhook 網址"><button class="btn" type="button" data-sc="ln-copy-hook"${hookUrl() ? '' : ' disabled'}>複製</button></div>
+        <p class="sc-sub">貼到 LINE Developers「Messaging API」分頁的 Webhook URL，打開「Use webhook」。另外在 LINE 官方帳號管理後台（回應設定）把「自動回應訊息」關掉，並允許「加入群組或多人聊天室」。</p></li>
+      <li><h3 class="sc-h3">3. 綁定群組</h3>
+        ${d.group ? `<div class="sc-row"><span class="sc-ok">已綁定：${esc(d.group.name)}</span><span class="sc-sub">${when(d.group.at)}${d.group.by ? ` ${esc(d.group.by)}` : ''} 綁定</span>${confirmBtn('ln-unbind', '解除綁定', '再按一次解除綁定')}</div>` : '<p class="sc-sub">把機器人邀請進群組後，按「產生綁定碼」，在群組裡傳那一行字就綁定好了。綁定的群組裡每個人都可以改班表。</p>'}
+        <div class="sc-row">${code
+          ? `<span class="sc-ln-code">在群組傳：<b>綁定 ${esc(code.c)}</b></span><button class="btn" type="button" data-sc="ln-copy-code">複製</button><span class="sc-sub">${when(code.x)} 前有效</span><button class="btn" type="button" data-sc="ln-retry"${dis}>傳好了，重新整理</button>`
+          : `<button class="btn${d.group ? '' : ' primary'}" type="button" data-sc="ln-code"${dis}${d.token ? '' : ' disabled title="先設定 LINE 金鑰"'}>${d.group ? '改綁別的群組（產生綁定碼）' : '產生綁定碼'}</button>`}</div></li>
+    </ol>
+    <details class="sc-lnd"${LN.helpOpen ? ' open' : ''}><summary>群組裡怎麼寫</summary><pre class="sc-ln-help">${esc(LINE_HELP)}</pre></details>`;
+}
 const apMap = () => Object.assign({}, SC.APOLLO_DEF, cfg().apollo || {});
 function apOpts(cur, codes){
   return [['', '不匯出']].concat(SC.APOLLO_STATUS.filter(([k]) => codes.includes(k))).map(([k, t]) => `<option value="${k}"${cur === k ? ' selected' : ''}>${k ? `${k} ${t}` : t}</option>`).join('');
@@ -600,6 +667,27 @@ function onAct(act, el){
       if (B.confirm !== act) { setConfirm(act); return; }
       B.confirm = ''; const list = shiftsAll(); list.splice(+arg, 1); saveCfg({shifts:list}); toast('已刪除班別（已經排好的日子不受影響）'); render(); break;
     }
+    case 'ln-retry': lineCall('lineStatus'); break;
+    case 'ln-tok-edit': LN.tokEdit = true; renderLineKeep(); setTimeout(() => { const i = document.getElementById('sc-ln-tok'); if (i) i.focus(); }, 30); break;
+    case 'ln-tok-cancel': LN.tokEdit = false; renderLineKeep(); break;
+    case 'ln-tok': {
+      const i = document.getElementById('sc-ln-tok'), v = i ? i.value.trim() : '';
+      if (!v) { toast('請先貼上 LINE 的 Channel access token'); if (i) i.focus(); return; }
+      lineCall('lineToken', {value:v}).then(okd => {
+        if (!okd) return;
+        LN.tokEdit = false; const i2 = document.getElementById('sc-ln-tok'); if (i2) i2.value = '';
+        renderLineKeep(); toast(`LINE 金鑰已設定（${(LN.data.bot && LN.data.bot.name) || 'LINE 機器人'}）`);
+      });
+      break;
+    }
+    case 'ln-copy-hook': copyText(hookUrl(), '已複製 Webhook 網址，貼到 LINE Developers'); break;
+    case 'ln-code': lineCall('lineCode'); break;
+    case 'ln-copy-code': if (LN.data && LN.data.code) copyText('綁定 ' + LN.data.code.c, '已複製，貼到 LINE 群組送出'); break;
+    case 'ln-unbind':
+      if (B.confirm !== act) { setConfirm(act); return; }
+      B.confirm = '';
+      lineCall('lineUnbind').then(okd => { if (okd) toast('已解除綁定，群組傳的訊息不會再改班表'); });
+      break;
     case 'exp-apollo': exportApollo(); break;
     case 'exp-close': B.expMsg = ''; render(); break;
     case 'exp-detail': exportDetail(); break;
@@ -652,7 +740,12 @@ function bind(root){
     else if (e.target.id === 'sc-shq2') { B.shQ = e.target.value; keep(document.getElementById('sc-shift'), renderShifts); }
     else if (e.target.id === 'sc-stq') { B.stQ = e.target.value; keep(document.getElementById('sc-shift'), renderShifts); }
   });
-  root.addEventListener('toggle', e => { if (e.target.classList && e.target.classList.contains('sc-impd')) B.impOpen = e.target.open; }, true);
+  root.addEventListener('toggle', e => {
+    const t = e.target;
+    if (t.classList && t.classList.contains('sc-impd')) B.impOpen = t.open;
+    else if (t.classList && t.classList.contains('sc-lnd')) LN.helpOpen = t.open;
+    else if (t.id === 'sc-line' && t.open && !LN.data && !LN.busy && can()) lineCall('lineStatus');   // 打開才向雲端讀 LINE 設定
+  }, true);
 }
 
 /* ---------- 匯出 ---------- */
