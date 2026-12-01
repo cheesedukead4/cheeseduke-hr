@@ -2,8 +2,9 @@
  * ---------------------------------------------------------------
  * 資料（HRStore 類別 sched_YYYYMM，一位員工一個月一筆）：
  *   { id: 'YYYY-MM|員工 id', date: 'YYYY-MM', sid: 員工 id, dept: 部門名稱, days: { '01': 一天, … }, updatedAt, updatedBy }
- *   一天 { k: w 上班｜R 例假｜X 休息日｜H 國定假日｜L 請假,
- *          s: 上班 HH:MM, e: 下班 HH:MM（比上班早＝下班在隔天）, b: 休息時數, ot: 加班時數, c: 班別代碼, lv: 補／特休時數, lt: 假別, n: 備註 }
+ *   一天 { k: w 上班｜B 公差（整天）｜R 例假｜X 休息日｜H 國定假日｜L 請假,
+ *          s: 上班 HH:MM, e: 下班 HH:MM（比上班早＝下班在隔天）, b: 休息時數, ot: 加班時數, bt: 上班日另外的公差時數, c: 班別代碼, lv: 補／特休時數, lt: 假別, n: 備註 }
+ *   特殊日（節慶、會議）：人資填在月設定 { id: 'YYYY-MM|_m', sp: [{ d: 'DD', t: 名稱, y: f 節慶｜m 會議 }] }，部門自己標的存在部門狀態 { id: 'YYYY-MM|_d|部門id', sp: [...] }。
  *   班別＝Apollo 的班次代碼：人資在看板「班表」頁設定（depts 的 _cfg.shifts：[{ c: 代碼, n: 名稱, s, e, b（預設時間，可以空白）, d: 適用部門（空白＝全部） }]）。
  *   部門有班別可以選時，上班一定要選班別（Apollo 匯入「上班 W0001」要班次代碼）；選了會帶入預設時間，時間可以再調整，代碼 c 不變。
  * Apollo 匯入檔（apolloRows）：一人一天一列「工號、姓名、日期、狀態代碼、班次代碼、上班、下班」；例假 H0003、休息日 H0002，
@@ -18,9 +19,11 @@
 'use strict';
 const pad = n => String(n).padStart(2, '0');
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const KINDS = [['w','上班'],['R','例假'],['X','休息日'],['H','國定假日'],['L','請假']];
+const KINDS = [['w','上班'],['B','公差'],['R','例假'],['X','休息日'],['H','國定假日'],['L','請假']];
 const KIND_LABEL = Object.fromEntries(KINDS);
 const SHORT = {R:'例', X:'休', H:'國', L:'假'};
+const timed = k => k === 'w' || k === 'B';   // 有上下班時間的日子：上班、公差（整天）
+const SP_TYPES = {f:'節慶', m:'會議'};          // 特殊日類別
 const LEAVES = ['特休','補休','事假','病假','公假','婚假','喪假','產假','陪產假','其他'];
 const WD = ['日','一','二','三','四','五','六'];
 const DEFAULT_ANCHOR = '2026-01-05';   // 四週變形的起算日（週一）；看板「班表設定」可以改
@@ -101,8 +104,8 @@ function apolloRows(month, list, map){
     for (const dd of ddList(month)) {
       const d = days[dd], date = dateOf(month, dd);
       if (!d) continue;
-      if (d.k === 'w') {
-        if (!d.c) { skip.noCode.push(`${p.name} ${md(date)}`); continue; }
+      if (timed(d.k)) {   // 公差（整天）在 Apollo 也是上班班表（另外申請公差）
+        if (!d.c) { skip.noCode.push(`${p.name} ${md(date)}${d.k === 'B' ? '（公差）' : ''}`); continue; }
         if (!d.s || !d.e) { skip.noTime.push(`${p.name} ${md(date)}`); continue; }
         rows.push([no, p.name, date, 'W0001', d.c, d.s, d.e]);
         continue;
@@ -120,11 +123,12 @@ function cleanDay(d){
   const k = typeof d.k === 'string' && Object.prototype.hasOwnProperty.call(KIND_LABEL, d.k) ? d.k : '';
   if (!k) return null;
   const o = {k};
-  if (k === 'w') {
+  if (timed(k)) {
     const s = parseTime(d.s), e = parseTime(d.e);
     if (s) o.s = s; if (e) o.e = e;
     const b = numIn(d.b, 12); if (b) o.b = b;
     const ot = numIn(d.ot, 12); if (ot) o.ot = ot;
+    if (k === 'w') { const bt = numIn(d.bt, 12); if (bt) o.bt = bt; }   // 上班日另外的公差時數
     const c = cleanCode(d.c); if (c) o.c = c;
   }
   if (k === 'w' || k === 'L') {
@@ -146,16 +150,18 @@ function cleanDays(days, month){
   }
   return out;
 }
-function spanMins(d){ if (!d || d.k !== 'w' || !d.s || !d.e) return 0; let m = mins(d.e) - mins(d.s); if (m <= 0) m += 1440; return m; }
-/** 正常工時（下班－上班－休息） */
+function spanMins(d){ if (!d || !timed(d.k) || !d.s || !d.e) return 0; let m = mins(d.e) - mins(d.s); if (m <= 0) m += 1440; return m; }
+/** 這天的時數（下班－上班－休息）；公差（整天）也這樣算，算進公差 */
 function hoursOf(d){ const m = spanMins(d); return m ? Math.max(0, round2(m / 60 - (d.b || 0))) : 0; }
 const shiftKey = d => d && d.k === 'w' && d.s && d.e ? `${d.s}-${d.e}-${d.b || 0}` : '';
 function shiftText(d){ return d && d.s && d.e ? `${tShow(d.s)}–${tShow(d.e)}${d.b ? `（休 ${fmtH(d.b)}）` : ''}` : ''; }
 /** 給螢幕閱讀器與匯出用的一天說明 */
 function dayText(d){
   if (!d) return '未排';
-  if (d.k === 'w') {
-    const p = [d.s && d.e ? `${d.c ? `班別 ${d.c}，` : ''}上班 ${tShow(d.s)} 到 ${tShow(d.e)}，休息 ${fmtH(d.b || 0)} 小時，工時 ${fmtH(hoursOf(d))} 小時` : '上班（時間未填）'];
+  if (timed(d.k)) {
+    const w = d.k === 'B' ? '公差' : '上班';
+    const p = [d.s && d.e ? `${d.c ? `班別 ${d.c}，` : ''}${w} ${tShow(d.s)} 到 ${tShow(d.e)}，休息 ${fmtH(d.b || 0)} 小時，${d.k === 'B' ? '公差' : '工時'} ${fmtH(hoursOf(d))} 小時` : `${w}（時間未填）`];
+    if (d.bt) p.push(`另有公差 ${fmtH(d.bt)} 小時`);
     if (d.ot) p.push(`加班 ${fmtH(d.ot)} 小時`);
     if (d.lv) p.push(`${d.lt || '補／特休'} ${fmtH(d.lv)} 小時`);
     if (d.n) p.push(d.n);
@@ -167,34 +173,36 @@ function dayText(d){
 /* ---------- 四週變形工時檢查 ---------- */
 /**
  * o: { month, days: { 'YYYY-MM-DD': 一天 }（可以包含上、下個月）, anchor, target（本月應排時數，0＝不比對）, hol: ['25', …] }
- * 回傳 { sum: { work, lv, ot, total, workDays, blank }, issues: [{ sev: 'err'|'warn', text }], marks: { DD: 'err'|'warn' } }
+ * 回傳 { sum: { work: 班表, bt: 公差, ot: 加班, lv: 補／特休, total: 班表＋公差, workDays, blank }, issues: [{ sev: 'err'|'warn', text }], marks: { DD: 'err'|'warn' } }
  */
 function checkStaff(o){
   const month = o.month, days = o.days || {}, anchor = isDate(o.anchor) ? o.anchor : DEFAULT_ANCHOR;
   const issues = [], marks = {};
   const mark = (date, sev) => { if (date.slice(0, 7) !== month) return; const dd = date.slice(8); if (marks[dd] !== 'err') marks[dd] = sev; };
-  const sum = {work:0, lv:0, ot:0, total:0, workDays:0, blank:0};
+  // 加總：班表（上班）、公差（整天公差＋上班日另外的公差）、加班、補／特休；total＝班表＋公差（和應排時數比對，不含補／特休）
+  const sum = {work:0, bt:0, ot:0, lv:0, total:0, workDays:0, blank:0};
   const blanks = [];
   for (const dd of ddList(month)) {
     const date = dateOf(month, dd), d = days[date];
     if (!d) { sum.blank++; blanks.push(+dd); continue; }
-    if (d.k === 'w') sum.workDays++;
-    sum.work += hoursOf(d); sum.lv += d.lv || 0; sum.ot += d.ot || 0;
+    if (timed(d.k)) sum.workDays++;
+    if (d.k === 'B') sum.bt += hoursOf(d); else sum.work += hoursOf(d);
+    sum.bt += d.bt || 0; sum.lv += d.lv || 0; sum.ot += d.ot || 0;
   }
-  sum.work = round2(sum.work); sum.lv = round2(sum.lv); sum.ot = round2(sum.ot); sum.total = round2(sum.work + sum.lv);
+  sum.work = round2(sum.work); sum.bt = round2(sum.bt); sum.lv = round2(sum.lv); sum.ot = round2(sum.ot); sum.total = round2(sum.work + sum.bt);
   // 每一天
   const noCode = [];
   for (const dd of ddList(month)) {
     const date = dateOf(month, dd), d = days[date];
-    if (!d || d.k !== 'w') continue;
-    if (o.needCode && !d.c) noCode.push(date);
-    if (!d.s || !d.e) { issues.push({sev:'err', text:`${md(date)} 上班沒有填上下班時間`}); mark(date, 'err'); continue; }
-    const h = hoursOf(d), span = spanMins(d);
+    if (!d || !timed(d.k)) continue;
+    if (o.needCode && d.k === 'w' && !d.c) noCode.push(date);
+    if (!d.s || !d.e) { issues.push({sev:'err', text:`${md(date)} ${KIND_LABEL[d.k]}沒有填上下班時間`}); mark(date, 'err'); continue; }
+    const h = hoursOf(d) + (d.bt || 0), span = spanMins(d);   // 正常工時含公差
     if (h > LIMITS.day) { issues.push({sev:'err', text:`${md(date)} 正常工時 ${fmtH(h)} 小時，超過每天 ${LIMITS.day} 小時`}); mark(date, 'err'); }
     if (h + (d.ot || 0) > LIMITS.dayAll) { issues.push({sev:'err', text:`${md(date)} 工時含加班 ${fmtH(h + d.ot)} 小時，超過每天 ${LIMITS.dayAll} 小時`}); mark(date, 'err'); }
     if (span - (d.b || 0) * 60 > 240 && (d.b || 0) < 0.5) { issues.push({sev:'warn', text:`${md(date)} 連續工作超過 4 小時，至少要休息 30 分鐘`}); mark(date, 'warn'); }
     const pd = days[addDays(date, -1)];
-    if (pd && pd.k === 'w' && pd.s && pd.e) {
+    if (pd && timed(pd.k) && pd.s && pd.e) {
       const prevEnd = mins(pd.s) + spanMins(pd) - 1440;   // 前一天下班，換算成今天 0 點起的分鐘（負數＝前一天）
       const gap = (mins(d.s) - prevEnd) / 60;
       if (gap < LIMITS.gap) { issues.push({sev:'warn', text:`${md(date)} 和前一天下班只隔 ${fmtH(round2(gap))} 小時（換班間隔至少 ${LIMITS.gap} 小時）`}); mark(date, 'warn'); }
@@ -209,7 +217,7 @@ function checkStaff(o){
     for (let i = 0; i < 28; i++) {
       const d = days[addDays(start, i)], hf = half[i < 14 ? 0 : 1];
       if (!d) { miss++; hf.miss++; continue; }
-      work += hoursOf(d);
+      work += hoursOf(d) + (d.bt || 0);
       if (d.k === 'R' || d.k === 'X') off++;
       if (d.k === 'R') hf.r++;
     }
@@ -225,10 +233,23 @@ function checkStaff(o){
   if (blanks.length) issues.push({sev:'warn', text:`還有 ${blanks.length} 天沒排：${blanks.slice(0, 8).join('、')}${blanks.length > 8 ? '…' : ''} 日`});
   if (o.target > 0 && !blanks.length) {
     const diff = round2(sum.total - o.target);
-    if (diff) issues.push({sev:'warn', text:`本月工時＋補／特休 ${fmtH(sum.total)} 小時，應排 ${fmtH(o.target)} 小時（${diff > 0 ? '多' : '少'} ${fmtH(Math.abs(diff))} 小時）`});
+    if (diff) issues.push({sev:'warn', text:`本月班表＋公差 ${fmtH(sum.total)} 小時，應排 ${fmtH(o.target)} 小時（${diff > 0 ? '多' : '少'} ${fmtH(Math.abs(diff))} 小時${sum.lv ? `；另有補／特休 ${fmtH(sum.lv)} 小時` : ''}）`});
   }
   return {sum, issues, marks};
 }
+/** 特殊日整理成標準格式：[{ d: 'DD', t: 名稱（最多 20 字）, y: f 節慶｜m 會議 }]；不在這個月的日期、沒名稱、同一天同名的丟掉，依日期排序，最多 40 個。
+ *  雲端後端 Code.gs 的 schSp_ 是同一套規則，改一邊要改另一邊 */
+function cleanSp(list, month){
+  const max = daysIn(month), seen = new Set();
+  return (Array.isArray(list) ? list : []).map(x => {
+    if (!x || typeof x !== 'object') return null;
+    const n = parseInt(x.d, 10) || 0, d = pad(n), t = String(x.t == null ? '' : x.t).replace(/\s+/g, ' ').trim().slice(0, 20), y = x.y === 'm' ? 'm' : 'f';
+    if (!(n >= 1 && n <= max) || !t || seen.has(d + '|' + t)) return null;
+    seen.add(d + '|' + t);
+    return {d, t, y};
+  }).filter(Boolean).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0).slice(0, 40);
+}
+const spText = x => `${x.t}（${SP_TYPES[x.y]}${x.who ? '・' + x.who : ''}）`;
 /** 正職才比對「應排時數」（沒填身分也當正職） */
 const usesTarget = st => !st || !st.kind || /正職|全職/.test(st.kind);
 
@@ -237,9 +258,9 @@ const usesTarget = st => !st || !st.kind || /正職|全職/.test(st.kind);
  *        anchor, target, hol: ['25'], readOnly, onChange(changes: [{sid, dd, v: 一天|null}]), onIssues(總數) }
  */
 function Grid(root, opt){
-  const G = {opt: Object.assign({data:{}, ctx:{}, staff:[], hol:[], shifts:[]}, opt), sel:new Set(), multi:false, undo:[], last:null, checks:{}, drag:null, ed:null};
+  const G = {opt: Object.assign({data:{}, ctx:{}, staff:[], hol:[], shifts:[], sp:[]}, opt), sel:new Set(), multi:false, undo:[], last:null, checks:{}, drag:null, ed:null};
   root.classList.add('sg');
-  root.innerHTML = '<div class="sg-bar"></div><div class="sg-scroll" tabindex="-1"></div><div class="sg-selbar" hidden></div><div class="sg-issues"></div><div class="sg-ov" hidden></div>';
+  root.innerHTML = '<div class="sg-bar"></div><p class="sg-spl" hidden></p><div class="sg-scroll" tabindex="-1"></div><div class="sg-selbar" hidden></div><div class="sg-issues"></div><div class="sg-ov" hidden></div>';
   const $ = s => root.querySelector(s);
   const ck = (sid, dd) => sid + '|' + dd;
   const getDay = (sid, dd) => (G.opt.data[sid] || {})[dd] || null;
@@ -282,14 +303,17 @@ function Grid(root, opt){
   }
 
   /* ----- 畫面 ----- */
+  const numCell = x => x ? `<b>${fmtH(round2(x))}</b>` : '<span class="sg-0">0</span>';
+  const sumCells = s => `<td class="sg-sum s1">${numCell(s.work)}</td><td class="sg-sum s2">${numCell(s.bt)}</td><td class="sg-sum s3">${numCell(s.ot)}</td>`;
   function cellHTML(st, dd){
     const d = getDay(st.id, dd), m = (G.checks[st.id] || {marks:{}}).marks[dd], sel = G.sel.has(ck(st.id, dd));
     const date = dateOf(G.opt.month, dd), we = wday(date);
     let inner = '', cls = 'sg-c';
     if (!d) { cls += ' k-none'; }
     else if (d.k === 'w') { cls += ' k-w'; inner = !(d.s && d.e) ? '<span>上班</span><span>?</span>' : d.c ? `<b class="sg-code">${esc(d.c)}</b><span>${tShow(d.s)}</span>` : `<span>${tShow(d.s)}</span><span>${tShow(d.e)}</span>`; }
+    else if (d.k === 'B') { cls += ' k-B'; inner = `<b class="sg-code">公差</b><span>${d.s && d.e ? tShow(d.s) : '?'}</span>`; }
     else { cls += ' k-' + d.k; inner = `<b>${d.k === 'L' && d.lt ? esc(d.lt.slice(0, 1)) : SHORT[d.k]}</b>`; }
-    if (d && (d.ot || d.lv || d.n)) inner += '<i class="sg-dot" aria-hidden="true"></i>';
+    if (d && (d.ot || d.lv || d.n || d.bt)) inner += '<i class="sg-dot" aria-hidden="true"></i>';
     if (m) cls += ' m-' + m;
     if (sel) cls += ' sel';
     if (we === 0 || we === 6) cls += ' we';
@@ -304,21 +328,29 @@ function Grid(root, opt){
       <button type="button" class="sg-btn${G.multi ? ' on' : ''}" data-g="multi" aria-pressed="${G.multi}">${G.multi ? '結束多選' : '多選幾天一起設定'}</button>
       <button type="button" class="sg-btn" data-g="undo"${G.undo.length ? '' : ' disabled'}>復原</button>
       <span class="sg-note">${G.multi ? '點格子選取，選好按下面的「設定」' : '點格子設定那一天；點姓名可以整個月快速填入'}${matchMedia('(pointer:fine)').matches && !G.multi ? '；用滑鼠拖曳可以一次選好幾格' : ''}</span>`;
+    const sps = o.sp || [], spl = $('.sg-spl');   // 特殊日：表頭標記＋上方說明
+    spl.hidden = !sps.length;
+    spl.innerHTML = sps.length ? '<b>特殊日</b>' + sps.map(x => `<span class="sg-spi y-${x.y === 'm' ? 'm' : 'f'}">${+x.d} 日 ${esc(spText(x))}</span>`).join('') : '';
     if (!o.staff.length) { sc.innerHTML = '<p class="sg-empty">這個部門目前沒有員工。請人資在看板的「班表」頁匯入員工名單。</p>'; $('.sg-issues').innerHTML = ''; return; }
     const hol = new Set(o.hol || []);
     const head = dds.map(dd => {
-      const date = dateOf(o.month, dd), w = wday(date);
-      return `<th scope="col" class="sg-d${w === 0 || w === 6 ? ' we' : ''}${hol.has(dd) ? ' hol' : ''}"><b>${+dd}</b><i>${WD[w]}</i>${hol.has(dd) ? '<em>國定</em>' : ''}</th>`;
+      const date = dateOf(o.month, dd), w = wday(date), sp = sps.filter(x => x.d === dd);
+      const tags = (hol.has(dd) ? ['國定'] : []).concat([...new Set(sp.map(x => SP_TYPES[x.y === 'm' ? 'm' : 'f'].slice(0, 1)))]);
+      const tip = sp.map(spText).join('、');
+      return `<th scope="col" class="sg-d${w === 0 || w === 6 ? ' we' : ''}${hol.has(dd) ? ' hol' : ''}${sp.some(x => x.y !== 'm') ? ' sp-f' : ''}${sp.some(x => x.y === 'm') ? ' sp-m' : ''}"${tip ? ` title="${esc(tip)}"` : ''}><b>${+dd}</b><i>${WD[w]}</i>${tags.length ? `<em>${tags.join('·')}</em>` : ''}${tip ? `<span class="sr-only">${esc(tip)}</span>` : ''}</th>`;
     }).join('');
+    const tot = {work:0, bt:0, ot:0, total:0};
     const rows = o.staff.map(st => {
       const r = G.checks[st.id], errs = r.issues.filter(i => i.sev === 'err').length, warns = r.issues.length - errs;
+      for (const k of Object.keys(tot)) tot[k] += r.sum[k];
       const tgt = usesTarget(st) && o.target ? `<small>/ ${fmtH(o.target)}</small>` : '';
       const flag = errs ? `<a class="sg-flag err" href="#sg-i-${esc(st.id)}">${errs} 個問題</a>` : warns ? `<a class="sg-flag warn" href="#sg-i-${esc(st.id)}">${warns} 項確認</a>` : '<span class="sg-flag ok">符合</span>';
       const nm = `<span>${esc(st.name)}</span>${st.title || st.kind ? `<small>${esc([st.kind, st.title].filter(Boolean).join('・'))}</small>` : ''}`;
       return `<tr><th scope="row" class="sg-name">${ro ? `<div>${nm}</div>` : `<button type="button" data-qf="${esc(st.id)}" title="整個月快速填入">${nm}</button>`}</th>${dds.map(dd => cellHTML(st, dd)).join('')}
-        <td class="sg-sum"><b>${fmtH(r.sum.total)}</b>${tgt}${r.sum.ot ? `<small>加班 ${fmtH(r.sum.ot)}</small>` : ''}${flag}</td></tr>`;
+        ${sumCells(r.sum)}<td class="sg-sum s4"><b>${fmtH(r.sum.total)}</b>${tgt}${flag}</td></tr>`;
     }).join('');
-    sc.innerHTML = `<table class="sg-t"><caption class="sr-only">${esc(o.month)} 班表</caption><thead><tr><th scope="col" class="sg-name">員工</th>${head}<th scope="col" class="sg-sum">時數</th></tr></thead><tbody>${rows}</tbody></table>`;
+    const foot = o.staff.length > 1 ? `<tfoot><tr><th scope="row" class="sg-name"><div>合計（${o.staff.length} 人）</div></th><td colspan="${dds.length}" class="sg-ft"></td>${sumCells(tot)}<td class="sg-sum s4"><b>${fmtH(round2(tot.total))}</b></td></tr></tfoot>` : '';
+    sc.innerHTML = `<table class="sg-t"><caption class="sr-only">${esc(o.month)} 班表</caption><thead><tr><th scope="col" class="sg-name">員工</th>${head}<th scope="col" class="sg-sum s1">班表</th><th scope="col" class="sg-sum s2">公差</th><th scope="col" class="sg-sum s3">加班</th><th scope="col" class="sg-sum s4">班表＋公差</th></tr></thead><tbody>${rows}</tbody>${foot}</table>`;
     sc.scrollLeft = keepX; sc.scrollTop = keepY;
     renderSelBar(); renderIssues();
   }
@@ -333,7 +365,8 @@ function Grid(root, opt){
     const errN = list.reduce((n, st) => n + G.checks[st.id].issues.filter(i => i.sev === 'err').length, 0);
     const head = errN ? `<p class="sg-ihead err">工時檢查：${errN} 個問題要修正</p>` : list.length ? '<p class="sg-ihead warn">工時檢查：沒有違規，有幾項請確認</p>' : '<p class="sg-ihead ok">工時檢查：全部符合四週變形工時規定</p>';
     $('.sg-issues').innerHTML = head + (list.length ? '<ul>' + list.map(st => `<li id="sg-i-${esc(st.id)}"><b>${esc(st.name)}</b><ul>${G.checks[st.id].issues.map(i => `<li class="${i.sev}">${i.sev === 'err' ? '✕ ' : '△ '}${esc(i.text)}</li>`).join('')}</ul></li>`).join('') + '</ul>' : '')
-      + `<p class="sg-rule">規則（四週變形工時）：每 4 週正常工時不超過 ${LIMITS.cycle} 小時、例假＋休息日至少 ${LIMITS.off} 天、每 2 週至少 ${LIMITS.rest2w} 天例假；每天正常工時不超過 ${LIMITS.day} 小時、含加班不超過 ${LIMITS.dayAll} 小時。4 週週期從 ${md(isDate(G.opt.anchor) ? G.opt.anchor : DEFAULT_ANCHOR)}（${(isDate(G.opt.anchor) ? G.opt.anchor : DEFAULT_ANCHOR).slice(0, 4)} 年）起算，跨月的週期會連同上、下個月的班表一起檢查。</p>`;
+      + `<p class="sg-rule">規則（四週變形工時）：每 4 週正常工時不超過 ${LIMITS.cycle} 小時、例假＋休息日至少 ${LIMITS.off} 天、每 2 週至少 ${LIMITS.rest2w} 天例假；每天正常工時不超過 ${LIMITS.day} 小時、含加班不超過 ${LIMITS.dayAll} 小時。4 週週期從 ${md(isDate(G.opt.anchor) ? G.opt.anchor : DEFAULT_ANCHOR)}（${(isDate(G.opt.anchor) ? G.opt.anchor : DEFAULT_ANCHOR).slice(0, 4)} 年）起算，跨月的週期會連同上、下個月的班表一起檢查。公差也算工時。</p>
+      <p class="sg-rule">最後四欄：班表＝上班時數；公差＝整天公差＋上班日另外的公差；加班；班表＋公差（正職要等於應排時數，補／特休不算在內）。</p>`;
   }
 
   /* ----- 修改 ----- */
@@ -366,15 +399,15 @@ function Grid(root, opt){
     const cur = (one && getDay(one.sid, one.dd)) || (cells.map(c => getDay(c.sid, c.dd)).find(Boolean)) || G.last || {k:'w', b:0.5};
     const date = one && dateOf(G.opt.month, one.dd);
     const title = one ? `${esc(st ? st.name : '')} ${md(date)}（${WD[wday(date)]}）` : `設定選取的 ${cells.length} 格`;
-    const chips = commonShifts(), shifts = G.opt.shifts || [], w = cur.k === 'w' ? cur : (G.last || chips[0] || shifts[0] || {});   // 不是上班的日子改成上班時，先帶最近用的班
-    G.ed = {cells, k: cur.k, c: cur.k === 'w' ? cur.c || '' : w.c || ''};
+    const chips = commonShifts(), shifts = G.opt.shifts || [], w = timed(cur.k) ? cur : (G.last || chips[0] || shifts[0] || {});   // 不是上班的日子改成上班時，先帶最近用的班
+    G.ed = {cells, k: cur.k, c: timed(cur.k) ? cur.c || '' : w.c || ''};
     const ov = $('.sg-ov');
     ov.innerHTML = `<div class="sg-scrim" data-g="close"></div>
     <form class="sg-sheet" role="dialog" aria-modal="true" aria-labelledby="sg-ed-t" novalidate>
       <h3 id="sg-ed-t">${title}</h3>
       <div class="sg-kinds" role="group" aria-label="這天是">${KINDS.map(([k, t]) => `<button type="button" class="sg-k k-${k}" data-k="${k}" aria-pressed="${cur.k === k}">${t}</button>`).join('')}</div>
       <div class="sg-part" data-for="w">
-        ${shifts.length ? `<p class="sg-lbl" id="sg-sh-l">選班別 <span class="sg-req">必選（Apollo 班次代碼）</span></p>${shifts.length > 8 ? '<input class="sg-inp sg-shq" type="search" placeholder="找班別：代碼或名稱" aria-label="找班別" autocomplete="off">' : ''}<div class="sg-shifts${shifts.length > 8 ? ' many' : ''}" role="group" aria-labelledby="sg-sh-l">${orderShifts().map(x => `<button type="button" class="sg-chip sg-sh" data-c="${esc(x.c)}" data-s="${x.s && x.e ? x.s : ''}" data-e="${x.e}" data-b="${x.b || 0}" data-q="${esc((x.c + ' ' + x.n).toLowerCase())}" aria-pressed="false"><b>${esc(x.c)}</b>${x.n ? `<span>${esc(x.n)}</span>` : ''}${x.s && x.e ? `<small>${esc(shiftText(x))}</small>` : ''}</button>`).join('')}</div><p class="sg-lbl">上下班時間（可以調整）</p>`
+        ${shifts.length ? `<p class="sg-lbl" id="sg-sh-l">選班別 <span class="sg-req" data-req>必選（Apollo 班次代碼）</span></p>${shifts.length > 8 ? '<input class="sg-inp sg-shq" type="search" placeholder="找班別：代碼或名稱" aria-label="找班別" autocomplete="off">' : ''}<div class="sg-shifts${shifts.length > 8 ? ' many' : ''}" role="group" aria-labelledby="sg-sh-l">${orderShifts().map(x => `<button type="button" class="sg-chip sg-sh" data-c="${esc(x.c)}" data-s="${x.s && x.e ? x.s : ''}" data-e="${x.e}" data-b="${x.b || 0}" data-q="${esc((x.c + ' ' + x.n).toLowerCase())}" aria-pressed="false"><b>${esc(x.c)}</b>${x.n ? `<span>${esc(x.n)}</span>` : ''}${x.s && x.e ? `<small>${esc(shiftText(x))}</small>` : ''}</button>`).join('')}</div><p class="sg-lbl">上下班時間（可以調整）</p>`
           : chips.length ? `<div class="sg-chips" aria-label="常用時段">${chips.map(c => `<button type="button" class="sg-chip" data-s="${c.s}" data-e="${c.e}" data-b="${c.b}">${esc(shiftText(c))}</button>`).join('')}</div>` : ''}
         <div class="sg-row3">
           <label>上班<input class="sg-inp" name="s" inputmode="decimal" autocomplete="off" placeholder="7:00" value="${esc(tShow(w.s || ''))}"></label>
@@ -382,12 +415,16 @@ function Grid(root, opt){
           <label>休息（小時）<input class="sg-inp" name="b" inputmode="decimal" autocomplete="off" placeholder="0.5" value="${w.s ? fmtH(w.b || 0) : '0.5'}"></label>
         </div>
         <p class="sg-hint" data-hours></p>
-        <details${cur.ot || (cur.k === 'w' && cur.lv) ? ' open' : ''}><summary>加班、補／特休時數</summary>
+        <details${cur.ot || cur.bt || (cur.k === 'w' && cur.lv) ? ' open' : ''}><summary data-sum-w>加班、公差、補／特休時數</summary>
           <div class="sg-row3">
             <label>加班（小時）<input class="sg-inp" name="ot" inputmode="decimal" autocomplete="off" value="${cur.ot ? fmtH(cur.ot) : ''}"></label>
+            <label data-only-w>另外公差（小時）<input class="sg-inp" name="bt" inputmode="decimal" autocomplete="off" value="${cur.k === 'w' && cur.bt ? fmtH(cur.bt) : ''}"></label>
+          </div>
+          <div class="sg-row3" data-only-w>
             <label>補／特休（小時）<input class="sg-inp" name="lvw" inputmode="decimal" autocomplete="off" value="${cur.k === 'w' && cur.lv ? fmtH(cur.lv) : ''}"></label>
             <label>假別<select class="sg-inp" name="ltw"><option value="">—</option>${LEAVES.map(l => `<option${cur.k === 'w' && cur.lt === l ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
           </div>
+          <p class="sg-hint" data-only-w>「另外公差」是上班時間以外另外去公差的時數（例如上班前去總公司開會 2 小時），會算進公差加總；整天都在公差請選上面的「公差」。</p>
         </details>
       </div>
       <div class="sg-part" data-for="L">
@@ -408,20 +445,24 @@ function Grid(root, opt){
     ov.hidden = false;
     document.documentElement.classList.add('sg-lock');
     syncEditor();
-    const f = ov.querySelector(cur.k === 'w' ? '[name="s"]' : '.sg-k[aria-pressed="true"]');
+    const f = ov.querySelector(timed(cur.k) ? '[name="s"]' : '.sg-k[aria-pressed="true"]');
     if (f) f.focus();
   }
   function edForm(){ return $('.sg-ov form'); }
   function syncEditor(){
     const f = edForm(); if (!f) return;
     f.querySelectorAll('.sg-k').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === G.ed.k)));
-    f.querySelectorAll('.sg-part').forEach(p => { p.hidden = p.dataset.for !== G.ed.k; });
+    const k = G.ed.k, isB = k === 'B';
+    f.querySelectorAll('.sg-part').forEach(p => { p.hidden = !(p.dataset.for === k || (p.dataset.for === 'w' && isB)); });   // 公差（整天）和上班一樣填時間
+    f.querySelectorAll('[data-only-w]').forEach(x => { x.hidden = isB; });
+    const req = f.querySelector('[data-req]'); if (req) req.textContent = isB ? '可以不選（匯入 Apollo 才需要）' : '必選（Apollo 班次代碼）';
+    const sw = f.querySelector('[data-sum-w]'); if (sw) sw.textContent = isB ? '加班時數' : '加班、公差、補／特休時數';
     const h = f.querySelector('[data-hours]');
-    if (G.ed.k === 'w') {
+    if (timed(k)) {
       const fv = n => (f.querySelector(`[name="${n}"]`) || {}).value || '';
       const s = parseTime(fv('s')), e = parseTime(fv('e')), b = Number(fv('b') || 0), shifts = G.opt.shifts || [], sh = shifts.find(x => x.c === G.ed.c), parts = [];
-      if (shifts.length) parts.push(sh ? `班別 ${sh.c}${sh.n ? ' ' + sh.n : ''}` : '還沒選班別');
-      if (s && e && isFinite(b)) { const d = {k:'w', s, e, b}; parts.push(`工時 ${fmtH(hoursOf(d))} 小時${mins(e) <= mins(s) ? '（下班在隔天）' : ''}`); if (sh && sh.s && sh.e && !sameShift(sh, d)) parts.push('時間和班別預設不同'); }
+      if (shifts.length) parts.push(sh ? `班別 ${sh.c}${sh.n ? ' ' + sh.n : ''}` : isB ? '公差（沒選班別）' : '還沒選班別');
+      if (s && e && isFinite(b)) { const d = {k, s, e, b}; parts.push(`${isB ? '公差' : '工時'} ${fmtH(hoursOf(d))} 小時${mins(e) <= mins(s) ? '（下班在隔天）' : ''}`); if (sh && sh.s && sh.e && !sameShift(sh, d)) parts.push('時間和班別預設不同'); }
       else parts.push('上下班可以打 7、7.5、7:30 或 0730');
       h.textContent = parts.join('・');
       f.querySelectorAll('.sg-sh').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.c === G.ed.c)));
@@ -432,15 +473,15 @@ function Grid(root, opt){
     const err = msg => { if (!quiet) f.querySelector('.sg-err').textContent = msg; return null; };
     const num = (n, max, label) => { const s = v(n).trim(); if (!s) return 0; const x = Number(s); if (!isFinite(x) || x < 0 || x > max) return NaN; return x; };
     const k = G.ed.k, o = {k, n: v('n')};
-    if (k === 'w') {
+    if (timed(k)) {
       const s = parseTime(v('s')), e = parseTime(v('e'));
       if (!s || !e) return err(s === null || e === null ? '時間看不懂：請打 7、7.5、7:30 或 0730' : '請填上班和下班時間');
-      const b = num('b', 12), ot = num('ot', 12), lv = num('lvw', 24);
-      if ([b, ot, lv].some(x => isNaN(x))) return err('休息、加班、補／特休請填 0 到 12 之間的小時數（例如 0.5）');
-      Object.assign(o, {s, e, b, ot, lv, lt: v('ltw')});
+      const b = num('b', 12), ot = num('ot', 12), lv = k === 'w' ? num('lvw', 24) : 0, bt = k === 'w' ? num('bt', 12) : 0;
+      if ([b, ot, lv, bt].some(x => isNaN(x))) return err('休息、加班、公差、補／特休請填 0 到 12 之間的小時數（例如 0.5）');
+      Object.assign(o, {s, e, b, ot, bt, lv, lt: k === 'w' ? v('ltw') : ''});
       o.c = shiftCode(G.opt.shifts, o, G.ed.c);
-      if ((G.opt.shifts || []).length && !o.c) return err('請選班別（匯入 Apollo 需要班次代碼）');
-      if (hoursOf(o) <= 0) return err('工時算出來是 0：請檢查上下班時間和休息時數');
+      if (k === 'w' && (G.opt.shifts || []).length && !o.c) return err('請選班別（匯入 Apollo 需要班次代碼）');
+      if (hoursOf(o) <= 0) return err('時數算出來是 0：請檢查上下班時間和休息時數');
     } else if (k === 'L') {
       const lv = num('lv', 24);
       if (isNaN(lv)) return err('請假時數請填 0 到 24 之間的數字');
@@ -635,7 +676,7 @@ function Grid(root, opt){
 window.SchedCore = {
   pad, esc, KINDS, KIND_LABEL, LEAVES, WD, DEFAULT_ANCHOR, LIMITS,
   isMonth, isDate, daysIn, dateOf, wday, addDays, diffDays, shiftMonth, md, ddList,
-  parseTime, tShow, fmtH, cleanDay, cleanDays, hoursOf, spanMins, shiftText, dayText, checkStaff, usesTarget, Grid,
+  parseTime, tShow, fmtH, cleanDay, cleanDays, hoursOf, spanMins, shiftText, dayText, checkStaff, usesTarget, Grid, timed, SP_TYPES, cleanSp, spText,
   cleanCode, cleanShifts, shiftsFor, shiftCode, sameShift, APOLLO_HEAD, APOLLO_STATUS, APOLLO_DEF, apolloRows
 };
 })();

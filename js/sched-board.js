@@ -143,7 +143,23 @@ function renderMonth(){
       <label class="sc-f sc-big" for="sc-target">${m} 月正職應排時數</label><span class="sc-f"><input class="inp" id="sc-target" type="number" min="0" max="400" step="0.5" inputmode="decimal" value="${mc.target || ''}" placeholder="例：152">小時</span>
       <label class="sc-f sc-big" for="sc-hol">國定假日</label><span class="sc-f"><input class="inp" id="sc-hol" inputmode="numeric" value="${esc(hol.join(', '))}" placeholder="例：25（多天用逗號分開）">日</span>
     </div>` : `<p class="sc-mro">正職應排 <b>${mc.target ? fmtH(mc.target) + ' 小時' : '未填'}</b>　國定假日 <b>${hol.length ? hol.join('、') + ' 日' : '無'}</b></p>`}
-    <p class="sc-sub">應排時數用來比對正職員工（身分寫「正職」或空白）這個月「工時＋補／特休」的合計，兼職、工讀不比對。國定假日在部門「快速填入」時會自動排成「國定假日」。每個月各填一次，換月份用上面的 ‹ ›。</p>`;
+    <p class="sc-sub">應排時數用來比對正職員工（身分寫「正職」或空白）這個月「班表＋公差」的時數（補／特休不算），兼職、工讀不比對。國定假日在部門「快速填入」時會自動排成「國定假日」。每個月各填一次，換月份用上面的 ‹ ›。</p>
+    ${spEditorHTML(B.month, c)}`;
+}
+/** 特殊日（節慶、會議）：人資標的全公司都看得到；各部門在自己的填寫頁另外標 */
+const spOf = m => SC.cleanSp(monthCfg(m).sp, m);
+function spEditorHTML(m, c){
+  const list = spOf(m), n = SC.daysIn(m);
+  const chips = list.map((x, i) => `<span class="sg-spi y-${x.y}">${+x.d} 日 ${esc(SC.spText(x))}${c ? `<button type="button" class="sc-spx" data-sc="sp-del|${i}" aria-label="刪除 ${+x.d} 日 ${esc(x.t)}">✕</button>` : ''}</span>`).join('');
+  return `<h3 class="sc-h3">${+m.slice(5)} 月特殊日（節慶、會議）</h3>
+    <div class="sc-row sc-sps">${chips || '<span class="sc-sub">還沒有標特殊日</span>'}</div>
+    ${c ? `<div class="sc-row sc-mrow">
+      <label class="sc-f" for="sc-sp-d">日期</label><select class="inp" id="sc-sp-d" data-keep="1">${Array.from({length:n}, (_, i) => `<option value="${i + 1}">${i + 1} 日（${SC.WD[SC.wday(SC.dateOf(m, pad(i + 1)))]}）</option>`).join('')}</select>
+      <label class="sc-f" for="sc-sp-t">名稱</label><input class="inp sc-sp-t" id="sc-sp-t" maxlength="20" data-keep="1" placeholder="例：情人節、店長會議" autocomplete="off">
+      <label class="sc-f" for="sc-sp-y">類別</label><select class="inp" id="sc-sp-y" data-keep="1"><option value="f">節慶</option><option value="m">會議</option></select>
+      <button type="button" class="btn" data-sc="sp-add">新增</button>
+    </div>` : ''}
+    <p class="sc-sub">這裡標的全公司都看得到（班表表頭會標「節」「會」）；各門市也可以在自己的填寫頁標門市自己的特殊日。</p>`;
 }
 /** 每月應排時數總表：一次填好整年的正職應排時數和國定假日（和「X 月設定」是同一份資料） */
 function renderYear(){
@@ -209,9 +225,10 @@ function renderGrid(){
   if (!B.dept || !deptNames().concat([NO_DEPT]).includes(B.dept)) { sec.hidden = true; B.grid = null; B.gridKey = ''; sec.innerHTML = ''; return; }
   sec.hidden = false;
   const m = B.month, staff = staffOfDept(B.dept, m), st = statusRec(m, deptRec(B.dept)), mc = monthCfg(m), c = can();
-  const key = [B.dept, m, c, staff.map(s => s.id).join(',')].join('|');
+  const key = [B.dept, m, c, staff.map(s => s.id).join(',')].join('|');   // 特殊日改了用 set() 更新，不用重建
   const data = Object.fromEntries(staff.map(s => [s.id, daysOf(m, s.id)])), ctx = Object.fromEntries(staff.map(s => [s.id, ctxOf(m, s.id)]));
-  const opt = {month:m, staff:staff.map(s => ({id:s.id, name:s.name, title:s.title, kind:s.kind})), data, ctx, anchor:anchor(), target:Number(mc.target) || 0, hol:mc.hol || [], readOnly:!c, shifts:SC.shiftsFor(cfg().shifts, B.dept)};
+  const sp = spOf(m).concat(SC.cleanSp((st || {}).sp, m).map(x => Object.assign(x, {who:B.dept}))).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);   // 全公司＋這個部門自己標的特殊日
+  const opt = {month:m, staff:staff.map(s => ({id:s.id, name:s.name, title:s.title, kind:s.kind})), data, ctx, anchor:anchor(), target:Number(mc.target) || 0, hol:mc.hol || [], readOnly:!c, shifts:SC.shiftsFor(cfg().shifts, B.dept), sp};
   const head = `<div class="ov-h"><h2>${esc(B.dept)}　${+m.slice(0, 4)} 年 ${+m.slice(5)} 月班表</h2>${statusChip(B.dept, m)}<button type="button" class="btn icon" data-sc="close" aria-label="關閉班表" style="margin-left:auto">✕</button></div>
     <p class="sc-sub">${st && st.lock ? '已鎖定：部門連結只能看；人資在這裡改的會直接存。' : c ? '人資在這裡改的會直接存，部門連結重新整理後就看得到。' : '你沒有「班表管理」權限，只能查看。'}${st && st.sentBy ? `　送出：${esc(st.sentBy)}` : ''}</p>`;
   if (B.grid && B.gridKey === key && sec.querySelector('#sc-grid')) {
@@ -667,6 +684,20 @@ function onAct(act, el){
       if (B.confirm !== act) { setConfirm(act); return; }
       B.confirm = ''; const list = shiftsAll(); list.splice(+arg, 1); saveCfg({shifts:list}); toast('已刪除班別（已經排好的日子不受影響）'); render(); break;
     }
+    case 'sp-add': {
+      const d = document.getElementById('sc-sp-d'), t = document.getElementById('sc-sp-t'), y = document.getElementById('sc-sp-y');
+      const name = t ? t.value.replace(/\s+/g, ' ').trim() : '';
+      if (!name) { toast('請填特殊日的名稱，例如：情人節、店長會議'); if (t) t.focus(); return; }
+      const list = spOf(B.month), add = {d:pad(+d.value), t:name, y:y.value};
+      if (list.some(x => x.d === add.d && x.t === add.t)) { toast('這天已經有這個特殊日了'); return; }
+      saveMonthCfg({sp:SC.cleanSp(list.concat([add]), B.month)});
+      t.value = ''; toast(`已標 ${+add.d} 日「${name}」（${SC.SP_TYPES[add.y]}）`); render(); break;
+    }
+    case 'sp-del': {
+      const list = spOf(B.month), x = list[+arg];
+      if (!x) return;
+      list.splice(+arg, 1); saveMonthCfg({sp:list}); toast(`已刪除 ${+x.d} 日「${x.t}」`); render(); break;
+    }
     case 'ln-retry': lineCall('lineStatus'); break;
     case 'ln-tok-edit': LN.tokEdit = true; renderLineKeep(); setTimeout(() => { const i = document.getElementById('sc-ln-tok'); if (i) i.focus(); }, 30); break;
     case 'ln-tok-cancel': LN.tokEdit = false; renderLineKeep(); break;
@@ -821,7 +852,7 @@ function exportList(){
 }
 const hDec = t => t ? fmtH(Math.round((+t.slice(0, 2) + +t.slice(3, 5) / 60) * 100) / 100) : '';
 function exportDetail(){
-  const m = B.month, rows = [['員工編號', '姓名', '部門', '日期', '星期', '類別', '班別代碼', '上班時間', '下班時間', '休息時數', '工時', '加班時數', '假別', '請假時數', '備註']];
+  const m = B.month, rows = [['員工編號', '姓名', '部門', '日期', '星期', '類別', '班別代碼', '上班時間', '下班時間', '休息時數', '班表時數', '公差時數', '加班時數', '假別', '請假時數', '備註']];
   let n = 0;
   for (const {s, dept} of exportList()) {
     const days = daysOf(m, s.id);
@@ -829,7 +860,8 @@ function exportDetail(){
       const d = days[dd], date = SC.dateOf(m, dd);
       if (!d) continue;
       n++;
-      rows.push([s.no || '', s.name, dept, date.replace(/-/g, '/'), SC.WD[SC.wday(date)], SC.KIND_LABEL[d.k], d.c || '', d.s || '', d.e || '', d.k === 'w' ? fmtH(d.b || 0) : '', d.k === 'w' ? fmtH(SC.hoursOf(d)) : '', d.ot ? fmtH(d.ot) : '', d.lt || '', d.lv ? fmtH(d.lv) : '', d.n || '']);
+      const bt = (d.k === 'B' ? SC.hoursOf(d) : 0) + (d.bt || 0);
+      rows.push([s.no || '', s.name, dept, date.replace(/-/g, '/'), SC.WD[SC.wday(date)], SC.KIND_LABEL[d.k], d.c || '', d.s || '', d.e || '', SC.timed(d.k) ? fmtH(d.b || 0) : '', d.k === 'w' ? fmtH(SC.hoursOf(d)) : '', bt ? fmtH(bt) : '', d.ot ? fmtH(d.ot) : '', d.lt || '', d.lv ? fmtH(d.lv) : '', d.n || '']);
     }
   }
   if (!n) { toast('這個月還沒有任何班表可以匯出'); return; }
@@ -837,9 +869,11 @@ function exportDetail(){
   const missing = exportList().filter(x => !x.s.no).length;
   toast(`已匯出 ${n} 筆${missing ? `；有 ${missing} 位沒有員工編號，匯入 Apollo 前請補上` : ''}`);
 }
-function exportMatrix(){   // 跟原本的 Excel 班表一樣：一個人 8 列（班別、上班、下班、休息、時數、補/特休、加班、實際工時），時間用小數（7.5＝7:30）
-  const m = B.month, dds = SC.ddList(m), mc = monthCfg(m);
-  const rows = [[`${+m.slice(0, 4)} 年 ${+m.slice(5)} 月班表${mc.target ? `（正職應排 ${fmtH(mc.target)} 小時）` : ''}`], ['員工編號', '姓名', '部門', '項目'].concat(dds.map(dd => `${+dd}(${SC.WD[SC.wday(SC.dateOf(m, dd))]})`), ['合計'])];
+function exportMatrix(){   // 跟原本的 Excel 班表一樣一個人好幾列（班別、上班、下班、休息、班表時數、公差時數、補/特休、加班、班表＋公差、實際工時），時間用小數（7.5＝7:30）
+  const m = B.month, dds = SC.ddList(m), mc = monthCfg(m), hs = new Set(mc.hol || []);
+  const spDay = dd => spOf(m).filter(x => x.d === dd).map(x => x.t).concat(hs.has(dd) ? ['國定假日'] : []).join('、');
+  const rows = [[`${+m.slice(0, 4)} 年 ${+m.slice(5)} 月班表${mc.target ? `（正職應排 ${fmtH(mc.target)} 小時）` : ''}`], ['員工編號', '姓名', '部門', '項目'].concat(dds.map(dd => `${+dd}(${SC.WD[SC.wday(SC.dateOf(m, dd))]})`), ['合計']),
+    ['', '', '', '特殊日'].concat(dds.map(spDay), [''])];
   const list = exportList();
   if (!list.length) { toast('這個月沒有員工可以匯出'); return; }
   for (const {s, dept} of list) {
@@ -848,14 +882,17 @@ function exportMatrix(){   // 跟原本的 Excel 班表一樣：一個人 8 列�
       const cells = dds.map(dd => { const d = days[dd]; const v = d ? f(d) : ''; if (typeof v === 'number') sum += v; return typeof v === 'number' ? (v ? fmtH(v) : '') : v; });
       return [s.no || '', s.name, dept, label].concat(cells, [total ? fmtH(Math.round(sum * 100) / 100) : '']);
     };
-    rows.push(row('班別', d => d.k === 'w' ? d.c || '' : d.k === 'L' ? (d.lt || '請假') : SC.KIND_LABEL[d.k]));
-    rows.push(row('上班', d => d.k === 'w' ? hDec(d.s) : ''));
-    rows.push(row('下班', d => d.k === 'w' ? hDec(d.e) : ''));
-    rows.push(row('休息', d => d.k === 'w' ? (d.b || 0) : 0, true));
-    rows.push(row('時數', d => SC.hoursOf(d), true));
+    const work = d => d.k === 'w' ? SC.hoursOf(d) : 0, trip = d => (d.k === 'B' ? SC.hoursOf(d) : 0) + (d.bt || 0);
+    rows.push(row('班別', d => d.k === 'w' ? d.c || '' : d.k === 'B' ? ['公差', d.c].filter(Boolean).join(' ') : d.k === 'L' ? (d.lt || '請假') : SC.KIND_LABEL[d.k]));
+    rows.push(row('上班', d => SC.timed(d.k) ? hDec(d.s) : ''));
+    rows.push(row('下班', d => SC.timed(d.k) ? hDec(d.e) : ''));
+    rows.push(row('休息', d => SC.timed(d.k) ? (d.b || 0) : 0, true));
+    rows.push(row('班表時數', work, true));
+    rows.push(row('公差時數', trip, true));
     rows.push(row('補/特休', d => d.lv || 0, true));
     rows.push(row('加班', d => d.ot || 0, true));
-    rows.push(row('實際工時', d => SC.hoursOf(d) + (d.ot || 0), true));
+    rows.push(row('班表＋公差', d => work(d) + trip(d), true));
+    rows.push(row('實際工時', d => work(d) + trip(d) + (d.ot || 0), true));
   }
   download(`班表總表_${m}${B.dept ? '_' + B.dept : ''}.csv`, csv(rows));
   toast(`已匯出 ${list.length} 位的班表總表`);

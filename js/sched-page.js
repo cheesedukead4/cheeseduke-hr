@@ -61,15 +61,50 @@ function render(){
     <div class="sp-months" role="group" aria-label="選月份">${o.months.map(mm => `<button type="button" data-m="${mm}" aria-pressed="${mm === o.month}">${+mm.slice(5)} 月</button>`).join('')}</div>
     ${o.lock ? '<p class="sp-locked">人資已經鎖定這個月的班表，只能查看；需要調整請聯絡人資。</p>' : ''}
     ${info ? `<p class="sp-info">${info}</p>` : ''}
+    ${o.lock ? '' : `<details class="sp-spd" id="sp-spd"${st.spOpen ? ' open' : ''}><summary>標示門市的特殊日（節慶、會議）</summary><div id="sp-spbody"></div></details>`}
     <div id="sp-grid"></div>
     ${o.lock ? '' : `<div class="sp-save" id="sp-save"></div>`}`;
+  renderSp();
   st.grid = SC.Grid($('#sp-grid'), {
-    month:o.month, staff:o.staff, data:clone(o.data), ctx:o.ctx, anchor:o.anchor, target:o.target, hol:o.hol, readOnly:o.lock, shifts:o.shifts || [],
+    month:o.month, staff:o.staff, data:clone(o.data), ctx:o.ctx, anchor:o.anchor, target:o.target, hol:o.hol, readOnly:o.lock, shifts:o.shifts || [], sp:spAll(o),
     onChange: changes => { for (const c of changes) { const s = st.dirty.get(c.sid) || {}; s[c.dd] = c.v; st.dirty.set(c.sid, s); } st.msg = ''; renderSave(); },
     onIssues: n => { st.errs = n; },
     onToast: toast
   });
   renderSave();
+}
+/* 特殊日：人資標的（全公司）＋這個部門自己標的；部門自己標的在這裡新增、刪除，馬上存 */
+const spAll = o => SC.cleanSp(o.spCo, o.month).concat(SC.cleanSp(o.spOwn, o.month).map(x => Object.assign(x, {who:'本部門'}))).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
+function renderSp(){
+  const b = $('#sp-spbody'), o = st.info;
+  if (!b || !o) return;
+  const own = SC.cleanSp(o.spOwn, o.month), n = SC.daysIn(o.month), busy = st.busy ? ' disabled' : '';
+  b.innerHTML = `<p class="sp-sub">人資標的節慶、會議會自動顯示在班表上；這裡可以再標門市自己的（例如門市活動、店會）。表頭會標「節」「會」，所有人都看得到。</p>
+    <div class="sp-sps">${own.length ? own.map((x, i) => `<span class="sg-spi y-${x.y}">${+x.d} 日 ${esc(x.t)}（${SC.SP_TYPES[x.y]}）<button type="button" class="sp-spx" data-spdel="${i}"${busy} aria-label="刪除 ${+x.d} 日 ${esc(x.t)}">✕</button></span>`).join('') : '<span class="sp-sub">門市還沒有標特殊日</span>'}</div>
+    <div class="sp-spadd">
+      <label>日期<select id="sp-sp-d">${Array.from({length:n}, (_, i) => `<option value="${i + 1}">${i + 1} 日（${SC.WD[SC.wday(SC.dateOf(o.month, String(i + 1).padStart(2, '0')))]}）</option>`).join('')}</select></label>
+      <label>名稱<input id="sp-sp-t" maxlength="20" autocomplete="off" placeholder="例：週年慶、店會"></label>
+      <label>類別<select id="sp-sp-y"><option value="f">節慶</option><option value="m">會議</option></select></label>
+      <button type="button" class="sg-btn" data-spadd="1"${busy}>新增</button>
+    </div>`;
+}
+async function saveSp(list, msg){
+  if (st.busy) return;
+  st.busy = 'save'; renderSp(); renderSave();
+  try {
+    const j = await api('schSave', {m:st.info.month, rows:[], sp:list, who:($('#sp-who') || {}).value || lsGet('sch_who')});
+    Object.assign(st.info, {spCo:j.info.spCo, spOwn:j.info.spOwn, st:j.info.st, sentAt:j.info.sentAt, lock:j.info.lock});
+    st.busy = '';
+    st.grid.set({sp:spAll(st.info)});
+    const [cls, label] = statusOf(st.info), s = $('#sp-st');
+    if (s) { s.className = 'sp-st ' + cls; s.textContent = label; }
+    toast(msg);
+  } catch (e) {
+    st.busy = '';
+    if (e.code === 'locked' && e.info) { st.info = e.info; st.dirty.clear(); render(); toast(e.message); return; }
+    toast(e.message || '儲存失敗，請再試一次');
+  }
+  renderSp(); renderSave();
 }
 function renderSave(){
   const b = $('#sp-save');
@@ -97,7 +132,7 @@ async function save(send){
     st.busy = '';
     const [cls, label] = statusOf(st.info), s = $('#sp-st');
     if (s) { s.className = 'sp-st ' + cls; s.textContent = label; }
-    st.grid.set({data:clone(st.info.data), ctx:st.info.ctx, target:st.info.target, hol:st.info.hol, shifts:st.info.shifts || []});
+    st.grid.set({data:clone(st.info.data), ctx:st.info.ctx, target:st.info.target, hol:st.info.hol, shifts:st.info.shifts || [], sp:spAll(st.info)});
   } catch (e) {
     st.busy = '';
     if (e.code === 'locked' && e.info) { st.info = e.info; st.dirty.clear(); render(); toast(e.message); return; }
@@ -115,8 +150,25 @@ $('#sp').addEventListener('click', e => {
     return;
   }
   const a = e.target.closest('[data-a]');
-  if (a) save(a.dataset.a === 'send');
+  if (a) { save(a.dataset.a === 'send'); return; }
+  const add = e.target.closest('[data-spadd]');
+  if (add) {
+    const t = $('#sp-sp-t'), name = t.value.replace(/\s+/g, ' ').trim(), d = String($('#sp-sp-d').value).padStart(2, '0'), y = $('#sp-sp-y').value;
+    if (!name) { toast('請填特殊日的名稱，例如：週年慶、店會'); t.focus(); return; }
+    const own = SC.cleanSp(st.info.spOwn, st.info.month);
+    if (own.some(x => x.d === d && x.t === name)) { toast('這天已經有這個特殊日了'); return; }
+    saveSp(own.concat([{d, t:name, y}]), `已標 ${+d} 日「${name}」`);
+    return;
+  }
+  const del = e.target.closest('[data-spdel]');
+  if (del) {
+    const own = SC.cleanSp(st.info.spOwn, st.info.month), x = own[+del.dataset.spdel];
+    if (!x) return;
+    own.splice(+del.dataset.spdel, 1);
+    saveSp(own, `已刪除 ${+x.d} 日「${x.t}」`);
+  }
 });
+$('#sp').addEventListener('toggle', e => { if (e.target.id === 'sp-spd') st.spOpen = e.target.open; }, true);
 $('#sp').addEventListener('change', e => { if (e.target.id === 'sp-who') lsSet('sch_who', e.target.value.trim()); });
 window.addEventListener('beforeunload', e => { if (dirtyN()) { e.preventDefault(); e.returnValue = ''; } });
 window.addEventListener('hashchange', () => location.reload());
