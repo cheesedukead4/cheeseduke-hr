@@ -860,8 +860,8 @@ function exportDetail(){
       const d = days[dd], date = SC.dateOf(m, dd);
       if (!d) continue;
       n++;
-      const bt = (d.k === 'B' ? SC.hoursOf(d) : 0) + (d.bt || 0);
-      rows.push([s.no || '', s.name, dept, date.replace(/-/g, '/'), SC.WD[SC.wday(date)], SC.KIND_LABEL[d.k], d.c || '', d.s || '', d.e || '', SC.timed(d.k) ? fmtH(d.b || 0) : '', d.k === 'w' ? fmtH(SC.hoursOf(d)) : '', bt ? fmtH(bt) : '', d.ot ? fmtH(d.ot) : '', d.lt || '', d.lv ? fmtH(d.lv) : '', d.n || '']);
+      const h = SC.hoursOf(d), inW = d.k === 'w' ? Math.min(d.bt || 0, h) : 0, bt = d.k === 'B' ? h : inW;   // 上班中的公差從班表移到公差
+      rows.push([s.no || '', s.name, dept, date.replace(/-/g, '/'), SC.WD[SC.wday(date)], SC.KIND_LABEL[d.k], d.c || '', d.s || '', d.e || '', SC.timed(d.k) ? fmtH(d.b || 0) : '', d.k === 'w' ? fmtH(Math.round((h - inW) * 100) / 100) : '', bt ? fmtH(bt) : '', d.ot ? fmtH(d.ot) : '', d.lt || '', d.lv ? fmtH(d.lv) : '', d.n || '']);
     }
   }
   if (!n) { toast('這個月還沒有任何班表可以匯出'); return; }
@@ -882,7 +882,8 @@ function exportMatrix(){   // 跟原本的 Excel 班表一樣一個人好幾列�
       const cells = dds.map(dd => { const d = days[dd]; const v = d ? f(d) : ''; if (typeof v === 'number') sum += v; return typeof v === 'number' ? (v ? fmtH(v) : '') : v; });
       return [s.no || '', s.name, dept, label].concat(cells, [total ? fmtH(Math.round(sum * 100) / 100) : '']);
     };
-    const work = d => d.k === 'w' ? SC.hoursOf(d) : 0, trip = d => (d.k === 'B' ? SC.hoursOf(d) : 0) + (d.bt || 0);
+    const inW = d => d.k === 'w' ? Math.min(d.bt || 0, SC.hoursOf(d)) : 0;   // 上班中的公差：從班表移到公差
+    const work = d => d.k === 'w' ? SC.hoursOf(d) - inW(d) : 0, trip = d => d.k === 'B' ? SC.hoursOf(d) : inW(d);
     rows.push(row('班別', d => d.k === 'w' ? d.c || '' : d.k === 'B' ? ['公差', d.c].filter(Boolean).join(' ') : d.k === 'L' ? (d.lt || '請假') : SC.KIND_LABEL[d.k]));
     rows.push(row('上班', d => SC.timed(d.k) ? hDec(d.s) : ''));
     rows.push(row('下班', d => SC.timed(d.k) ? hDec(d.e) : ''));

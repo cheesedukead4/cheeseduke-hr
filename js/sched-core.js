@@ -3,7 +3,7 @@
  * 資料（HRStore 類別 sched_YYYYMM，一位員工一個月一筆）：
  *   { id: 'YYYY-MM|員工 id', date: 'YYYY-MM', sid: 員工 id, dept: 部門名稱, days: { '01': 一天, … }, updatedAt, updatedBy }
  *   一天 { k: w 上班｜B 公差（整天）｜R 例假｜X 休息日｜H 國定假日｜L 請假,
- *          s: 上班 HH:MM, e: 下班 HH:MM（比上班早＝下班在隔天）, b: 休息時數, ot: 加班時數, bt: 上班日另外的公差時數, c: 班別代碼, lv: 補／特休時數, lt: 假別, n: 備註 }
+ *          s: 上班 HH:MM, e: 下班 HH:MM（比上班早＝下班在隔天）, b: 休息時數, ot: 加班時數, bt: 上班時間裡去公差的時數, c: 班別代碼, lv: 補／特休時數, lt: 假別, n: 備註 }
  *   特殊日（節慶、會議）：人資填在月設定 { id: 'YYYY-MM|_m', sp: [{ d: 'DD', t: 名稱, y: f 節慶｜m 會議 }] }，部門自己標的存在部門狀態 { id: 'YYYY-MM|_d|部門id', sp: [...] }。
  *   班別＝Apollo 的班次代碼：人資在看板「班表」頁設定（depts 的 _cfg.shifts：[{ c: 代碼, n: 名稱, s, e, b（預設時間，可以空白）, d: 適用部門（空白＝全部） }]）。
  *   部門有班別可以選時，上班一定要選班別（Apollo 匯入「上班 W0001」要班次代碼）；選了會帶入預設時間，時間可以再調整，代碼 c 不變。
@@ -128,7 +128,7 @@ function cleanDay(d){
     if (s) o.s = s; if (e) o.e = e;
     const b = numIn(d.b, 12); if (b) o.b = b;
     const ot = numIn(d.ot, 12); if (ot) o.ot = ot;
-    if (k === 'w') { const bt = numIn(d.bt, 12); if (bt) o.bt = bt; }   // 上班日另外的公差時數
+    if (k === 'w') { const bt = numIn(d.bt, 12); if (bt) o.bt = bt; }   // 上班時間裡去公差的時數（算進公差、從班表扣掉）
     const c = cleanCode(d.c); if (c) o.c = c;
   }
   if (k === 'w' || k === 'L') {
@@ -161,7 +161,7 @@ function dayText(d){
   if (timed(d.k)) {
     const w = d.k === 'B' ? '公差' : '上班';
     const p = [d.s && d.e ? `${d.c ? `班別 ${d.c}，` : ''}${w} ${tShow(d.s)} 到 ${tShow(d.e)}，休息 ${fmtH(d.b || 0)} 小時，${d.k === 'B' ? '公差' : '工時'} ${fmtH(hoursOf(d))} 小時` : `${w}（時間未填）`];
-    if (d.bt) p.push(`另有公差 ${fmtH(d.bt)} 小時`);
+    if (d.bt) p.push(`其中公差 ${fmtH(d.bt)} 小時`);
     if (d.ot) p.push(`加班 ${fmtH(d.ot)} 小時`);
     if (d.lv) p.push(`${d.lt || '補／特休'} ${fmtH(d.lv)} 小時`);
     if (d.n) p.push(d.n);
@@ -179,15 +179,16 @@ function checkStaff(o){
   const month = o.month, days = o.days || {}, anchor = isDate(o.anchor) ? o.anchor : DEFAULT_ANCHOR;
   const issues = [], marks = {};
   const mark = (date, sev) => { if (date.slice(0, 7) !== month) return; const dd = date.slice(8); if (marks[dd] !== 'err') marks[dd] = sev; };
-  // 加總：班表（上班）、公差（整天公差＋上班日另外的公差）、加班、補／特休；total＝班表＋公差（和應排時數比對，不含補／特休）
+  // 加總：班表（上班）、公差（整天公差＋上班中的公差）、加班、補／特休；total＝班表＋公差（和應排時數比對，不含補／特休）
   const sum = {work:0, bt:0, ot:0, lv:0, total:0, workDays:0, blank:0};
   const blanks = [];
   for (const dd of ddList(month)) {
     const date = dateOf(month, dd), d = days[date];
     if (!d) { sum.blank++; blanks.push(+dd); continue; }
     if (timed(d.k)) sum.workDays++;
-    if (d.k === 'B') sum.bt += hoursOf(d); else sum.work += hoursOf(d);
-    sum.bt += d.bt || 0; sum.lv += d.lv || 0; sum.ot += d.ot || 0;
+    const h = hoursOf(d), t = d.k === 'w' ? Math.min(d.bt || 0, h) : 0;   // 上班中的公差：從班表移到公差
+    if (d.k === 'B') sum.bt += h; else { sum.work += h - t; sum.bt += t; }
+    sum.lv += d.lv || 0; sum.ot += d.ot || 0;
   }
   sum.work = round2(sum.work); sum.bt = round2(sum.bt); sum.lv = round2(sum.lv); sum.ot = round2(sum.ot); sum.total = round2(sum.work + sum.bt);
   // 每一天
@@ -197,7 +198,7 @@ function checkStaff(o){
     if (!d || !timed(d.k)) continue;
     if (o.needCode && d.k === 'w' && !d.c) noCode.push(date);
     if (!d.s || !d.e) { issues.push({sev:'err', text:`${md(date)} ${KIND_LABEL[d.k]}沒有填上下班時間`}); mark(date, 'err'); continue; }
-    const h = hoursOf(d) + (d.bt || 0), span = spanMins(d);   // 正常工時含公差
+    const h = hoursOf(d), span = spanMins(d);   // 正常工時（上班中的公差已經在裡面）
     if (h > LIMITS.day) { issues.push({sev:'err', text:`${md(date)} 正常工時 ${fmtH(h)} 小時，超過每天 ${LIMITS.day} 小時`}); mark(date, 'err'); }
     if (h + (d.ot || 0) > LIMITS.dayAll) { issues.push({sev:'err', text:`${md(date)} 工時含加班 ${fmtH(h + d.ot)} 小時，超過每天 ${LIMITS.dayAll} 小時`}); mark(date, 'err'); }
     if (span - (d.b || 0) * 60 > 240 && (d.b || 0) < 0.5) { issues.push({sev:'warn', text:`${md(date)} 連續工作超過 4 小時，至少要休息 30 分鐘`}); mark(date, 'warn'); }
@@ -217,7 +218,7 @@ function checkStaff(o){
     for (let i = 0; i < 28; i++) {
       const d = days[addDays(start, i)], hf = half[i < 14 ? 0 : 1];
       if (!d) { miss++; hf.miss++; continue; }
-      work += hoursOf(d) + (d.bt || 0);
+      work += hoursOf(d);
       if (d.k === 'R' || d.k === 'X') off++;
       if (d.k === 'R') hf.r++;
     }
@@ -366,7 +367,7 @@ function Grid(root, opt){
     const head = errN ? `<p class="sg-ihead err">工時檢查：${errN} 個問題要修正</p>` : list.length ? '<p class="sg-ihead warn">工時檢查：沒有違規，有幾項請確認</p>' : '<p class="sg-ihead ok">工時檢查：全部符合四週變形工時規定</p>';
     $('.sg-issues').innerHTML = head + (list.length ? '<ul>' + list.map(st => `<li id="sg-i-${esc(st.id)}"><b>${esc(st.name)}</b><ul>${G.checks[st.id].issues.map(i => `<li class="${i.sev}">${i.sev === 'err' ? '✕ ' : '△ '}${esc(i.text)}</li>`).join('')}</ul></li>`).join('') + '</ul>' : '')
       + `<p class="sg-rule">規則（四週變形工時）：每 4 週正常工時不超過 ${LIMITS.cycle} 小時、例假＋休息日至少 ${LIMITS.off} 天、每 2 週至少 ${LIMITS.rest2w} 天例假；每天正常工時不超過 ${LIMITS.day} 小時、含加班不超過 ${LIMITS.dayAll} 小時。4 週週期從 ${md(isDate(G.opt.anchor) ? G.opt.anchor : DEFAULT_ANCHOR)}（${(isDate(G.opt.anchor) ? G.opt.anchor : DEFAULT_ANCHOR).slice(0, 4)} 年）起算，跨月的週期會連同上、下個月的班表一起檢查。公差也算工時。</p>
-      <p class="sg-rule">最後四欄：班表＝上班時數；公差＝整天公差＋上班日另外的公差；加班；班表＋公差（正職要等於應排時數，補／特休不算在內）。</p>`;
+      <p class="sg-rule">最後四欄：班表＝上班時數（扣掉上班中的公差）；公差＝整天公差＋上班中的公差；加班；班表＋公差（正職要等於應排時數，補／特休不算在內）。</p>`;
   }
 
   /* ----- 修改 ----- */
@@ -418,13 +419,13 @@ function Grid(root, opt){
         <details${cur.ot || cur.bt || (cur.k === 'w' && cur.lv) ? ' open' : ''}><summary data-sum-w>加班、公差、補／特休時數</summary>
           <div class="sg-row3">
             <label>加班（小時）<input class="sg-inp" name="ot" inputmode="decimal" autocomplete="off" value="${cur.ot ? fmtH(cur.ot) : ''}"></label>
-            <label data-only-w>另外公差（小時）<input class="sg-inp" name="bt" inputmode="decimal" autocomplete="off" value="${cur.k === 'w' && cur.bt ? fmtH(cur.bt) : ''}"></label>
+            <label data-only-w>其中公差（小時）<input class="sg-inp" name="bt" inputmode="decimal" autocomplete="off" value="${cur.k === 'w' && cur.bt ? fmtH(cur.bt) : ''}"></label>
           </div>
           <div class="sg-row3" data-only-w>
             <label>補／特休（小時）<input class="sg-inp" name="lvw" inputmode="decimal" autocomplete="off" value="${cur.k === 'w' && cur.lv ? fmtH(cur.lv) : ''}"></label>
             <label>假別<select class="sg-inp" name="ltw"><option value="">—</option>${LEAVES.map(l => `<option${cur.k === 'w' && cur.lt === l ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
           </div>
-          <p class="sg-hint" data-only-w>「另外公差」是上班時間以外另外去公差的時數（例如上班前去總公司開會 2 小時），會算進公差加總；整天都在公差請選上面的「公差」。</p>
+          <p class="sg-hint" data-only-w>「其中公差」是上班時間裡有幾小時去公差（例如 9-18 其中 2 小時到總公司開會），這幾小時會從班表移到公差；整天都在公差請選上面的「公差」。</p>
         </details>
       </div>
       <div class="sg-part" data-for="L">
@@ -482,6 +483,7 @@ function Grid(root, opt){
       o.c = shiftCode(G.opt.shifts, o, G.ed.c);
       if (k === 'w' && (G.opt.shifts || []).length && !o.c) return err('請選班別（匯入 Apollo 需要班次代碼）');
       if (hoursOf(o) <= 0) return err('時數算出來是 0：請檢查上下班時間和休息時數');
+      if (bt > hoursOf(o)) return err(`其中公差不能超過當天工時 ${fmtH(hoursOf(o))} 小時`);
     } else if (k === 'L') {
       const lv = num('lv', 24);
       if (isNaN(lv)) return err('請假時數請填 0 到 24 之間的數字');
