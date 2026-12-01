@@ -335,10 +335,14 @@ function Grid(root, opt){
     if (!o.staff.length) { sc.innerHTML = '<p class="sg-empty">這個部門目前沒有員工。請人資在看板的「班表」頁匯入員工名單。</p>'; $('.sg-issues').innerHTML = ''; return; }
     const hol = new Set(o.hol || []);
     const head = dds.map(dd => {
-      const date = dateOf(o.month, dd), w = wday(date), sp = sps.filter(x => x.d === dd);
-      const tags = (hol.has(dd) ? ['國定'] : []).concat([...new Set(sp.map(x => SP_TYPES[x.y === 'm' ? 'm' : 'f'].slice(0, 1)))]);
-      const tip = sp.map(spText).join('、');
-      return `<th scope="col" class="sg-d${w === 0 || w === 6 ? ' we' : ''}${hol.has(dd) ? ' hol' : ''}${sp.some(x => x.y !== 'm') ? ' sp-f' : ''}${sp.some(x => x.y === 'm') ? ' sp-m' : ''}"${tip ? ` title="${esc(tip)}"` : ''}><b>${+dd}</b><i>${WD[w]}</i>${tags.length ? `<em>${tags.join('·')}</em>` : ''}${tip ? `<span class="sr-only">${esc(tip)}</span>` : ''}</th>`;
+      const date = dateOf(o.month, dd), w = wday(date);
+      return `<th scope="col" class="sg-d${w === 0 || w === 6 ? ' we' : ''}${hol.has(dd) ? ' hol' : ''}"><b>${+dd}</b><i>${WD[w]}</i></th>`;
+    }).join('');
+    // 日期上面一列：節日（國定假日、節慶）、會議，寫名稱，字和日期一樣大
+    const spHead = dds.map(dd => {
+      const w = wday(dateOf(o.month, dd)), items = (hol.has(dd) ? [{t:'國定假日', y:'h'}] : []).concat(sps.filter(x => x.d === dd));
+      const tip = items.map(x => x.y === 'h' ? '國定假日' : spText(x)).join('、');
+      return `<th scope="col" class="sg-spc${w === 0 || w === 6 ? ' we' : ''}${hol.has(dd) ? ' hol' : ''}"${tip ? ` title="${esc(tip)}"` : ''}>${items.map(x => `<span class="sg-spt y-${x.y === 'm' ? 'm' : x.y === 'h' ? 'h' : 'f'}">${esc(x.t)}</span>`).join('')}</th>`;
     }).join('');
     const tot = {work:0, bt:0, ot:0, total:0};
     const rows = o.staff.map(st => {
@@ -351,7 +355,9 @@ function Grid(root, opt){
         ${sumCells(r.sum)}<td class="sg-sum s4"><b>${fmtH(r.sum.total)}</b>${tgt}${flag}</td></tr>`;
     }).join('');
     const foot = o.staff.length > 1 ? `<tfoot><tr><th scope="row" class="sg-name"><div>合計（${o.staff.length} 人）</div></th><td colspan="${dds.length}" class="sg-ft"></td>${sumCells(tot)}<td class="sg-sum s4"><b>${fmtH(round2(tot.total))}</b></td></tr></tfoot>` : '';
-    sc.innerHTML = `<table class="sg-t"><caption class="sr-only">${esc(o.month)} 班表</caption><thead><tr><th scope="col" class="sg-name">員工</th>${head}<th scope="col" class="sg-sum s1">班表</th><th scope="col" class="sg-sum s2">公差</th><th scope="col" class="sg-sum s3">加班</th><th scope="col" class="sg-sum s4">班表＋公差</th></tr></thead><tbody>${rows}</tbody>${foot}</table>`;
+    sc.innerHTML = `<table class="sg-t"><caption class="sr-only">${esc(o.month)} 班表</caption><thead>
+      <tr class="sg-sprow"><th scope="row" class="sg-name sg-spn">節日・會議</th>${spHead}<th scope="col" rowspan="2" class="sg-sum s1">班表</th><th scope="col" rowspan="2" class="sg-sum s2">公差</th><th scope="col" rowspan="2" class="sg-sum s3">加班</th><th scope="col" rowspan="2" class="sg-sum s4">班表＋公差</th></tr>
+      <tr><th scope="col" class="sg-name">員工</th>${head}</tr></thead><tbody>${rows}</tbody>${foot}</table>`;
     sc.scrollLeft = keepX; sc.scrollTop = keepY;
     renderSelBar(); renderIssues();
   }
