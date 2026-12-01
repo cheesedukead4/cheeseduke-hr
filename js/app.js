@@ -20,7 +20,8 @@
  *   checks    { id: d-YYYY-MM-DD | w-YYYY-Www | m-YYYY-MM | y-YYYY, date: 期間第一天, freq, done: { 項目 id（每年是 id@起始月）: { at, by } } }
  *   jobs      { id, title, keys: 應徵職位關鍵字（逗號分開）, text: 條件（# 段落、- 條件）, order }（職缺條件，管理頁編輯）；hires.crit = { job, ok: [已勾條件的 key] }
  *   manual    （搬到看板前：只能讀，雲端後端從「HR工作清冊」試算表寫；_meta.local 有時間＝已搬到看板，在「工作手冊」頁新增、修改、刪除，
- *              週期性和到期提醒由 js/manual-parse.js 依文字算）{ id, sec, kind: daily|weekly|monthly|yearly|adhoc|project, weekday, day, months, title, owner, parts:[說明、程序、參考…], dues:[到期提醒] }
+ *              週期性和到期提醒由 js/manual-parse.js 依文字算；2026-12-01 起改成固定欄位：cyc 週期、wd 星期幾、dd 幾號、mos 哪幾個月、
+ *              due 日期（不定期／專案），有 cyc 就照欄位，舊資料沒有 cyc 才看週期性文字）{ id, sec, kind: daily|weekly|monthly|yearly|adhoc|project, weekday, day, months, title, owner, parts:[說明、程序、參考…], dues:[到期提醒] }
  *             例行工作清單＝清冊項目（rtItems 的 sheet: true）＋ routines；「工作手冊」頁（#manual）列出全部；總覽提醒 dues。
  *   events    { id, date, time, title, note, createdAt, createdBy, updatedAt, updatedBy }（行事曆上自己新增的事項；要有人事資料編輯權限才能新增、修改、刪除）
  *   recruit   （只能讀，雲端後端寫）{ id, src: screen 篩選名單 | invite 面試邀約 | result 面試結果追蹤 | meta, name, job, ... }
@@ -906,7 +907,8 @@ function cleanManual(d){
   return {id:String(d.id), sec: d.sec === 'project' ? 'project' : 'routine', kind: MN_KINDS.includes(d.kind) ? d.kind : 'adhoc', freqRaw:s(d.freqRaw, 40), title:s(d.title, 80),
     weekday: Number.isInteger(d.weekday) ? d.weekday : -1, day: Number.isInteger(d.day) ? d.day : 0,
     months: Array.isArray(d.months) ? d.months.filter(m => Number.isInteger(m) && m >= 1 && m <= 12) : [],
-    owner:s(d.owner, 40), taught:s(d.taught, 40), duration:s(d.duration, 40), parts, dues};
+    owner:s(d.owner, 40), taught:s(d.taught, 40), duration:s(d.duration, 40), parts, dues,
+    cyc: MN_KINDS.includes(d.cyc) ? d.cyc : '', due: isDate(d.due) ? d.due : ''};
 }
 function buildManual(){
   const all = ST.list('manual').filter(r => r && typeof r === 'object' && r.id != null);
@@ -920,9 +922,33 @@ function buildManual(){
 /** 搬到看板後：依週期性和說明文字算出 kind、weekday、day、months、dues（規則和雲端後端相同，見 js/manual-parse.js） */
 function mnDerive(r){
   const P = window.HRManualParse, sec = r.sec === 'project' ? 'project' : 'routine';
-  const f = Object.assign({weekday:-1, day:0, months:[]}, P.freq(sec, r.freqRaw || ''));
+  const cyc = MN_KINDS.includes(r.cyc) ? r.cyc : '';
+  let f;
+  if (cyc) {   // 固定欄位（2026-12-01 起）：週期、星期幾、幾號、哪幾個月是選的，不再看週期性文字
+    const mos = Array.isArray(r.mos) ? [...new Set(r.mos.filter(m => Number.isInteger(m) && m >= 1 && m <= 12))].sort((a, b) => a - b) : [];
+    const dd = Number.isInteger(r.dd) && r.dd >= 1 && r.dd <= 31 ? r.dd : 0;
+    f = {kind:cyc, weekday: cyc === 'weekly' && Number.isInteger(r.wd) && r.wd >= 0 && r.wd <= 6 ? r.wd : -1, day: cyc === 'monthly' || cyc === 'yearly' ? dd : 0, months: cyc === 'yearly' ? mos : []};
+    if (cyc === 'yearly' && !mos.length) f.kind = 'adhoc';   // 每年卻沒選月份：當不定期
+  } else f = Object.assign({weekday:-1, day:0, months:[]}, P.freq(sec, r.freqRaw || ''));
   const parts = Array.isArray(r.parts) ? r.parts.map(obj) : [];
-  return Object.assign(f, {dues:P.dues({title:String(r.title || ''), parts, kind:f.kind, months:f.months, day:f.day})});
+  const dues = P.dues({title:String(r.title || ''), parts, kind:f.kind, months:f.months, day:f.kind === 'monthly' ? f.day : 0});
+  const due = (f.kind === 'adhoc' || f.kind === 'project') && isDate(r.due) ? r.due : '';
+  if (due && !dues.some(x => x.type === 'date' && x.date === due)) dues.unshift({type:'date', date:due, label:`${String(r.title || '').slice(0, 40)}（最後完成日）`, lead:14});
+  return Object.assign(f, {dues:dues.slice(0, 10)});
+}
+/** 週期、最後完成日的文字（工作手冊固定版面、表單下方預覽用） */
+function mnCycText(i){
+  if (i.kind === 'project') return `專案性${i.freqRaw ? '・' + i.freqRaw : ''}`;
+  const g = MN_GROUPS.find(x => x[0] === i.kind);
+  return (g ? g[1] : '不定期') + (i.kind === 'yearly' && i.months.length ? `（${i.months.join('、')} 月）` : '');
+}
+function mnDeadlineText(i){
+  if (i.kind === 'daily') return '當天';
+  if (i.kind === 'weekly') return i.weekday >= 0 ? `每週${WD7[i.weekday]}` : '';
+  const dd = mnDay(i);
+  if (i.kind === 'monthly') return dd ? `每月 ${dd} 號` : '';
+  if (i.kind === 'yearly') return dd ? `每年 ${i.months.filter(m => !i.months.includes(m + 1)).join('、')} 月 ${dd} 號` : '';
+  return i.due ? i.due.replace(/-/g, '/') : '';
 }
 const WD7 = '日一二三四五六';
 function mnDue(i){
@@ -935,11 +961,11 @@ function mnDue(i){
 function mnRoutineItems(freq){
   const month = new Date().getMonth() + 1;
   return M.items.filter(i => i.sec === 'routine' && i.kind === freq && (freq !== 'yearly' || i.months.includes(month)))
-    .map((i, n) => ({id:i.id, freq, title:i.title, due:mnDue(i), order:n, sheet:true, months:i.months, day:mnDay(i), sheetDay: i.kind === 'monthly' ? i.day : 0,
+    .map((i, n) => ({id:i.id, freq, title:i.title, due:mnDue(i), order:n, sheet:true, months:i.months, day:mnDay(i), weekday:i.weekday, sheetDay: i.kind === 'monthly' ? i.day : 0,
       ...(freq === 'yearly' ? {ck:`${i.id}@${runStart(i.months, month)}`} : {})}));
 }
 /** 工作清冊項目的最後完成日：看板設的優先，沒有就用週期性寫的「每月幾號」 */
-const mnDay = i => (!M.local && S.rtCfg.get(i.id)) || (i.kind === 'monthly' ? i.day : 0);   // 搬到看板後，日期直接在工作手冊的週期性改
+const mnDay = i => (!M.local && S.rtCfg.get(i.id)) || (i.kind === 'monthly' || i.kind === 'yearly' ? i.day : 0);   // 搬到看板後，日期直接在工作手冊的週期性改
 /** 最後完成日在 ym 這個月的哪一天：每月 → 那個月的 N 號；每年 → 連續月份的最後一個月的 N 號（不是就回傳 ''） */
 function rtDueIn(x, ym){
   if (!x.day) return '';
@@ -950,8 +976,14 @@ function rtDueIn(x, ym){
 }
 /** 這一次的最後完成日（每年：這一次最後一個月的 N 號） */
 function rtDeadline(r){
+  const d = new Date();
+  if (r.freq === 'weekly') {   // 每週：這週（週一到週日）的星期幾
+    if (!(r.weekday >= 0)) return '';
+    const mon = mondayOf(d);
+    return ymd(new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + (r.weekday + 6) % 7));
+  }
   if (!r.day || (r.freq !== 'monthly' && r.freq !== 'yearly')) return '';
-  const d = new Date(), y = d.getFullYear(); let m = d.getMonth() + 1;
+  const y = d.getFullYear(); let m = d.getMonth() + 1;
   if (r.freq === 'yearly') { const ms = r.months || []; while (m < 12 && ms.includes(m + 1)) m++; }
   return mdayOf(r, y, m);
 }
@@ -964,7 +996,7 @@ function rtWithDay(){
 /** 快到（3 天內）或過了最後完成日、還沒打勾的例行工作（總覽「需要處理」） */
 function rtDueAlerts(){
   const t = today(), out = [];
-  for (const f of ['monthly', 'yearly']) {
+  for (const f of ['weekly', 'monthly', 'yearly']) {
     const done = S.checks[f].done;
     for (const r of rtItems(f)) {
       const dl = rtDeadline(r), st = done[ckOf(r)];
@@ -1018,8 +1050,8 @@ function mnDetailHTML(i){
       + f('檔案', p.file && lineHTML(p.file)) + f('教學', (p.teachFile || p.teachVideo) && refHTML([p.teachFile, p.teachVideo].filter(Boolean).join('\n')));
     return body ? `<div class="mn-part">${multi ? `<b class="mn-pn">${n + 1}</b>` : ''}<div>${body}</div></div>` : '';
   }).join('');
-  const meta = [i.owner && `建議執行人：${i.owner}`, i.taught && `教學：${i.taught}`, i.duration && `時間：${i.duration}`].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join('');
-  return `${meta ? `<div class="mn-meta">${meta}</div>` : ''}${parts || '<p class="muted">還沒有寫說明。</p>'}`;
+  const spec = [['週期', mnCycText(i)], ['最後完成日', mnDeadlineText(i)], ['建議執行人', i.owner], ['時間', i.duration], ['教學時間', i.taught]];
+  return `<dl class="mn-spec">${spec.map(([k, v]) => `<div><dt>${k}</dt><dd>${v ? esc(v) : '<span class="muted">—</span>'}</dd></div>`).join('')}</dl>${parts || '<p class="muted">還沒有寫說明。</p>'}`;
 }
 
 /* ================= 職缺條件（面試時對照；資料類別 jobs，管理頁編輯） ================= */
@@ -1997,7 +2029,7 @@ const rtItems = (freq, all) => {
   const own = [...S.routines.values()].filter(r => r.freq === freq && (freq !== 'yearly' || all || r.months.includes(month))).sort((a, b) => a.order - b.order)
     .map(r => freq === 'yearly' && r.months.includes(month) ? Object.assign({}, r, {ck:`${r.id}@${runStart(r.months, month)}`, when:`每年 ${r.months.join('、')} 月`}) : r);
   const list = mnRoutineItems(freq).concat(own);
-  if (freq !== 'monthly' && freq !== 'yearly') return list;
+  if (freq === 'daily') return list;
   const key = r => rtDeadline(r) || '9999';   // 有最後完成日的照日期排前面
   return list.map((r, i) => ({r, i, k:key(r)})).sort((a, b) => a.k < b.k ? -1 : a.k > b.k ? 1 : a.i - b.i).map(x => x.r);
 };
@@ -2016,8 +2048,8 @@ function rtItemHTML(r, st){
   const checked = !!(st && st.at);
   const ck = ckOf(r), cid = esc(`chk-${r.freq}-${ck}`), mi = r.sheet ? M.byId.get(r.id) : null, open = !!mi && S.rtMn.has(r.id);
   const dl = rtDeadline(r), n = dl ? dayDiff(today(), dl) : NaN, urgent = dl && !checked && n <= 3;
-  const sched = r.sheet ? (r.freq === 'monthly' && dl ? '' : r.due) : (r.when || '');   // 工作清冊的週期文字；每月有最後完成日就不用再寫「每月 N 號」
-  const dlTxt = dl ? `最後完成日 ${md(dl)}${checked ? '' : n < 0 ? `・已過 ${-n} 天` : n === 0 ? '・今天' : n <= 3 ? `・還有 ${n} 天` : ''}` : '';
+  const sched = r.sheet ? ((r.freq === 'monthly' || r.freq === 'weekly') && dl ? '' : r.due) : (r.when || '');   // 工作手冊的週期文字；每週／每月有最後完成日就不用再寫
+  const dlTxt = dl ? `最後完成日 ${dayLabel(dl)}${checked ? '' : n < 0 ? `・已過 ${-n} 天` : n === 0 ? '・今天' : n <= 3 ? `・還有 ${n} 天` : ''}` : '';
   const due = [sched, dlTxt].filter(Boolean).join('・'), note = r.sheet ? '' : r.due;
   return `<li class="rt-item${checked ? ' checked' : ''}"><input type="checkbox" id="${cid}" data-rt="check" data-id="${esc(ck)}" data-freq="${r.freq}"${checked ? ' checked' : ''}>
     <label for="${cid}"><span class="rt-t">${esc(r.title)}</span>${due ? `<span class="rt-due${urgent ? ' urgent' : ''}">${esc(due)}</span>` : ''}${note ? `<span class="rt-note">${esc(note)}</span>` : ''}${checked ? `<span class="rt-by">${fmtTime(st.at)}${st.by ? '・' + esc(st.by) : ''}</span>` : ''}</label>
@@ -2050,7 +2082,7 @@ function rtColHTML(f){
       ${y ? '<input class="inp mo" id="rt-newmo-yearly" maxlength="40" placeholder="幾月" aria-label="哪幾個月（例：3 或 2,5,8,11）">' : ''}
       ${md2 ? `<input class="inp dd" type="number" min="1" max="31" inputmode="numeric" id="rt-newday-${f.key}" placeholder="幾號" aria-label="最後完成日（幾號，可不填）">` : ''}
       <input class="inp due" id="rt-newdue-${f.key}" maxlength="40" placeholder="備註（選填）" aria-label="備註"><button class="btn sm primary" type="submit">新增</button></form>
-      ${md2 ? `<p class="rt-hint">${y ? '每年的項目只在填的月份出現在清單上；連續的月份（例如 11,12）算同一次，打一次勾就好。' : ''}「幾號」是最後完成日，清單依日期排序，快到（3 天內）或過了還沒打勾會出現在總覽「需要處理」。${M.local ? '工作手冊的項目要改日期，到工作手冊把週期性改成像「每月5號」這樣。' : '工作清冊的項目也可以在這裡設最後完成日（試算表不會改）。'}</p>` : ''}`;
+      ${md2 ? `<p class="rt-hint">${y ? '每年的項目只在填的月份出現在清單上；連續的月份（例如 11,12）算同一次，打一次勾就好。' : ''}「幾號」是最後完成日，清單依日期排序，快到（3 天內）或過了還沒打勾會出現在總覽「需要處理」。${M.local ? '工作手冊的項目要改日期，到工作手冊按「修改」設最後完成日。' : '工作清冊的項目也可以在這裡設最後完成日（試算表不會改）。'}</p>` : ''}`;
   else if (!items.length) list = `<p class="rt-empty">${f.empty}${manage ? '，按「編輯」新增項目。' : '。'}</p>`;
   else list = `<ul class="rt-list">${items.map(r => rtItemHTML(r, done[ckOf(r)])).join('')}</ul>`;
   if (y && !editing && S.loaded) { const nx = rtYearNext(); if (nx) list += `<p class="rt-next">下一批：${nx.m} 月・${esc(nx.ts.slice(0, 4).join('、'))}${nx.ts.length > 4 ? ` 等 ${nx.ts.length} 項` : ''}</p>`; }
@@ -2080,8 +2112,9 @@ function renderRoutine(){
 /* ================= 工作手冊（工作清冊的全部工作，可以搜尋） ================= */
 function mnCardHTML(i){
   const t = today();
-  const chips = [i.freqRaw && chip(i.freqRaw), i.owner && chip(i.owner), i.duration && chip(i.duration)]
-    .concat(i.dues.map(d => { const x = dueNext(d, t), n = dayDiff(t, x), lb = d.label || '到期'; return chip(d.type === 'date' && /\d/.test(lb) ? lb : `${lb}・${md(x)}`, isFinite(n) && n <= d.lead && n >= -dueGrace(d) ? 'warn' : ''); }))
+  const dlt = i.kind === 'daily' ? '' : mnDeadlineText(i), hasDay = !!mnDay(i);
+  const chips = [chip(mnCycText(i)), dlt && chip(`最後完成日 ${dlt}`), i.owner && chip(i.owner)]
+    .concat(i.dues.filter(d => !(d.type === 'mday' && hasDay) && !(d.type === 'date' && d.date === i.due)).map(d => { const x = dueNext(d, t), n = dayDiff(t, x), lb = d.label || '到期'; return chip(d.type === 'date' && /\d/.test(lb) ? lb : `${lb}・${md(x)}`, isFinite(n) && n <= d.lead && n >= -dueGrace(d) ? 'warn' : ''); }))
     .filter(Boolean).join('');
   const editing = S.mnEdit && S.mnEdit.id === i.id;
   const body = editing ? mnFormHTML() : mnDetailHTML(i) + (canManual() ? `<div class="mn-acts"><button class="btn sm" type="button" data-mn-act="edit" data-id="${esc(i.id)}">修改</button></div>` : '');
@@ -2090,23 +2123,44 @@ function mnCardHTML(i){
 /* ---------- 工作手冊在看板編輯（搬到看板後；要有「例行工作設定」權限） ---------- */
 const canManual = () => !!M.local && canRoutine();
 const MN_PART_F = [['desc', '工作說明', 2000, 3], ['steps', '程序', 2000, 4], ['ref', '參考事項／備註（路徑、網址一行一個）', 2000, 3], ['file', '檔案', 600, 2], ['teachFile', '教學檔案', 200, 0], ['teachVideo', '教學影片連結', 400, 0]];
-const MN_TOP_F = [['title', '工作項目 *', 80], ['freqRaw', '週期性', 40], ['owner', '建議執行人', 40], ['duration', '時間', 40], ['taught', '教學時間', 40]];
-/** 週期性讀成什麼（表單下方即時顯示） */
+const MN_CYC = [['daily','每日'],['weekly','每週'],['monthly','每月'],['yearly','每年'],['adhoc','不定期'],['project','專案性']];
+const mnTx = (v, n) => String(v || '').replace(/\r\n?/g, '\n').trim().slice(0, n);
+/** 表單草稿 → 要存的欄位（固定欄位＋自動產生的週期性文字，舊版看板讀週期性文字） */
+function mnDraftRaw(d){
+  const c = MN_KINDS.includes(d.cyc) ? d.cyc : 'adhoc', mos = d.mos.slice().sort((a, b) => a - b);
+  const freqRaw = c === 'project' ? mnTx(d.freqRaw, 40) : c === 'daily' ? '每日' : c === 'weekly' ? (d.wd >= 0 ? `每週${WD7[d.wd]}` : '每週')
+    : c === 'monthly' ? (d.dd ? `每月${d.dd}號` : '每月') : c === 'yearly' ? `每年${mos.join('、')}月${d.dd ? d.dd + '號' : ''}` : '不定期';
+  const parts = d.parts.map(p => { const o = {}; for (const [k, , n] of MN_PART_F) { const v = mnTx(p[k], n); if (v) o[k] = v; } return o; }).filter(p => Object.keys(p).length);
+  const raw = {sec: c === 'project' ? 'project' : 'routine', cyc:c, freqRaw, title:mnTx(d.title, 80), owner:mnTx(d.owner, 40), duration:mnTx(d.duration, 40), taught:mnTx(d.taught, 40), parts:parts.length ? parts : [{}]};
+  if (c === 'weekly' && d.wd >= 0) raw.wd = d.wd;
+  if ((c === 'monthly' || c === 'yearly') && d.dd) raw.dd = d.dd;
+  if (c === 'yearly') raw.mos = mos;
+  if ((c === 'adhoc' || c === 'project') && isDate(d.due)) raw.due = d.due;
+  return raw;
+}
+/** 表單下方即時顯示：最後完成日、到期提醒 */
 function mnParseText(d){
   if (!window.HRManualParse) return '';
-  const x = cleanManual(Object.assign({id:'x', title:d.title || 'x'}, d, mnDerive(d)));
-  const what = x.kind === 'project' ? '專案性' : x.kind === 'adhoc' ? '不定期' : x.kind === 'daily' ? '每日' : x.kind === 'weekly' ? (x.weekday >= 0 ? `每週${WD7[x.weekday]}` : '每週')
-    : x.kind === 'monthly' ? (x.day ? `每月 ${x.day} 號（最後完成日）` : '每月（沒寫幾號）') : `每年 ${x.months.join('、')} 月`;
-  const t = today(), ds = x.dues.map(u => md(dueNext(u, t)));
-  return `看板讀成：${what}${ds.length ? `；到期提醒 ${ds.length} 個（${ds.slice(0, 5).join('、')}${ds.length > 5 ? '…' : ''}）` : ''}`;
+  const raw = mnDraftRaw(d), x = cleanManual(Object.assign({id:'x'}, raw, {title:raw.title || 'x'}, mnDerive(raw)));
+  const dl = x.kind === 'daily' ? '當天' : mnDeadlineText(x) || '還沒設定';
+  const t = today(), ds = x.dues.filter(u => !(u.type === 'mday' && mnDay(x))).map(u => md(dueNext(u, t)));
+  return `最後完成日：${dl}${x.kind === 'yearly' || x.kind === 'monthly' || x.kind === 'weekly' ? '（例行工作依這天排序，快到或過了還沒打勾會提醒）' : ''}${ds.length ? `；到期提醒 ${ds.length} 個（${ds.slice(0, 5).join('、')}${ds.length > 5 ? '…' : ''}）` : ''}`;
 }
 function mnFormHTML(){
-  const e = S.mnEdit, d = e.d, edit = !!e.id;
-  const top = MN_TOP_F.map(([k, label, n]) => `<div class="f${k === 'title' || k === 'freqRaw' ? ' wide' : ''}"><label for="mnf-${k}">${k === 'freqRaw' && d.sec === 'project' ? '專案名稱' : label}</label><input id="mnf-${k}" maxlength="${n}" value="${esc(d[k] || '')}"${k === 'freqRaw' ? ' placeholder="例：每日、每週二、每月5號、每年2、5、8、11月、不定期"' : ''}>${k === 'freqRaw' ? `<span class="mn-parse" id="mnf-parse" aria-live="polite">${esc(mnParseText(d))}</span>` : ''}</div>`).join('');
+  const e = S.mnEdit, d = e.d, edit = !!e.id, c = d.cyc;
+  const inp = (k, label, n, extra = '') => `<div class="f${k === 'title' ? ' wide' : ''}"><label for="mnf-${k}">${label}</label><input id="mnf-${k}" maxlength="${n}" value="${esc(d[k] || '')}"${extra}></div>`;
+  const dd = label => `<div class="f"><label for="mnf-dd">${label}</label><input id="mnf-dd" type="number" min="1" max="31" inputmode="numeric" value="${d.dd || ''}" placeholder="例：5"></div>`;
+  const when = c === 'weekly' ? `<div class="f"><label for="mnf-wd">最後完成日（星期幾）</label><select id="mnf-wd"><option value="-1">不指定</option>${[1, 2, 3, 4, 5, 6, 0].map(w => `<option value="${w}"${d.wd === w ? ' selected' : ''}>星期${WD7[w]}</option>`).join('')}</select></div>`
+    : c === 'monthly' ? dd('最後完成日（每月幾號）')
+    : c === 'yearly' ? `<fieldset class="mn-mos"><legend>哪幾個月 *</legend><div>${Array.from({length:12}, (_, k) => k + 1).map(m => `<label class="mn-mo"><input type="checkbox" id="mnf-mo-${m}"${d.mos.includes(m) ? ' checked' : ''}>${m} 月</label>`).join('')}</div></fieldset>${dd('最後完成日（那個月幾號；連續月份算最後一個月）')}`
+    : c === 'adhoc' || c === 'project' ? `<div class="f"><label for="mnf-due">最後完成日（日期，可不填）</label><input id="mnf-due" type="date" value="${esc(d.due || '')}"></div>` : '';
+  const top = `${inp('title', '工作項目 *', 80)}<div class="f"><label for="mnf-cyc">週期</label><select id="mnf-cyc">${MN_CYC.map(([k, l]) => `<option value="${k}"${c === k ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+    ${c === 'project' ? inp('freqRaw', '專案名稱', 40, ' placeholder="例：大人提"') : ''}${when}${inp('owner', '建議執行人', 40)}${inp('duration', '時間', 40, ' placeholder="例：30分鐘"')}${inp('taught', '教學時間', 40)}`;
   const parts = d.parts.map((p, n) => `<fieldset class="mn-pf"><legend>第 ${n + 1} 段說明</legend>${d.parts.length > 1 ? `<button class="btn sm ghost danger mn-pdel" type="button" data-mn-act="part-del" data-n="${n}">刪除這段</button>` : ''}
     ${MN_PART_F.map(([k, label, max, rows]) => `<div class="f"><label for="mnf-p${n}-${k}">${label}</label>${rows ? `<textarea id="mnf-p${n}-${k}" rows="${rows}" maxlength="${max}">${esc(p[k] || '')}</textarea>` : `<input id="mnf-p${n}-${k}" maxlength="${max}" value="${esc(p[k] || '')}">`}</div>`).join('')}</fieldset>`).join('');
   return `<form class="mn-form" id="mn-form" novalidate aria-label="${edit ? '修改工作' : '新增工作'}">
-    <div class="mn-fg"><div class="f"><label for="mnf-sec">類別</label><select id="mnf-sec"><option value="routine"${d.sec !== 'project' ? ' selected' : ''}>例行／不定期</option><option value="project"${d.sec === 'project' ? ' selected' : ''}>專案性</option></select></div>${top}</div>
+    <div class="mn-fg">${top}</div>
+    <p class="mn-parse" id="mnf-parse" aria-live="polite">${esc(mnParseText(d))}</p>
     ${parts}
     <button class="btn sm" type="button" data-mn-act="part-add">＋ 加一段說明</button>
     ${S.mnErr ? `<p class="cal-err" role="alert">${esc(S.mnErr)}</p>` : ''}
@@ -2116,12 +2170,13 @@ function mnFormHTML(){
 function mnStartEdit(id){
   if (!canManual()) return;
   S.mnErr = '';
-  if (!id) S.mnEdit = {id:'', d:{sec:'routine', title:'', freqRaw:'', owner:'', duration:'', taught:'', parts:[{}]}};
+  if (!id) S.mnEdit = {id:'', d:{cyc:'monthly', wd:-1, dd:0, mos:[], due:'', title:'', freqRaw:'', owner:'', duration:'', taught:'', parts:[{}]}};
   else {
-    const r = ST.get('manual', id);
-    if (!r) return;
+    const r = ST.get('manual', id), i = M.byId.get(id);
+    if (!r || !i) return;
     const parts = (Array.isArray(r.parts) && r.parts.length ? r.parts : [{}]).map(p => Object.assign({}, obj(p)));
-    S.mnEdit = {id, d:{sec:r.sec === 'project' ? 'project' : 'routine', title:r.title || '', freqRaw:r.freqRaw || '', owner:r.owner || '', duration:r.duration || '', taught:r.taught || '', parts}};
+    S.mnEdit = {id, d:{cyc:i.kind, wd:i.weekday, dd:(i.kind === 'monthly' || i.kind === 'yearly') ? i.day : 0, mos:i.months.slice(), due:i.due || '',
+      title:r.title || '', freqRaw:i.kind === 'project' ? (r.freqRaw || '') : '', owner:r.owner || '', duration:r.duration || '', taught:r.taught || '', parts}};
   }
   renderManual();
   const el = $('#mnf-title'); if (el) { el.focus(); el.closest('.mn-item, .mn-new').scrollIntoView({block:'nearest'}); }
@@ -2131,13 +2186,15 @@ function mnSave(){
   const e = S.mnEdit;
   if (!e || !canManual()) return;
   const d = e.d, title = d.title.trim();
-  if (!title) { S.mnErr = '請填工作項目。'; renderManual(); const el = $('#mnf-title'); if (el) el.focus(); return; }
-  const tx = (v, n) => String(v || '').replace(/\r\n?/g, '\n').trim().slice(0, n);
-  const parts = d.parts.map(p => { const o = {}; for (const [k, , n] of MN_PART_F) { const v = tx(p[k], n); if (v) o[k] = v; } return o; }).filter(p => Object.keys(p).length);
-  const old = e.id ? ST.get('manual', e.id) : null, now = Date.now();
-  const raw = {sec:d.sec === 'project' ? 'project' : 'routine', title:title.slice(0, 80), freqRaw:tx(d.freqRaw, 40), owner:tx(d.owner, 40), duration:tx(d.duration, 40), taught:tx(d.taught, 40), parts:parts.length ? parts : [{}]};
-  // 週期和提醒也一起存（舊版看板直接讀這些欄位）；新版看板讀的時候會依文字重算
+  const fail = (msg, sel) => { S.mnErr = msg; renderManual(); const el = $(sel); if (el) el.focus(); };
+  if (!title) return fail('請填工作項目。', '#mnf-title');
+  if (d.cyc === 'yearly' && !d.mos.length) return fail('每年的工作請勾選哪幾個月。', '#mnf-mo-1');
+  const ddEl = $('#mnf-dd');
+  if (ddEl && ddEl.value.trim() && !d.dd) return fail('最後完成日要填 1–31。', '#mnf-dd');
+  const old = e.id ? ST.get('manual', e.id) : null, now = Date.now(), raw = mnDraftRaw(d);
+  // 週期和提醒也一起存（舊版看板直接讀這些欄位）；新版看板讀的時候會依欄位重算
   const rec = Object.assign({}, old || {id:'mn-' + rid('').slice(0, 12), createdAt:now, createdBy:myName()}, raw, mnDerive(raw), {updatedAt:now, updatedBy:myName()});
+  for (const k of ['wd', 'dd', 'mos', 'due']) if (!(k in raw)) delete rec[k];   // 換了週期，舊的欄位拿掉
   ST.save('manual', rec);
   S.mnEdit = null; S.mnErr = ''; S.mnOpen.add(rec.id); S.mnFocus = rec.id;
   renderManual();
@@ -3625,13 +3682,21 @@ $('#manual-view').addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'mn-q') { S.mnQ = t.value.trim(); renderManual(); return; }
   if (!S.mnEdit || !/^mnf-/.test(t.id)) return;
-  const d = S.mnEdit.d, pm = t.id.match(/^mnf-p(\d+)-(\w+)$/);
-  if (pm) { if (d.parts[+pm[1]]) d.parts[+pm[1]][pm[2]] = t.value; }
-  else if (t.id === 'mnf-sec') { d.sec = t.value; renderManual(); return; }
-  else d[t.id.slice(4)] = t.value;
-  if (t.id === 'mnf-freqRaw' || pm || t.id === 'mnf-title') { const pz = $('#mnf-parse'); if (pz) pz.textContent = mnParseText(d); }
+  mnField(t);
 });
-$('#manual-view').addEventListener('change', e => { if (e.target.id === 'mnf-sec' && S.mnEdit) { S.mnEdit.d.sec = e.target.value; renderManual(); } });
+/** 表單欄位 → 草稿（input 和 change 都會叫，要能重複叫） */
+function mnField(t){
+  if (!S.mnEdit || !/^mnf-/.test(t.id)) return;
+  const d = S.mnEdit.d, pm = t.id.match(/^mnf-p(\d+)-(\w+)$/), mo = t.id.match(/^mnf-mo-(\d+)$/);
+  if (pm) { if (d.parts[+pm[1]]) d.parts[+pm[1]][pm[2]] = t.value; }
+  else if (t.id === 'mnf-cyc') { if (d.cyc !== t.value) { d.cyc = t.value; S.mnErr = ''; renderManual(); } return; }
+  else if (t.id === 'mnf-wd') d.wd = parseInt(t.value, 10);
+  else if (t.id === 'mnf-dd') { const v = parseInt(t.value, 10); d.dd = v >= 1 && v <= 31 ? v : 0; }
+  else if (mo) { const m = +mo[1]; d.mos = d.mos.filter(x => x !== m); if (t.checked) d.mos.push(m); }
+  else d[t.id.slice(4)] = t.value;
+  const pz = $('#mnf-parse'); if (pz) pz.textContent = mnParseText(d);
+}
+$('#manual-view').addEventListener('change', e => mnField(e.target));
 $('#manual-view').addEventListener('submit', e => { if (e.target.id === 'mn-form') { e.preventDefault(); mnSave(); } });
 $('#manual-view').addEventListener('keydown', e => { if (e.key === 'Escape' && S.mnEdit && e.target.closest('#mn-form')) { e.preventDefault(); mnStopEdit(); } });
 $('#manual-view').addEventListener('click', e => {
