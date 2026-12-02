@@ -10,6 +10,7 @@
  * 權限：sched（班表管理）才能匯入名單、產生連結、修改、鎖定、匯出；其他人只能看。
  * 匯出：Apollo 班表匯入檔（.xlsx，格式照 Apollo「班表匯入範本」的「匯入檔」工作表；對照規則在 sched-core.js 的 apolloRows），另有明細／總表 CSV。
  *   國定假日、整天請假要匯成哪個 Apollo 狀態代碼存在 depts 的 _cfg.apollo = { H, L }（「班表設定」）。
+ * 送到 Apollo：同一份 .xlsx 交給這個瀏覽器裡的 104 小幫手（1.5.0 起，apolloBridge.js），小幫手在使用者已登入的 Apollo 分頁匯入，結果回到這裡（B.ap）。
  * LINE 群組改班表：設定（金鑰、Webhook 代碼、綁定的群組）存在雲端後端指令碼屬性，這裡用 lineStatus／lineToken／lineCode／lineUnbind 操作；
  *   群組訊息的解析和改班表在 Code.gs 的 lineHook_（改完一樣寫進 sched_YYYYMM，這裡同步後就看得到）。
  */
@@ -131,7 +132,9 @@ function renderTop(){
       <button class="btn icon" type="button" data-sc="next" aria-label="下個月">›</button>
     </div>
     <span class="sp"></span>
-    ${c ? `<button class="btn primary" type="button" data-sc="exp-apollo">匯出 Apollo 匯入檔</button><button class="btn" type="button" data-sc="exp-detail">明細 CSV</button><button class="btn" type="button" data-sc="exp-matrix">總表 CSV</button>` : ''}
+    ${c ? `<button class="btn primary" type="button" data-sc="ap-open"${B.ap && B.ap.st === 'busy' ? ' disabled' : ''}>送到 Apollo</button><button class="btn" type="button" data-sc="exp-apollo">匯出 Apollo 匯入檔</button><button class="btn" type="button" data-sc="exp-detail">明細 CSV</button><button class="btn" type="button" data-sc="exp-matrix">總表 CSV</button>` : ''}
+    ${c ? apLastHTML() : ''}
+    ${c && B.ap ? apHTML() : ''}
     ${B.expMsg ? `<div class="sc-exp" role="status">${B.expMsg}<button type="button" class="btn icon" data-sc="exp-close" aria-label="關閉匯出結果">✕</button></div>` : ''}`;
 }
 /** 每月設定（人資填寫）：正職應排時數、國定假日；部門填寫頁會顯示，工時檢查用來比對 */
@@ -631,7 +634,7 @@ function onAct(act, el){
   const name = el.dataset.d || '';
   const [kind, arg] = act.split('|');
   switch (kind) {
-    case 'prev': case 'next': B.month = SC.shiftMonth(B.month, kind === 'prev' ? -1 : 1); B.grid = null; B.gridKey = ''; render(); break;
+    case 'prev': case 'next': B.month = SC.shiftMonth(B.month, kind === 'prev' ? -1 : 1); B.grid = null; B.gridKey = ''; if (B.ap && B.ap.st !== 'busy') B.ap = null; render(); break;
     case 'y-prev': case 'y-next': B.year = (B.year || +B.month.slice(0, 4)) + (kind === 'y-prev' ? -1 : 1); render(); break;
     case 'y-go': B.month = el.dataset.ym; B.grid = null; B.gridKey = ''; render(); window.scrollTo({top:0, behavior:'smooth'}); break;
     case 'open': B.dept = B.dept === name ? '' : name; render(); if (B.dept) setTimeout(() => { const s = document.getElementById('sc-gridsec'); if (s) s.scrollIntoView({behavior:'smooth', block:'start'}); }, 30); break;
@@ -727,6 +730,10 @@ function onAct(act, el){
       break;
     case 'exp-apollo': exportApollo(); break;
     case 'exp-close': B.expMsg = ''; render(); break;
+    case 'ap-open': if (!B.ap || B.ap.st !== 'busy') openApollo(); break;
+    case 'ap-go': sendApollo('import'); break;
+    case 'ap-check': sendApollo('check'); break;
+    case 'ap-close': if (B.ap && B.ap.st !== 'busy') { B.ap = null; render(); } break;
     case 'exp-detail': exportDetail(); break;
     case 'exp-matrix': exportMatrix(); break;
   }
@@ -799,25 +806,29 @@ function loadJSZip(){
 }
 const xesc = v => String(v == null ? '' : v).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
 const colName = i => { let s = ''; for (i++; i > 0; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + (i - 1) % 26) + s; return s; };
-/** 簡單的 .xlsx：一個工作表；文字一律存成文字（工號、班次代碼前面的 0 不會不見），日期存成 Excel 日期（yyyy/mm/dd） */
+/**
+ * 簡單的 .xlsx：一個工作表；全部存成文字（工號、班次代碼前面的 0 不會不見；格式設「文字」，Excel 打開也不會把 09:00 變成時間）。
+ * Apollo 用 NPOI 2.1.3 讀檔（範本 docProps/custom.xml 寫的），2026-12-02 用 Apollo「產生資料」實測：
+ *   文字要放 sharedStrings（inlineStr → Apollo「系統無法正常執行」500）；
+ *   日期要寫成「YYYY/MM/DD」文字（Excel 日期序號：沒有日期格式＝「日期未填寫或格式不符」，有 yyyy/mm/dd 格式＝500）。
+ * 所以呼叫的人把日期先轉成 YYYY/MM/DD 字串（apolloBlob）。
+ */
 async function xlsxBlob(sheet, rows, widths){
   const JSZip = await loadJSZip(), z = new JSZip();
   const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-  const serial = d => (Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) - Date.UTC(1899, 11, 30)) / 86400000;
-  const cell = (v, r, c) => {
-    if (v == null || v === '') return '';
-    const ref = colName(c) + (r + 1);
-    if (v && typeof v === 'object' && v.date) return `<c r="${ref}" s="1"><v>${serial(v.date)}</v></c>`;
-    return `<c r="${ref}" s="2" t="inlineStr"><is><t xml:space="preserve">${xesc(v)}</t></is></c>`;
-  };
+  const sst = [], idx = new Map();
+  let used = 0;
+  const si = v => { const t = xesc(v); let i = idx.get(t); if (i === undefined) { i = sst.length; sst.push(t); idx.set(t, i); } used++; return i; };
+  const cell = (v, r, c) => (v == null || v === '') ? '' : `<c r="${colName(c) + (r + 1)}" s="1" t="s"><v>${si(v)}</v></c>`;
   const data = rows.map((row, r) => `<row r="${r + 1}">${row.map((v, c) => cell(v, r, c)).join('')}</row>`).join('');
-  z.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`);
+  z.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>`);
   z.file('_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
   z.file('xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="${ns}" xmlns:r="${rel}"><sheets><sheet name="${xesc(sheet)}" sheetId="1" r:id="rId1"/></sheets></workbook>`);
-  z.file('xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${rel}/styles" Target="styles.xml"/></Relationships>`);
-  z.file('xl/styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="${ns}"><numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy/mm/dd"/></numFmts><fonts count="1"><font><sz val="11"/><name val="Calibri"/><family val="2"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`);
+  z.file('xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${rel}/styles" Target="styles.xml"/><Relationship Id="rId3" Type="${rel}/sharedStrings" Target="sharedStrings.xml"/></Relationships>`);
+  z.file('xl/styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="${ns}"><fonts count="1"><font><sz val="11"/><name val="Calibri"/><family val="2"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`);
   const cols = (widths || []).map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('');
   z.file('xl/worksheets/sheet1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="${ns}" xmlns:r="${rel}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>${cols ? `<cols>${cols}</cols>` : ''}<sheetData>${data}</sheetData></worksheet>`);
+  z.file('xl/sharedStrings.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><sst xmlns="${ns}" count="${used}" uniqueCount="${sst.length}">${sst.map(t => `<si><t xml:space="preserve">${t}</t></si>`).join('')}</sst>`);
   return z.generateAsync({type:'blob', compression:'DEFLATE', mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
 }
 function saveBlob(name, blob){
@@ -825,26 +836,143 @@ function saveBlob(name, blob){
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
-async function exportApollo(){
-  const m = B.month, list = exportList().map(({s}) => ({no:s.no, name:s.name, days:daysOf(m, s.id)}));
+/* ---------- Apollo 匯入檔：「匯出 Apollo 匯入檔」（下載）和「送到 Apollo」（小幫手）共用同一份 ---------- */
+/** 這個月（有選部門就只有那個部門）要匯入 Apollo 的列、沒匯出的原因 */
+function apolloData(){
+  const m = B.month, dept = B.dept, list = exportList().map(({s}) => ({no:s.no, name:s.name, days:daysOf(m, s.id)}));
   const {rows, skip} = SC.apolloRows(m, list, apMap());
-  const notLocked = (B.dept ? [B.dept] : deptNames()).filter(n => staffOfDept(n, m).length && !(statusRec(m, deptRec(n)) || {}).lock);
+  const notLocked = (dept ? [dept] : deptNames()).filter(n => staffOfDept(n, m).length && !(statusRec(m, deptRec(n)) || {}).lock);
   const warn = [];
   if (skip.noNo.length) warn.push(`沒有工號、沒匯出：${skip.noNo.slice(0, 8).map(esc).join('、')}${skip.noNo.length > 8 ? '…' : ''}（請在「員工名單」補工號）`);
   if (skip.noCode.length) warn.push(`上班沒有班次代碼、沒匯出 ${skip.noCode.length} 天：${skip.noCode.slice(0, 6).map(esc).join('、')}${skip.noCode.length > 6 ? '…' : ''}`);
   if (skip.noTime.length) warn.push(`上班沒有上下班時間、沒匯出 ${skip.noTime.length} 天`);
   if (skip.off) warn.push(`國定假日／請假照設定不匯出 ${skip.off} 天`);
   if (notLocked.length) warn.push(`還沒鎖定的部門：${notLocked.map(esc).join('、')}（部門之後再改，要重新匯出）`);
-  if (!rows.length) { B.expMsg = `<b>${+m.slice(5)} 月沒有可以匯出的班表。</b>${warn.length ? '<ul>' + warn.map(w => `<li>${w}</li>`).join('') + '</ul>' : ''}`; render(); return; }
+  return {m, dept, rows, warn, people:new Set(rows.map(r => r[0])).size};
+}
+const apolloBlob = rows => xlsxBlob('匯入檔', [SC.APOLLO_HEAD].concat(rows.map(r => [r[0], r[1], r[2].replace(/-/g, '/'), r[3], r[4] || '', r[5] || '', r[6] || ''])), [10, 12, 14, 10, 10, 12, 12, 20, 12]);   // 日期寫成 YYYY/MM/DD 文字（Apollo 只讀得懂這樣，見 xlsxBlob）
+const apolloName = d => `Apollo班表匯入_${d.m}${d.dept ? '_' + d.dept : ''}.xlsx`;
+const warnList = warn => warn.length ? '<ul>' + warn.map(w => `<li>${w}</li>`).join('') + '</ul>' : '';
+async function exportApollo(){
+  const d = apolloData();
+  if (!d.rows.length) { B.expMsg = `<b>${+d.m.slice(5)} 月沒有可以匯出的班表。</b>${warnList(d.warn)}`; render(); return; }
   try {
-    const data = [SC.APOLLO_HEAD].concat(rows.map(r => [r[0], r[1], {date:r[2]}, r[3], r[4] || '', r[5] || '', r[6] || '']));
-    const blob = await xlsxBlob('匯入檔', data, [10, 12, 14, 10, 10, 12, 12, 20, 12]);
-    saveBlob(`Apollo班表匯入_${m}${B.dept ? '_' + B.dept : ''}.xlsx`, blob);
-    B.expMsg = `<b>已匯出 Apollo 匯入檔：${rows.length} 筆（${new Set(rows.map(r => r[0])).size} 人）。</b>${warn.length ? '<ul>' + warn.map(w => `<li>${w}</li>`).join('') + '</ul>' : '全部的班都有匯出。'}`;
+    saveBlob(apolloName(d), await apolloBlob(d.rows));
+    B.expMsg = `<b>已匯出 Apollo 匯入檔：${d.rows.length} 筆（${d.people} 人）。</b>${d.warn.length ? warnList(d.warn) : '全部的班都有匯出。'}`;
   } catch (err) {
     B.expMsg = `<b>匯出失敗：${esc(err && err.message || err)}</b>（要連網路載入 Excel 產生程式，請稍後再試）`;
   }
   render();
+}
+
+/* ---------- 送到 Apollo ----------
+ * 看板 → 這個瀏覽器裡的小幫手（104小幫手擴充功能的 apolloBridge.js，window.postMessage）→ 小幫手在使用者已登入的 Apollo 分頁
+ * 照 Apollo「班表匯入」做「產生資料」（只檢查）→「確認完成」（寫入）→ 結果回來。檔案就是上面的 apolloBlob，不另寫格式。
+ * B.ap = { st: empty|ping|confirm|busy|done, d: apolloData(), ext: 小幫手回應, mode: check|import, id, prog, r: 結果, at }
+ * 匯入成功記在月設定 `YYYY-MM|_m`.ap（最近 5 次 {at, by, dept, n, people}）。 */
+const AP = {wait:{}};
+window.addEventListener('message', e => {
+  if (e.source !== window || e.origin !== location.origin || !e.data || e.data.cdApolloExt !== 1) return;
+  const d = e.data;
+  if (d.t === 'progress') { if (B.ap && B.ap.st === 'busy' && B.ap.id === d.id) { B.ap.prog = String(d.text || ''); apRefresh(); } return; }
+  const fn = AP.wait[d.id];
+  if (fn) { delete AP.wait[d.id]; fn(d.r || null); }
+});
+function extCall(msg, ms){
+  return new Promise(res => {
+    const id = msg.id || rid('ap');
+    const timer = setTimeout(() => { delete AP.wait[id]; res(undefined); }, ms);   // undefined＝沒有回應（沒裝小幫手、或小幫手卡住）
+    AP.wait[id] = r => { clearTimeout(timer); res(r); };
+    window.postMessage(Object.assign({cdApollo:1}, msg, {id}), location.origin);
+  });
+}
+function apRefresh(){ const el = document.getElementById('sc-top'); if (el) keep(el, renderTop); }
+const b64Of = blob => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1] || ''); fr.onerror = () => rej(fr.error); fr.readAsDataURL(blob); });
+async function openApollo(){
+  const d = apolloData();
+  B.expMsg = '';
+  if (!d.rows.length) { B.ap = {st:'empty', d}; render(); return; }
+  B.ap = {st:'ping', d}; render();
+  const pong = await extCall({t:'ping'}, 1500);
+  if (!B.ap || B.ap.d !== d) return;
+  B.ap = {st:'confirm', d, ext:pong && pong.ok ? pong : null, extErr:pong && !pong.ok ? pong : null};
+  render();
+  const b = document.querySelector('#sc-top [data-sc="ap-go"]') || document.querySelector('#sc-top .sc-ap');
+  if (b) b.focus();
+}
+async function sendApollo(mode){
+  const a = B.ap;
+  if (!a || !a.d || a.st === 'busy' || !can()) return;
+  const d = a.d, id = rid('ap');
+  B.ap = {st:'busy', d, ext:a.ext, mode, id, prog:'產生匯入檔…'}; render();
+  let r;
+  try {
+    const b64 = await b64Of(await apolloBlob(d.rows));
+    r = await extCall({id, t:'import', mode, file:{name:apolloName(d), b64}, expect:{n:d.rows.length, people:d.people, month:d.m, dept:d.dept}}, 6 * 60000);
+  } catch (err) {
+    r = {ok:false, need:'error', message:'產生匯入檔失敗：' + (err && err.message || err), steps:['要連網路載入 Excel 產生程式，請稍後再試。']};
+  }
+  if (!B.ap || B.ap.id !== id) return;
+  if (r === undefined) r = {ok:false, need:'timeout', message:'小幫手 6 分鐘都沒有回應', steps:['看一下小幫手打開的 Apollo 分頁停在哪裡。', '到 Apollo 看這個月的班有沒有匯入；沒有的話再按一次「送到 Apollo」。']};
+  if (!r) r = {ok:false, need:'odd', message:'小幫手的回應看不懂', steps:['重新整理這個頁面再按一次。']};
+  B.ap = {st:'done', d, ext:a.ext, mode, id, r, at:Date.now()};
+  if (r.ok && r.stage === 'imported') {
+    const prev = Array.isArray(monthCfg(d.m).ap) ? monthCfg(d.m).ap : [];
+    saveMonthCfg({ap:prev.slice(-4).concat([{at:Date.now(), by:me(), dept:d.dept || '', n:r.n, people:r.people}])}, d.m);
+    toast(r.message);
+  }
+  render();
+  const h = document.querySelector('#sc-top .sc-ap-h');
+  if (h) h.focus();
+}
+function apCounts(rows){
+  const lab = Object.fromEntries(SC.APOLLO_STATUS), n = {};
+  for (const r of rows) n[r[3]] = (n[r[3]] || 0) + 1;
+  return Object.entries(n).map(([k, v]) => `${esc(lab[k] || k)} ${v}`).join('、');
+}
+function apLastHTML(){
+  const list = monthCfg(B.month).ap, x = Array.isArray(list) && list.length ? list[list.length - 1] : null;
+  return x ? `<span class="sc-sub sc-aplast">上次送到 Apollo：${when(x.at)} ${esc(x.by || '')}・${x.dept ? esc(x.dept) : '全部部門'} ${Number(x.n) || 0} 筆</span>` : '';
+}
+/** Apollo 回的錯誤 [第幾筆, 原因]：第幾筆＝資料的順序（第 1 筆＝Excel 第 2 列，2026-12-02 實測），對回看板的人和日期 */
+function apErrRows(d, errors){
+  return errors.slice(0, 80).map(([no, why]) => {
+    const i = parseInt(no, 10), r = i >= 1 ? d.rows[i - 1] : null;
+    return `<tr><td>${esc(no || '—')}</td><td>${r ? `${esc(r[1])} ${md(r[2])}` : ''}</td><td>${esc(why)}</td></tr>`;
+  }).join('');
+}
+function apHTML(){
+  const a = B.ap, d = a.d, mm = `${+d.m.slice(0, 4)} 年 ${+d.m.slice(5)} 月`, scope = d.dept ? esc(d.dept) : '全部部門';
+  const x = `<button type="button" class="btn icon" data-sc="ap-close" aria-label="關閉送到 Apollo">✕</button>`;
+  const box = (cls, inner, closable = true) => `<div class="sc-ap${cls ? ' ' + cls : ''}" role="region" aria-label="送到 Apollo">${inner}${closable ? x : ''}</div>`;
+  const head = `<h3 class="sc-ap-h" tabindex="-1">送到 Apollo：${mm}・${scope}</h3>`;
+  if (a.st === 'empty') return box('', `${head}<p><b>沒有可以送到 Apollo 的班表。</b></p>${warnList(d.warn)}`);
+  if (a.st === 'ping') return box('', `${head}<p role="status">正在找這個瀏覽器裡的小幫手…</p>`, false);
+  const sum = `<p>要匯入 <b>${d.rows.length} 筆</b>（${d.people} 人）：${apCounts(d.rows)}。</p>`;
+  const note = `<p class="sc-ap-note">Apollo 會以這份為準：同一個人同一天已經有的班會被蓋掉；檔案裡沒有的日子（例如照設定不匯出的請假）不會動。只要有一筆錯，Apollo 整批都不會匯入。</p>`;
+  const goBtns = `<div class="sc-ap-btns"><button class="btn primary" type="button" data-sc="ap-go">確認送出，匯入 Apollo</button><button class="btn" type="button" data-sc="ap-check">只檢查，不匯入</button><button class="btn" type="button" data-sc="ap-close">取消</button></div>`;
+  if (a.st === 'confirm') {
+    if (!a.ext) {
+      const e = a.extErr;
+      const steps = e && e.steps && e.steps.length ? e.steps : ['用裝了「起士公爵 104 小幫手」1.5.0 以上的 Chrome 打開看板（小幫手剛裝或剛更新，要重新整理這一頁）。', '在同一個 Chrome 登入 Apollo。', '再按一次「送到 Apollo」。'];
+      return box('need', `${head}${sum}<p><b>${e && e.message ? esc(e.message) : '這個瀏覽器找不到小幫手，沒辦法直接送到 Apollo。'}</b></p><ol>${steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol><p class="sc-sub">也可以按「匯出 Apollo 匯入檔」，到 Apollo 的 Attendance →「班表匯入」手動匯入。</p>`);
+    }
+    const ext = a.ext, lg = ext.login === 'ok' ? `Apollo ${when(ext.loginAt)} 確認有登入` : ext.login === 'logged_out' ? 'Apollo 上次發現沒有登入（送出時會打開 Apollo 讓你登入）' : 'Apollo 登入狀態還不確定（沒登入時會打開 Apollo 讓你登入）';
+    return box('', `${head}${sum}${warnList(d.warn)}${note}<p class="sc-sub">小幫手 ${esc(ext.version || '')} 已連上・${lg}${ext.busy ? '・正在送另一份' : ''}。</p>${goBtns}`);
+  }
+  if (a.st === 'busy') return box('', `${head}${sum}<p role="status" aria-live="polite"><b>${a.mode === 'check' ? '檢查中' : '送出中'}：</b>${esc(a.prog || '')}</p><p class="sc-sub">請不要關掉這個頁面和小幫手打開的 Apollo 分頁。</p>`, false);
+  const r = a.r || {}, t = when(a.at);
+  if (r.ok && r.stage === 'imported') return box('ok', `${head}<p role="status"><b>✓ ${esc(r.message)}</b>（${t}）</p><p class="sc-sub">可以到 Apollo「個人班表」或報表中心抽查幾個人。部門之後再改班表，要再送一次。</p>`);
+  if (r.ok && r.stage === 'checked') {
+    const sample = (r.sample || []).map(s => `<tr>${s.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('');
+    return box('', `${head}<p role="status"><b>${esc(r.message)}</b>（${t}）</p>${r.support && r.support.length ? `<p>會覆蓋的支援班次：${r.support.map(esc).join('、')}（送出時小幫手會停下來，不自動覆蓋）</p>` : ''}${sample ? `<p class="sc-sub">Apollo 讀到的前幾筆：</p><div class="sc-ap-tw"><table class="sc-ap-t"><thead><tr><th>工號</th><th>姓名</th><th>日期</th><th>狀態</th><th>班次</th><th>上班</th><th>下班</th></tr></thead><tbody>${sample}</tbody></table></div>` : ''}${note}${goBtns}`);
+  }
+  if (r.stage === 'errors') {
+    const more = (r.total || 0) > 80 ? `<p class="sc-sub">只列前 80 個，共 ${r.total} 個。</p>` : '';
+    return box('need', `${head}<p role="status"><b>${esc(r.message)}</b>（${t}）</p><div class="sc-ap-tw"><table class="sc-ap-t"><thead><tr><th>Apollo 第幾筆</th><th>看板對照</th><th>原因</th></tr></thead><tbody>${apErrRows(d, r.errors || [])}</tbody></table></div>${more}<p class="sc-sub">照原因改好班表、員工名單（工號）或班別設定（班次代碼）後，再按一次「送到 Apollo」。</p>`);
+  }
+  const steps = r.steps || [];
+  return box('need', `${head}<p role="status"><b>${esc(r.message || '沒有完成')}</b>（${t}）</p>${steps.length ? `<p>請你：</p><ol>${steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}<div class="sc-ap-btns"><button class="btn" type="button" data-sc="ap-open">再試一次</button></div>`);
 }
 function csv(rows){ return '﻿' + rows.map(r => r.map(v => { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }).join(',')).join('\r\n'); }
 function download(name, text){
