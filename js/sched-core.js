@@ -304,6 +304,7 @@ function Grid(root, opt){
   }
 
   /* ----- 畫面 ----- */
+  const tCell = t => t ? (t.slice(3) === '00' ? String(+t.slice(0, 2)) : tShow(t)) : '';   // 格子裡的時間：整點只寫幾點（9、18），半點寫 9:30，格子才放得下
   const numCell = x => x ? `<b>${fmtH(round2(x))}</b>` : '<span class="sg-0">0</span>';
   const sumCells = s => `<td class="sg-sum s1">${numCell(s.work)}</td><td class="sg-sum s2">${numCell(s.bt)}</td><td class="sg-sum s3">${numCell(s.ot)}</td>`;
   function cellHTML(st, dd){
@@ -311,8 +312,8 @@ function Grid(root, opt){
     const date = dateOf(G.opt.month, dd), we = wday(date);
     let inner = '', cls = 'sg-c';
     if (!d) { cls += ' k-none'; }
-    else if (d.k === 'w') { cls += ' k-w'; inner = !(d.s && d.e) ? '<span>上班</span><span>?</span>' : d.c ? `<b class="sg-code">${esc(d.c)}</b><span>${tShow(d.s)}</span>` : `<span>${tShow(d.s)}</span><span>${tShow(d.e)}</span>`; }
-    else if (d.k === 'B') { cls += ' k-B'; inner = `<b class="sg-code">公差</b><span>${d.s && d.e ? tShow(d.s) : '?'}</span>`; }
+    else if (d.k === 'w') { cls += ' k-w'; inner = !(d.s && d.e) ? '<span>上班</span><span>?</span>' : d.c ? `<b class="sg-code">${esc(d.c)}</b><span>${tCell(d.s)}</span>` : `<span>${tCell(d.s)}</span><span>${tCell(d.e)}</span>`; }
+    else if (d.k === 'B') { cls += ' k-B'; inner = `<b class="sg-code">公差</b><span>${d.s && d.e ? tCell(d.s) : '?'}</span>`; }
     else { cls += ' k-' + d.k; inner = `<b>${d.k === 'L' && d.lt ? esc(d.lt.slice(0, 1)) : SHORT[d.k]}</b>`; }
     if (d && (d.ot || d.lv || d.n || d.bt)) inner += '<i class="sg-dot" aria-hidden="true"></i>';
     if (m) cls += ' m-' + m;
@@ -355,7 +356,8 @@ function Grid(root, opt){
         ${sumCells(r.sum)}<td class="sg-sum s4"><b>${fmtH(r.sum.total)}</b>${tgt}${flag}</td></tr>`;
     }).join('');
     const foot = o.staff.length > 1 ? `<tfoot><tr><th scope="row" class="sg-name"><div>合計（${o.staff.length} 人）</div></th><td colspan="${dds.length}" class="sg-ft"></td>${sumCells(tot)}<td class="sg-sum s4"><b>${fmtH(round2(tot.total))}</b></td></tr></tfoot>` : '';
-    sc.innerHTML = `<table class="sg-t"><caption class="sr-only">${esc(o.month)} 班表</caption><thead>
+    sc.innerHTML = `<table class="sg-t" style="--sg-days:${dds.length}"><caption class="sr-only">${esc(o.month)} 班表</caption>
+      <colgroup><col class="sg-cn">${dds.map(() => '<col>').join('')}<col class="sg-cs"><col class="sg-cs"><col class="sg-cs"><col class="sg-cs4"></colgroup><thead>
       <tr class="sg-sprow"><th scope="row" class="sg-name sg-spn">節日・會議</th>${spHead}<th scope="col" rowspan="2" class="sg-sum s1">班表</th><th scope="col" rowspan="2" class="sg-sum s2">公差</th><th scope="col" rowspan="2" class="sg-sum s3">加班</th><th scope="col" rowspan="2" class="sg-sum s4">班表＋公差</th></tr>
       <tr><th scope="col" class="sg-name">員工</th>${head}</tr></thead><tbody>${rows}</tbody>${foot}</table>`;
     sc.scrollLeft = keepX; sc.scrollTop = keepY;

@@ -2,7 +2,7 @@
    Layout: one scrollable matrix (sticky names + day header), issue list under it, bottom-sheet editor. */
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 html.sg-lock{overflow:hidden}
-.sg{--sg-cell:46px;--sg-name:118px;--sg-hol:#F1DFAE;--sg-leave:#EADCC0;font-variant-numeric:tabular-nums}
+.sg{--sg-cell:46px;--sg-name:84px;--sg-day:26px;--sg-sw:40px;--sg-sw4:72px;--sg-hol:#F1DFAE;--sg-leave:#EADCC0;font-variant-numeric:tabular-nums}
 .sg-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 10px}
 .sg-note{font-size:13px;color:var(--ink-3)}
 .sg-spl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:0 0 10px;font-size:13px;color:var(--ink-2)}
@@ -19,24 +19,28 @@ html.sg-lock{overflow:hidden}
 
 .sg-scroll{overflow:auto;max-height:min(72vh,900px);border:1px solid var(--line);border-radius:12px;background:var(--surface);-webkit-overflow-scrolling:touch}
 .sg-empty{padding:28px 18px;margin:0;color:var(--ink-2)}
-.sg-t{border-collapse:separate;border-spacing:0;font-size:12px}
+/* 寬螢幕不用左右滑：表格排滿寬度，日期欄平分剩下的寬度（最窄 --sg-day）；太窄的螢幕才左右滑 */
+.sg-t{border-collapse:separate;border-spacing:0;font-size:12px;width:100%;table-layout:fixed;min-width:calc(var(--sg-name) + var(--sg-days,31) * var(--sg-day) + 3 * var(--sg-sw) + var(--sg-sw4))}
+.sg-t col.sg-cn{width:var(--sg-name)}
+.sg-t col.sg-cs{width:var(--sg-sw)}
+.sg-t col.sg-cs4{width:var(--sg-sw4)}
 .sg-t th,.sg-t td{padding:0;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
 .sg-t thead{position:sticky;top:0;z-index:4}
 .sg-t thead th{background:var(--col);font-weight:500}
 .sg-t .sg-name{position:sticky;left:0;z-index:1;background:var(--surface);min-width:var(--sg-name);max-width:var(--sg-name);text-align:left}
-.sg-t thead .sg-name{z-index:3;background:var(--col);padding:6px 10px;font-size:13px}
-.sg-name button,.sg-name div{all:unset;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;width:100%;min-height:44px;padding:4px 10px;cursor:pointer;font-size:14px;font-weight:700;color:var(--ink);line-height:1.3}
+.sg-t thead .sg-name{z-index:3;background:var(--col);padding:6px 8px;font-size:13px}
+.sg-name button,.sg-name div{all:unset;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;width:100%;min-height:44px;padding:4px 10px;cursor:pointer;font-size:14px;font-weight:700;color:var(--ink);line-height:1.3;overflow:hidden}
 .sg-name div{cursor:default}
 .sg-name button:hover{background:var(--col)}
 .sg-name button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .sg-name small{font-size:11.5px;font-weight:400;color:var(--ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sg-d{min-width:var(--sg-cell);height:46px;text-align:center;line-height:1.15}
+.sg-d{height:46px;text-align:center;line-height:1.15}
 .sg-d b{display:block;font-family:var(--mono);font-size:13px;color:var(--ink)}
 .sg-d i{display:block;font-style:normal;font-size:11.5px;color:var(--ink-3)}
 .sg-t thead .sg-d.we{background:var(--line)}
 .sg-t thead .sg-d.hol{background:var(--sg-hol)}
 /* 日期上面的「節日・會議」列：名稱和日期一樣是 13px */
-.sg-t thead .sg-spc{min-width:var(--sg-cell);max-width:var(--sg-cell);height:34px;padding:4px 2px;text-align:center;vertical-align:middle;font-size:13px;font-weight:500;line-height:1.3;color:var(--ink);word-break:break-all}
+.sg-t thead .sg-spc{height:34px;padding:4px 0;text-align:center;vertical-align:middle;font-size:13px;font-weight:500;line-height:1.3;color:var(--ink);word-break:break-all}
 .sg-t thead .sg-spc.we{background:var(--line)}
 .sg-t thead .sg-spc.hol{background:var(--sg-hol)}
 .sg-spt{display:block;padding-bottom:2px;border-bottom:3px solid var(--cd-gold-deep)}
@@ -44,33 +48,33 @@ html.sg-lock{overflow:hidden}
 .sg-spt.y-m{border-bottom-color:var(--control)}
 .sg-spt.y-h{border-bottom-color:transparent}
 .sg-t thead .sg-spn{font-size:13px;font-weight:500;color:var(--ink)}
-.sg-c{all:unset;box-sizing:border-box;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;width:var(--sg-cell);height:44px;cursor:pointer;font-family:var(--mono);font-size:11.5px;line-height:1.25;color:var(--ink);user-select:none;-webkit-user-select:none}
+.sg-c{all:unset;box-sizing:border-box;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:44px;cursor:pointer;font-family:var(--font);font-size:11.5px;letter-spacing:-.3px;line-height:1.25;color:var(--ink);user-select:none;-webkit-user-select:none}
 .sg-c:hover{background:var(--col)}
 .sg-c:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;z-index:1}
 .sg-c[aria-disabled="true"]{cursor:default}
 .sg-c.we.k-none{background:var(--bg)}
-.sg-c.k-none::after{content:"";position:absolute;inset:6px;border:1px dashed var(--line-2,var(--line));border-radius:6px}
+.sg-c.k-none::after{content:"";position:absolute;inset:5px 4px;border:1px dashed var(--line-2,var(--line));border-radius:6px}
 .sg-c b{font-family:var(--font);font-size:14px;font-weight:700}
 .sg-c.k-R{background:var(--accent-soft);color:var(--accent)}
 .sg-c.k-X{background:var(--col);color:var(--ink-2)}
 .sg-c.k-H{background:var(--sg-hol);color:var(--ink)}
 .sg-c.k-L{background:var(--sg-leave);color:var(--ink)}
 .sg-c.k-B{background:var(--surface);color:var(--ink);box-shadow:inset 3px 0 0 var(--control)}
-.sg-c.k-B .sg-code{font-size:12px}
-.sg-c .sg-code{font-family:var(--font);font-size:13px;font-weight:700;max-width:calc(var(--sg-cell) - 6px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sg-c.k-B .sg-code{font-size:11px}
+.sg-c .sg-code{font-family:var(--font);font-size:10.5px;font-weight:700;max-width:calc(100% - 2px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sg-c.sel .sg-code,.sg-c.drag .sg-code{color:var(--accent-ink)}
-.sg-dot{position:absolute;top:4px;right:4px;width:6px;height:6px;border-radius:50%;background:var(--cd-gold-deep)}
+.sg-dot{position:absolute;top:3px;right:3px;width:5px;height:5px;border-radius:50%;background:var(--cd-gold-deep)}
 .sg-c.m-err{box-shadow:inset 0 0 0 2px var(--danger)}
 .sg-c.m-warn{box-shadow:inset 0 0 0 2px var(--warn)}
 .sg-c.sel,.sg-c.drag{background:var(--accent);color:var(--accent-ink)}
 .sg-c.sel b,.sg-c.drag b{color:var(--accent-ink)}
-.sg-sum{position:sticky;right:0;z-index:1;background:var(--surface);min-width:96px;padding:4px 8px!important;text-align:right;line-height:1.3}
-.sg-sum.s1,.sg-sum.s2,.sg-sum.s3{min-width:52px;max-width:52px;padding:4px 6px!important}
-.sg-sum.s3{right:96px}
-.sg-sum.s2{right:148px}
-.sg-sum.s1{right:200px;box-shadow:inset 1px 0 0 var(--line)}
-.sg-t thead .sg-sum{z-index:3;background:var(--col);font-size:12.5px;white-space:nowrap}
-.sg-sum b{font-family:var(--mono);font-size:14px}
+.sg-sum{position:sticky;right:0;z-index:1;background:var(--surface);padding:4px 6px!important;text-align:right;line-height:1.3;overflow:hidden}
+.sg-sum.s1,.sg-sum.s2,.sg-sum.s3{padding:4px 4px!important}
+.sg-sum.s3{right:var(--sg-sw4)}
+.sg-sum.s2{right:calc(var(--sg-sw4) + var(--sg-sw))}
+.sg-sum.s1{right:calc(var(--sg-sw4) + 2 * var(--sg-sw));box-shadow:inset 1px 0 0 var(--line)}
+.sg-t thead .sg-sum{z-index:3;background:var(--col);font-size:12.5px;white-space:normal;line-height:1.25;text-align:center}
+.sg-sum b{font-family:var(--mono);font-size:13.5px}
 .sg-sum .sg-0{font-family:var(--mono);font-size:13px;color:var(--ink-3)}
 .sg-sum small{display:block;font-size:11.5px;color:var(--ink-3)}
 .sg-sum b + small{display:inline;margin-left:3px}
