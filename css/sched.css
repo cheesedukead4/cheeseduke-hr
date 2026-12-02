@@ -356,3 +356,5 @@ details.sc-card[open] > .sc-sum{margin-bottom:10px}
 .lf-result{margin:14px 0;padding:12px 14px;border:1px solid var(--accent);border-radius:12px;background:var(--surface)}
 .lf-result pre{margin:0 0 10px;white-space:pre-wrap;font-family:var(--font);font-size:14px;line-height:1.6;color:var(--ink)}
 @media (min-width:640px){ .lf-grid{grid-template-columns:repeat(3,1fr)} }
+.sc-ap-errs li{margin:2px 0}
+.sc-ap-more > summary{cursor:pointer;font-size:13px;color:var(--ink-2);margin:6px 0}
