@@ -275,3 +275,68 @@ details.sc-card[open] > .sc-sum{margin-bottom:10px}
 .sp-spadd select,.sp-spadd input{min-height:40px;padding:0 10px;border:1px solid var(--control);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;font-size:15px}
 .sp-spadd input{width:12em;max-width:100%}
 .sp-spadd select:focus-visible,.sp-spadd input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+/* ===== LINE 改班表填寫頁 line-sched.html（body.sp.lf）：一頁改完，手機優先 ===== */
+.lf main{padding-bottom:96px}
+.lf-head{margin-top:16px}
+.lf-head h1{font-family:var(--head);font-size:22px;color:var(--accent);margin:0}
+.lf-sub,.lf-tip,.lf-empty{margin:4px 0 0;font-size:13.5px;color:var(--ink-3)}
+.lf-empty{margin:18px 0;font-size:15px;color:var(--ink-2)}
+.lf-pick{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0 4px}
+.lf-pick label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--ink-2)}
+.lf select,.lf input{min-height:44px;padding:0 10px;border:1px solid var(--control);border-radius:10px;background:var(--surface);color:var(--ink);font:inherit;font-size:16px;width:100%;box-sizing:border-box}
+.lf select:focus-visible,.lf input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.lf-months{margin:10px 0}
+.lf-who{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin:6px 0 2px}
+.lf-who b{font-family:var(--head);font-size:19px;color:var(--ink)}
+.lf-who span{font-size:13.5px;color:var(--ink-2)}
+.lf-sums{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:10px 0}
+.lf-sums div{display:flex;flex-direction:column;align-items:center;padding:8px 4px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.lf-sums span{font-size:12px;color:var(--ink-2)}
+.lf-sums b{font-family:var(--mono);font-size:18px;color:var(--ink)}
+.lf-sums small{font-size:11.5px;color:var(--ink-3)}
+.lf-sums .tot{border-color:var(--accent)}
+.lf-errs{margin:0 0 10px;padding:8px 12px 8px 28px;border-radius:10px;background:var(--danger-soft);color:var(--danger);font-size:13.5px;font-weight:500}
+.lf-days{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--surface)}
+.lf-day{border-bottom:1px solid var(--line)}
+.lf-day:last-child{border-bottom:0}
+.lf-day.we .lf-row{background:var(--bg)}
+.lf-row{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:6px 12px;cursor:pointer}
+.lf-row:hover{background:var(--col)}
+.lf-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.lf-row:disabled{cursor:default}
+.lf-date{display:flex;flex-direction:column;align-items:center;min-width:34px;line-height:1.15}
+.lf-date b{font-family:var(--mono);font-size:17px;color:var(--ink)}
+.lf-date i{font-style:normal;font-size:12px;color:var(--ink-3)}
+.lf-day.we .lf-date i{color:var(--ink-2);font-weight:700}
+.lf-val{flex:1;min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;font-size:15px;color:var(--ink)}
+.lf-val em{flex-basis:100%;font-style:normal;font-size:12.5px;font-weight:700;color:var(--ink-2);border-left:3px solid var(--cd-gold-deep);padding-left:6px}
+.lf-val small{font-size:12.5px;color:var(--ink-2)}
+.lf-none{color:var(--ink-3)}
+.lf-kb{color:var(--accent)}
+.lf-kR{color:var(--accent)}
+.lf-kX,.lf-kH,.lf-kl{color:var(--ink)}
+.lf-dot{flex:none;font-size:12px;font-weight:700;color:var(--accent);background:var(--accent-soft);border-radius:999px;padding:2px 8px}
+.lf-day.m-err .lf-date b{color:var(--danger)}
+.lf-day.m-warn .lf-date b{color:var(--warn)}
+.lf-day.bad{box-shadow:inset 0 0 0 2px var(--danger)}
+.lf-day.open{background:var(--accent-soft)}
+.lf-day.open .lf-row{background:transparent}
+.lf-ed{padding:4px 12px 14px}
+.lf-kinds,.lf-shs{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}
+.lf-kinds button,.lf-shs button{min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--control);background:var(--surface);color:var(--ink);font:inherit;font-size:15px;font-weight:500;cursor:pointer}
+.lf-shs button{font-size:13.5px;border-style:dashed}
+.lf-kinds button[aria-pressed="true"],.lf-shs button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.lf-kinds .lf-clr{border-color:var(--line-2,var(--line));color:var(--ink-2)}
+.lf-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px}
+.lf-grid label,.lf-note{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--ink-2)}
+.lf-note{margin-top:8px}
+.lf-hours{margin:8px 0 0;font-size:13.5px;font-weight:500;color:var(--accent)}
+.lf-edacts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.lf-sp{flex:1}
+.lf-bar{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--surface);border-top:1px solid var(--line);box-shadow:0 -4px 16px rgba(19,45,28,.12);padding:10px 0 calc(10px + env(safe-area-inset-bottom,0px))}
+.lf-bar-in{display:flex;align-items:center;gap:8px}
+.lf-bar-msg{flex:1;font-size:14px;color:var(--ink-2)}
+.lf-bar .sg-btn{min-height:44px}
+.lf-result{margin:14px 0;padding:12px 14px;border:1px solid var(--accent);border-radius:12px;background:var(--surface)}
+.lf-result pre{margin:0 0 10px;white-space:pre-wrap;font-family:var(--font);font-size:14px;line-height:1.6;color:var(--ink)}
+@media (min-width:640px){ .lf-grid{grid-template-columns:repeat(3,1fr)} }
