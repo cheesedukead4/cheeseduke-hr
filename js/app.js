@@ -2109,7 +2109,10 @@ function nfTargets(){ const st = NF.st || {}; return (st.sched ? [['sched', `改
 const nfTargetName = to => { const t = nfTargets().find(([k]) => k === to); return t ? t[1] : '（群組不見了，請重新選）'; };
 async function nfCall(action, payload, okMsg){
   NF.busy = true; renderRoutine();
-  try { const j = await AU.api(action, payload || {}); NF.st = j.notify || NF.st; NF.msg = typeof okMsg === 'function' ? okMsg(j) : (okMsg || ''); NF.err = false; }
+  try {
+    const j = await Promise.race([AU.api(action, payload || {}), new Promise((_, no) => setTimeout(() => no(new Error('連不到雲端（30 秒沒有回應），請按「重新整理」再試一次。')), 30000))]);
+    NF.st = j.notify || NF.st; NF.msg = typeof okMsg === 'function' ? okMsg(j) : (okMsg || ''); NF.err = false;
+  }
   catch (e) { NF.msg = e.message; NF.err = true; if (e.data && e.data.notify) NF.st = e.data.notify; }
   NF.busy = false; renderRoutine();
 }
@@ -2147,7 +2150,7 @@ function nfHTML(){
   if (!NF.st && !NF.busy && !NF.err && S.loaded) setTimeout(() => { if (!NF.st && !NF.busy) nfCall('notifyStatus'); }, 0);
   const st = NF.st, list = nfList(), e = NF.edit;
   let body;
-  if (!st) body = `<p class="muted">${NF.err ? esc(NF.msg) : '讀取中…'}</p>`;
+  if (!st) body = `<p class="muted">${NF.err ? esc(NF.msg) : '讀取中…'} <button class="btn sm ghost" type="button" data-nf="refresh"${NF.busy ? ' disabled' : ''}>重新整理</button></p>`;
   else if (!st.token) body = '<p>還沒有設定 LINE 機器人：先到「班表」頁的「LINE 群組改班表」貼 LINE 金鑰，再回來設定定時通知。</p>';
   else {
     const groups = (st.sched ? [`<span class="chip">改班表的群組「${esc(st.sched.name)}」</span>`] : []).concat((st.groups || []).map(g => NF.unbind === g.k
