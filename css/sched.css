@@ -201,6 +201,18 @@ details.sc-card[open] > .sc-sum{margin-bottom:10px}
 .sc-imp textarea{width:100%;height:auto;padding:8px 10px;font-family:var(--mono);font-size:12.5px;resize:vertical}
 .sc-prev{padding:10px 12px;border-radius:8px;background:var(--accent-soft);font-size:13px}
 .sc-prev p{margin:0 0 6px}
+/* 員工名單從 Apollo 讀：新增可取消勾選、更新列出改了什麼（2026-12-03） */
+.sc-adds{margin:0 0 8px;padding:0;border:0;min-width:0}
+.sc-adds legend{padding:0;margin-bottom:4px;font-weight:700}
+.sc-addl{display:flex;flex-wrap:wrap;gap:4px 14px;max-height:180px;overflow:auto}
+.sc-addl .sc-sub{margin-left:2px}
+.sc-chgd{margin:0 0 8px}
+.sc-chgd > summary{cursor:pointer;font-weight:700}
+.sc-chg{margin:4px 0 0;padding-left:20px;max-height:220px;overflow:auto}
+.sc-chg li{margin:2px 0}
+.sc-stpd > summary{cursor:pointer;font-size:13px;color:var(--ink-2);margin:2px 0}
+.sc-stpd[open]{display:flex;flex-direction:column;gap:6px}
+.sc-imp .sc-ap{flex-basis:auto}
 #sc-q{width:min(320px,100%)}
 #sc-gridsec .ov-h .chip{flex:none}
 
