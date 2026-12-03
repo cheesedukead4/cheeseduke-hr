@@ -1946,6 +1946,9 @@ function overviewAlerts(){
 }
 function renderOverview(){
   const root = $('#overview-view');
+  const act = document.activeElement, aid = act && root.contains(act) ? act.id : null;
+  let sel = null;
+  try { if (aid && typeof act.selectionStart === 'number') sel = [act.selectionStart, act.selectionEnd]; } catch {}
   const d = new Date();
   const dateLabel = `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}（${'日一二三四五六'[d.getDay()]}）`;
   let alertBody;
@@ -1991,8 +1994,12 @@ function renderOverview(){
         <section class="ov-card" aria-labelledby="ov-up-h"><header class="ov-h"><h2 id="ov-up-h">近期面試</h2>${canEdit() ? '<button class="link" type="button" data-slots="1">面試時段 →</button>' : ''}</header>${upHTML}</section>
         <section class="ov-card" aria-labelledby="ov-alert-h"><header class="ov-h"><h2 id="ov-alert-h">需要處理</h2></header>${alertBody}</section>
       </div>
-      <section class="ov-card" aria-labelledby="ov-flow-h"><header class="ov-h"><h2 id="ov-flow-h">招募・新進人員</h2><button class="link" type="button" data-go="recruit">開啟招募 →</button></header>${flow}</section>
+      <div class="ov-col">
+        <section class="ov-card" aria-labelledby="ov-flow-h"><header class="ov-h"><h2 id="ov-flow-h">招募・新進人員</h2><button class="link" type="button" data-go="recruit">開啟招募 →</button></header>${flow}</section>
+        ${apHTML()}
+      </div>
     </div>`;   // 例行工作不放總覽（2026-11-30 使用者要求），在「例行工作」頁打勾
+  if (aid) { const el = document.getElementById(aid); if (el) { el.focus({preventScroll:true}); if (sel) try { el.setSelectionRange(sel[0], sel[1]); } catch {} } }
 }
 
 /* ================= 例行工作 ================= */
@@ -2101,13 +2108,13 @@ function rtColHTML(f){
 //   r 成功＝{ ok, rows:[{ no, name, dept, date, kind, detail, reason（Apollo 原文）, forms:[已申請表單] }], total, people, truncated }；
 //   失敗＝{ ok:false, need, message, steps }。Apollo 用「打卡紀錄維護 → 異常紀錄」（mCheckinRecords/excpetion，區間最多 180 天；noForm＝只要沒有申請表單的）。
 const AN = {from:'', to:'', noForm:true, busy:false, prog:'', res:null, err:'', steps:[], text:'', target:'', sent:''};
-function apHelper(msg, ms){
+function apHelper(msg, ms, onProg){
   return new Promise((resolve, reject) => {
     const id = 'an' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     const done = () => { window.removeEventListener('message', on); clearTimeout(tm); };
     const on = e => {
       if (e.source !== window || e.origin !== location.origin || !e.data || e.data.cdApolloExt !== 1 || e.data.id !== id) return;
-      if (e.data.t === 'progress') { AN.prog = String(e.data.text || ''); renderRoutine(); return; }
+      if (e.data.t === 'progress') { (onProg || (x => { AN.prog = x; renderRoutine(); }))(String(e.data.text || '')); return; }
       done(); resolve(e.data.r || {});
     };
     const tm = setTimeout(() => { done(); reject(new Error(msg.t === 'ping' ? 'noext' : 'timeout')); }, ms);
@@ -2116,6 +2123,12 @@ function apHelper(msg, ms){
   });
 }
 const anVer = v => String(v || '0').split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [1e6, 1e3, 1][i], 0);
+/** 小幫手回來的異常整理成固定格式（最多 1000 筆） */
+const anRows = r => (Array.isArray(r.rows) ? r.rows : []).filter(x => x && typeof x === 'object').slice(0, 1000).map(x => ({no:String(x.no || '').slice(0, 20), name:String(x.name || '').slice(0, 30), dept:String(x.dept || '（未分部門）').slice(0, 30),
+  date:isDate(x.date) ? x.date : '', kind:String(x.kind || '異常').slice(0, 30), detail:String(x.detail || '').slice(0, 80),
+  forms:(Array.isArray(x.forms) ? x.forms : []).map(f => String(f).slice(0, 30)).filter(Boolean).slice(0, 5)}));
+const anRes = (r, rows, noForm) => ({rows, total:Number(r.total) || rows.length, people:Number(r.people) || new Set(rows.map(x => x.no || x.name)).size, truncated:!!r.truncated, noForm, at:Date.now()});
+const AP_NOEXT = () => Object.assign(new Error('這個瀏覽器沒有 104 小幫手（或小幫手沒有開）。'), {steps:['用裝了 104 小幫手的 Chrome 打開看板再按一次。', '剛裝好或剛更新小幫手的話，先重新整理這個看板頁面。']});
 async function anFetch(){
   if (AN.busy) return;
   if (!(isDate(AN.from) && isDate(AN.to) && AN.from <= AN.to)) { AN.err = '日期區間不對。'; AN.steps = []; renderRoutine(); return; }
@@ -2124,15 +2137,12 @@ async function anFetch(){
   try {
     let p;
     try { p = await apHelper({t:'ping'}, 2500); }
-    catch { throw Object.assign(new Error('這個瀏覽器沒有 104 小幫手（或小幫手沒有開）。'), {steps:['用裝了 104 小幫手的 Chrome 打開看板再按一次。', '剛裝好或剛更新小幫手的話，先重新整理這個看板頁面。']}); }
+    catch { throw AP_NOEXT(); }
     if (anVer(p.version) < anVer('1.6.0')) throw Object.assign(new Error(`小幫手是 ${p.version || '舊版'}，要 1.6.0 以上才能讀 Apollo 異常紀錄。`), {steps:['到 chrome://extensions 把小幫手換成新版（解壓縮覆蓋資料夾）再按「重新載入」，然後重新整理看板。']});
     AN.prog = '小幫手在 Apollo 讀異常紀錄…'; renderRoutine();
     const r = await apHelper({t:'anomaly', from:AN.from, to:AN.to, noForm:AN.noForm}, 180000).catch(() => { throw new Error('小幫手 3 分鐘沒有回應，請再按一次。'); });
     if (!r.ok) throw Object.assign(new Error(r.message || 'Apollo 沒有回應'), {steps:Array.isArray(r.steps) ? r.steps : []});
-    const rows = (Array.isArray(r.rows) ? r.rows : []).filter(x => x && typeof x === 'object').slice(0, 1000).map(x => ({no:String(x.no || '').slice(0, 20), name:String(x.name || '').slice(0, 30), dept:String(x.dept || '（未分部門）').slice(0, 30),
-      date:isDate(x.date) ? x.date : '', kind:String(x.kind || '異常').slice(0, 30), detail:String(x.detail || '').slice(0, 80),
-      forms:(Array.isArray(x.forms) ? x.forms : []).map(f => String(f).slice(0, 30)).filter(Boolean).slice(0, 5)}));
-    AN.res = {rows, total:Number(r.total) || rows.length, people:Number(r.people) || new Set(rows.map(x => x.no || x.name)).size, truncated:!!r.truncated, noForm:AN.noForm, at:Date.now()};
+    AN.res = anRes(r, anRows(r), AN.noForm);
     AN.text = anText();
   } catch (e) { AN.err = e.message; AN.steps = e.steps || []; }
   AN.busy = false; AN.prog = ''; renderRoutine();
@@ -2183,7 +2193,8 @@ function anHTML(){
   if (!canRoutine()) return '';
   if (!AN.from) { const t = today(); AN.from = t.slice(0, 8) + '01'; AN.to = t; }
   const tg = nfTargets();
-  if (!AN.target || !tg.some(([k]) => k === AN.target)) AN.target = (tg.find(([k]) => k !== 'sched') || tg[0] || [''])[0];
+  const dmK = new Set(((NF.st && NF.st.groups) || []).filter(g => g.type === 'user').map(g => g.k));   // 預設發到群組，不是私訊
+  if (!AN.target || !tg.some(([k]) => k === AN.target)) AN.target = (tg.find(([k]) => k !== 'sched' && !dmK.has(k)) || tg.find(([k]) => k !== 'sched') || tg[0] || [''])[0];
   const groups = anGroups(), res = AN.res;
   const list = res ? (res.rows.length ? groups.map(([dept, l]) => `<div class="an-dept"><h3>${esc(dept)}<span class="h-count">${l.length}</span></h3><ul>${l.map(x => `<li><b>${esc(x.name)}</b>${x.no ? `<span class="muted"> ${esc(x.no)}</span>` : ''} ${esc(md(x.date))} ${chip(x.kind, 'warn')}${x.detail ? ` <span class="muted">${esc(x.detail)}</span>` : ''}${x.forms.length ? ` ${chip('已申請：' + x.forms.join('、'), 'ok')}` : ''}</li>`).join('')}</ul></div>`).join('') : `<p class="nf-ok">這段期間 Apollo 沒有${res.noForm ? '還沒補單的' : ''}出缺勤異常。</p>`) : '';
   const send = res ? `<div class="an-send">
@@ -2191,7 +2202,7 @@ function anHTML(){
       <div class="f"><label for="an-text">要發的內容（可以改）</label><textarea id="an-text" rows="8" maxlength="4900">${esc(AN.text)}</textarea></div>
       <div class="cal-fa"><button class="btn sm primary" type="button" data-an="send"${AN.busy || !tg.length ? ' disabled' : ''}>發給主管群組</button>${res.rows.length ? '<button class="btn sm" type="button" data-an="xlsx">下載 Excel</button>' : ''}${AN.sent ? `<span class="nf-ok" role="status">${esc(AN.sent)}</span>` : ''}</div>
       ${res.rows.length ? '<p class="muted">LINE 機器人不能傳檔案：要給主管 Excel 明細的話，按「下載 Excel」再自己傳到群組。</p>' : ''}
-      ${tg.some(([k]) => k !== 'sched') ? '' : '<p class="muted">還沒有主管群組：把 LINE 機器人加進主管群組，在下面「LINE 定時通知」按「＋ 加一個群組」綁定。</p>'}
+      ${tg.some(([k]) => k !== 'sched') ? '' : '<p class="muted">還沒有主管群組：把 LINE 機器人加進主管群組，在下面「LINE 定時通知」按「＋ 加群組／私訊」綁定。</p>'}
     </div>` : '';
   return `<section class="ov-card an-card" aria-labelledby="an-h"><header class="ov-h"><h2 id="an-h">出缺勤異常（Apollo）</h2></header>
     <p class="muted">每月 29 號抓一次：按「從 Apollo 抓異常」，小幫手會在你已登入的 Apollo 讀異常紀錄（只讀），依部門列出；看過沒問題再發給主管群組。要用裝了 104 小幫手的 Chrome。</p>
@@ -2202,6 +2213,99 @@ function anHTML(){
     ${res ? `<p class="muted">${esc(md(AN.from))}～${esc(md(AN.to))} ${res.noForm ? '還沒補單的' : ''}異常共 ${res.rows.length} 筆、${res.people} 人${res.truncated || res.total > res.rows.length ? `（Apollo 有 ${res.total} 筆，只列前 ${res.rows.length} 筆）` : ''}。</p>` : ''}
     ${list}${send}</section>`;
 }
+/* ---------- 總覽「Apollo 出勤・簽核」（2026-12-03）：小幫手讀本月還沒補單的異常＋全公司還沒簽完的表單 → 人資看過按一下私訊提醒執行長 ---------- */
+// 表單：小幫手 1.7.0 起 { cdApollo:1, id, t:'forms' } → r = { ok, total, byKind:[{ kind, n }], byApprover:[{ name, n }], oldest, rows, truncated }。
+// 上次讀到的數字（只有統計，不含明細）存在這個瀏覽器（localStorage cd_ap_sum），下次打開總覽還看得到。
+const OA = {busy:false, prog:'', err:'', steps:[], sum:null, text:'', target:'', sent:''};
+const AP_KEY = 'cd_ap_sum';
+try { const j = JSON.parse(localStorage.getItem(AP_KEY) || 'null'); if (j && j.at && j.an) OA.sum = j; } catch {}
+/** [[名稱, 數量]]，大到小；小幫手沒給統計就從明細數 */
+function apTally(list, key, rows){
+  let t = (Array.isArray(list) ? list : []).filter(x => x && typeof x === 'object').map(x => [String(x[key] || '').slice(0, 30) || '（未註明）', Math.max(0, Math.round(Number(x.n) || 0))]).filter(x => x[1] > 0);
+  if (!t.length && Array.isArray(rows)) { const m = new Map(); for (const r of rows) if (r && typeof r === 'object') { const k = String(r[key === 'name' ? 'approver' : key] || '').slice(0, 30); if (k) m.set(k, (m.get(k) || 0) + 1); } t = [...m.entries()]; }
+  return t.sort((a, b) => b[1] - a[1]).slice(0, 20);
+}
+async function apRefresh(){
+  if (OA.busy) return;
+  const to = today(), from = to.slice(0, 8) + '01', prog = x => { OA.prog = x; renderOverview(); };
+  OA.busy = true; OA.err = ''; OA.steps = []; OA.sent = ''; OA.prog = '找小幫手…'; renderOverview();
+  try {
+    let p;
+    try { p = await apHelper({t:'ping'}, 2500); } catch { throw AP_NOEXT(); }
+    if (anVer(p.version) < anVer('1.6.0')) throw Object.assign(new Error(`小幫手是 ${p.version || '舊版'}，要 1.6.0 以上才能讀 Apollo。`), {steps:['到 chrome://extensions 把小幫手換成新版（解壓縮覆蓋資料夾）再按「重新載入」，然後重新整理看板。']});
+    prog('小幫手在 Apollo 讀本月還沒補單的異常…');
+    const r = await apHelper({t:'anomaly', from, to, noForm:true}, 180000, prog).catch(() => { throw new Error('小幫手 3 分鐘沒有回應，請再按一次。'); });
+    if (!r.ok) throw Object.assign(new Error(r.message || 'Apollo 沒有回應'), {steps:Array.isArray(r.steps) ? r.steps : []});
+    Object.assign(AN, {from, to, noForm:true, res:anRes(r, anRows(r), true), err:'', steps:[], sent:''});   // 明細也放到例行工作頁的「出缺勤異常」
+    AN.text = anText();
+    const sum = {at:Date.now(), from, to, an:{n:AN.res.rows.length, total:AN.res.total, people:AN.res.people, depts:anGroups().map(([d, l]) => [d, l.length])}, fm:null, fmNote:''};
+    if (anVer(p.version) >= anVer('1.7.0')) {
+      prog('小幫手在 Apollo 讀還沒簽完的表單…');
+      const f = await apHelper({t:'forms'}, 180000, prog).catch(() => ({ok:false, message:'小幫手 3 分鐘沒有回應'}));
+      if (f && f.ok) {
+        const rows = Array.isArray(f.rows) ? f.rows : [];
+        sum.fm = {total:Math.max(0, Math.round(Number(f.total) || rows.length)), byKind:apTally(f.byKind, 'kind', rows), byApprover:apTally(f.byApprover, 'name', rows), oldest:isDate(f.oldest) ? f.oldest : '', truncated:!!f.truncated};
+      } else sum.fmNote = `還沒簽完的表單沒讀到：${(f && f.message) || 'Apollo 沒有回應'}`;
+    } else sum.fmNote = `還沒簽完的表單要小幫手 1.7.0 以上才讀得到（現在是 ${p.version}）。`;
+    OA.sum = sum; OA.text = apText();
+    try { localStorage.setItem(AP_KEY, JSON.stringify(sum)); } catch {}
+  } catch (e) { OA.err = e.message; OA.steps = e.steps || []; }
+  OA.busy = false; OA.prog = ''; renderOverview();
+}
+/** 私訊給執行長的文字（發之前可以改） */
+function apText(){
+  const s = OA.sum; if (!s) return '';
+  const d = new Date(), L = [`【人事提醒】${d.getMonth() + 1}/${d.getDate()}（${WD7[d.getDay()]}）`];
+  if (s.fm) {
+    if (s.fm.total) {
+      L.push(`Apollo 還有 ${s.fm.total} 張表單沒簽完${s.fm.byKind.length ? '：' + s.fm.byKind.map(([k, n]) => `${k} ${n} 張`).join('、') : ''}。`);
+      if (s.fm.byApprover.length) L.push(`目前在：${s.fm.byApprover.slice(0, 8).map(([k, n]) => `${k} ${n} 張`).join('、')}${s.fm.byApprover.length > 8 ? '…' : ''}。`);
+      if (s.fm.oldest) L.push(`最早一張是 ${md(s.fm.oldest)} 的。`);
+    } else L.push('Apollo 目前沒有還沒簽完的表單。');
+  }
+  L.push(s.an.n ? `本月（${md(s.from)}～${md(s.to)}）還沒補單的出缺勤異常：${s.an.n} 筆、${s.an.people} 人。` : `本月（${md(s.from)}～${md(s.to)}）沒有還沒補單的出缺勤異常。`);
+  if (s.fm && s.fm.total) L.push('麻煩撥空到 Apollo 簽核，謝謝！');
+  return L.join('\n');
+}
+async function apSend(){
+  if (OA.busy || !OA.target || !OA.text.trim()) return;
+  OA.busy = true; OA.err = ''; OA.steps = []; OA.sent = ''; renderOverview();
+  try {
+    const j = await AU.api('notifySend', {to:OA.target, title:'提醒執行長', text:OA.text});
+    NF.st = j.notify || NF.st;
+    OA.sent = `已發給${nfTargetName(OA.target)}。`;
+  } catch (e) { OA.err = e.message; }
+  OA.busy = false; renderOverview();
+}
+function apHTML(){
+  if (!canRoutine()) return '';
+  if (!NF.st && !NF.busy && !NF.err && S.loaded) setTimeout(() => { if (!NF.st && !NF.busy) nfCall('notifyStatus'); }, 0);
+  const s = OA.sum, tg = nfTargets(), dm = ((NF.st && NF.st.groups) || []).filter(g => g.type === 'user');
+  if (!OA.target || !tg.some(([k]) => k === OA.target)) OA.target = dm.length ? dm[0].k : '';
+  if (s && !OA.text) OA.text = apText();
+  const at = s ? new Date(s.at).toLocaleString('zh-TW', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'}) : '';
+  const chips = (l, cls) => l.map(([k, n]) => chip(`${k} ${n}`, cls || '')).join('');
+  const body = !s ? '<p class="muted">按「從 Apollo 更新」，小幫手會在你已登入的 Apollo 讀本月還沒補單的出缺勤異常、全公司還沒簽完的表單（只讀，不會改 Apollo）。要用裝了 104 小幫手的 Chrome。</p>'
+    : `<div class="flow-mini ap-stats">
+        <button class="fm" type="button" data-go="routine"><span class="fm-n">${s.an.n}</span><span class="fm-t">本月還沒補單的異常・${s.an.people} 人</span></button>
+        <div class="fm ap-fm"><span class="fm-n">${s.fm ? s.fm.total : '–'}</span><span class="fm-t">還沒簽完的表單</span></div></div>
+      ${s.an.depts.length ? `<div class="ap-row"><span class="muted">異常</span><span class="chips">${chips(s.an.depts, 'warn')}</span></div>` : ''}
+      ${s.fm && s.fm.byKind.length ? `<div class="ap-row"><span class="muted">表單</span><span class="chips">${chips(s.fm.byKind)}</span></div>` : ''}
+      ${s.fm && s.fm.byApprover.length ? `<div class="ap-row"><span class="muted">在誰那裡</span><span class="chips">${chips(s.fm.byApprover)}</span></div>` : ''}
+      ${s.fm && s.fm.oldest ? `<p class="muted">最早一張還沒簽完的是 ${esc(md(s.fm.oldest))} 的${s.fm.truncated ? '（表單太多，小幫手只讀了一部分）' : ''}。</p>` : ''}
+      ${s.fmNote ? `<p class="muted">${esc(s.fmNote)}</p>` : ''}
+      ${AN.res && s.an.n ? '<button class="ov-more" type="button" data-go="routine">看異常明細、發給主管群組 →</button>' : ''}`;
+  const send = s ? `<div class="an-send">
+      <div class="f"><label for="ap-target">發給</label><select id="ap-target">${dm.length ? '' : '<option value="">— 請選 —</option>'}${tg.map(([k, n]) => `<option value="${esc(k)}"${OA.target === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
+      <div class="f"><label for="ap-text">要發的內容（可以改）</label><textarea id="ap-text" rows="6" maxlength="4900">${esc(OA.text)}</textarea></div>
+      <div class="cal-fa"><button class="btn sm primary" type="button" data-ap="send"${OA.busy || !OA.target ? ' disabled' : ''}>發給執行長</button>${OA.sent ? `<span class="nf-ok" role="status">${esc(OA.sent)}</span>` : ''}</div>
+      ${dm.length ? '' : '<p class="muted">還沒綁定執行長的 LINE 私訊：請執行長加 LINE 機器人好友；你到「例行工作 → LINE 定時通知」按「＋ 加群組／私訊」產生綁定碼，請執行長私訊機器人傳「通知綁定 六位數字」。</p>'}
+    </div>` : '';
+  return `<section class="ov-card ap-card" aria-labelledby="ap-h"><header class="ov-h"><h2 id="ap-h">Apollo 出勤・簽核</h2>${at ? `<span class="muted">${esc(at)} 更新</span>` : ''}<span class="sp"></span><button class="btn sm" type="button" data-ap="fetch"${OA.busy ? ' disabled' : ''}>從 Apollo 更新</button></header>
+    ${OA.busy && OA.prog ? `<p class="muted" role="status">${esc(OA.prog)}</p>` : ''}
+    ${OA.err ? `<div class="cal-err" role="alert"><p>${esc(OA.err)}</p>${OA.steps.length ? `<ol>${OA.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}</div>` : ''}
+    ${body}${send}</section>`;
+}
 /* ---------- LINE 定時通知（例行工作頁最下面；資料類別 notify，雲端後端每 15 分鐘看一次、時間到就在群組發） ---------- */
 const NF = {st:null, busy:false, msg:'', err:false, edit:null, unbind:''};
 const NF_CYC = [['monthly','每月'],['weekly','每週'],['daily','每天'],['once','只發一次']];
@@ -2211,16 +2315,17 @@ function nfList(){
     .sort((a, b) => a.order - b.order);
 }
 const nfWhen = x => (x.cyc === 'daily' ? '每天' : x.cyc === 'weekly' ? `每週${WD7[x.wd]}` : x.cyc === 'monthly' ? `每月 ${x.dd} 號` : x.date.replace(/-/g, '/')) + ' ' + x.time;
-function nfTargets(){ const st = NF.st || {}; return (st.sched ? [['sched', `改班表的群組「${st.sched.name}」`]] : []).concat((st.groups || []).map(g => [g.k, `「${g.name}」`])); }
+function nfTargets(){ const st = NF.st || {}; return (st.sched ? [['sched', `改班表的群組「${st.sched.name}」`]] : []).concat((st.groups || []).map(g => [g.k, g.type === 'user' ? `私訊「${g.name}」` : `「${g.name}」`])); }
+function nfRender(){ renderRoutine(); if (S.view === 'overview') renderOverview(); }
 const nfTargetName = to => { const t = nfTargets().find(([k]) => k === to); return t ? t[1] : '（群組不見了，請重新選）'; };
 async function nfCall(action, payload, okMsg){
-  NF.busy = true; renderRoutine();
+  NF.busy = true; nfRender();
   try {
     const j = await Promise.race([AU.api(action, payload || {}), new Promise((_, no) => setTimeout(() => no(new Error('連不到雲端（30 秒沒有回應），請按「重新整理」再試一次。')), 30000))]);
     NF.st = j.notify || NF.st; NF.msg = typeof okMsg === 'function' ? okMsg(j) : (okMsg || ''); NF.err = false;
   }
   catch (e) { NF.msg = e.message; NF.err = true; if (e.data && e.data.notify) NF.st = e.data.notify; }
-  NF.busy = false; renderRoutine();
+  NF.busy = false; nfRender();
 }
 /** 從工作手冊帶入：每週、每月有最後完成日的工作 */
 function nfFromManual(id){
@@ -2260,15 +2365,15 @@ function nfHTML(){
   else if (!st.token) body = '<p>還沒有設定 LINE 機器人：先到「班表」頁的「LINE 群組改班表」貼 LINE 金鑰，再回來設定定時通知。</p>';
   else {
     const groups = (st.sched ? [`<span class="chip">改班表的群組「${esc(st.sched.name)}」</span>`] : []).concat((st.groups || []).map(g => NF.unbind === g.k
-      ? `<span class="chip warn">確定不再發到「${esc(g.name)}」？<button class="link" type="button" data-nf="unbind-yes" data-k="${esc(g.k)}">確定</button> <button class="link" type="button" data-nf="unbind-no">不要</button></span>`
-      : `<span class="chip">「${esc(g.name)}」<button class="nf-x" type="button" data-nf="unbind" data-k="${esc(g.k)}" aria-label="不再發到「${esc(g.name)}」">✕</button></span>`)).join('');
-    const code = st.code ? `<p class="nf-code" role="status">把 LINE 機器人加進要收通知的群組，在群組裡傳：<b>通知綁定 ${esc(st.code.c)}</b>（${new Date(st.code.x).toLocaleTimeString('zh-TW', {hour:'2-digit', minute:'2-digit'})} 前有效）。綁好後按「重新整理」。</p>` : '';
+      ? `<span class="chip warn">確定不再發到${g.type === 'user' ? '私訊' : ''}「${esc(g.name)}」？<button class="link" type="button" data-nf="unbind-yes" data-k="${esc(g.k)}">確定</button> <button class="link" type="button" data-nf="unbind-no">不要</button></span>`
+      : `<span class="chip">${g.type === 'user' ? '私訊' : ''}「${esc(g.name)}」<button class="nf-x" type="button" data-nf="unbind" data-k="${esc(g.k)}" aria-label="不再發到${g.type === 'user' ? '私訊' : ''}「${esc(g.name)}」">✕</button></span>`)).join('');
+    const code = st.code ? `<p class="nf-code" role="status">把 LINE 機器人加進要收通知的群組，在群組裡傳：<b>通知綁定 ${esc(st.code.c)}</b>（${new Date(st.code.x).toLocaleTimeString('zh-TW', {hour:'2-digit', minute:'2-digit'})} 前有效）。要私訊給某個人（例如執行長）：請他先加機器人好友，再私訊機器人傳同一句。綁好後按「重新整理」。</p>` : '';
     const row = x => e && e.id === x.id ? `<li class="nf-edit">${nfFormHTML()}</li>`
       : `<li class="nf-row${x.on ? '' : ' off'}"><label class="nf-sw"><input type="checkbox" data-nf="on" data-id="${esc(x.id)}"${x.on ? ' checked' : ''} aria-label="啟用「${esc(x.title)}」"></label>
         <span class="nf-main"><b>${esc(x.title)}</b><span class="nf-sub">${esc(nfWhen(x))} → ${esc(nfTargetName(x.to))}</span><span class="nf-text">${lineHTML(x.text)}</span></span>
         <button class="btn sm ghost" type="button" data-nf="edit" data-id="${esc(x.id)}">修改</button></li>`;
     const log = (st.log || []).slice(0, 6).map(l => `<li>${chip(l.ok ? '已發' : '沒發出去', l.ok ? 'ok' : 'warn')} ${esc(new Date(l.at).toLocaleString('zh-TW', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'}))}・${esc(l.title)} → ${esc(l.to)}${l.ok ? '' : `（${esc(String(l.code))}）`}</li>`).join('');
-    body = `<div class="nf-groups"><span class="muted">發到：</span>${groups || '<span class="muted">還沒有群組</span>'}<button class="btn sm" type="button" data-nf="code"${NF.busy ? ' disabled' : ''}>＋ 加一個群組</button><button class="btn sm ghost" type="button" data-nf="refresh"${NF.busy ? ' disabled' : ''}>重新整理</button></div>${code}
+    body = `<div class="nf-groups"><span class="muted">發到：</span>${groups || '<span class="muted">還沒有群組</span>'}<button class="btn sm" type="button" data-nf="code"${NF.busy ? ' disabled' : ''}>＋ 加群組／私訊</button><button class="btn sm ghost" type="button" data-nf="refresh"${NF.busy ? ' disabled' : ''}>重新整理</button></div>${code}
       ${list.length || e ? `<ul class="nf-list">${list.map(row).join('')}${e && !e.id ? `<li class="nf-edit">${nfFormHTML()}</li>` : ''}</ul>` : '<p class="muted">還沒有定時通知。按「＋ 新增通知」，可以直接從工作手冊帶入有最後完成日的工作。</p>'}
       ${NF.msg && !NF.err && !e ? `<p class="muted" role="status">${esc(NF.msg)}</p>` : ''}
       ${log ? `<details class="nf-log"><summary>最近發送紀錄</summary><ul>${log}</ul></details>` : ''}`;
@@ -2288,7 +2393,7 @@ function nfStop(){ NF.edit = null; NF.msg = ''; NF.err = false; renderRoutine();
 function nfItem(d){ return {id:d.id || rid('nf'), title:d.title.trim().slice(0, 40), to:d.to, cyc:d.cyc, ...(d.cyc === 'weekly' ? {wd:d.wd} : d.cyc === 'monthly' ? {dd:d.dd} : d.cyc === 'once' ? {date:d.date} : {}), time:d.time, text:d.text.trim().slice(0, 1000), on:d.on}; }
 function nfCheck(d){
   if (!d.title.trim()) return ['請填名稱。', '#nff-title'];
-  if (!d.to) return ['請選要發到哪個群組（先按「加一個群組」綁定）。', '#nff-to'];
+  if (!d.to) return ['請選要發到哪個群組（先按「加群組／私訊」綁定）。', '#nff-to'];
   if (d.cyc === 'monthly' && !(d.dd >= 1 && d.dd <= 31)) return ['每月幾號要填 1–31。', '#nff-dd'];
   if (d.cyc === 'once' && !isDate(d.date)) return ['請選日期。', '#nff-date'];
   if (!/^\d{2}:\d{2}$/.test(d.time)) return ['請選時間。', '#nff-time'];
@@ -3681,6 +3786,8 @@ $('#board').addEventListener('click', e => {
   else if (act === 'hire-letter') hireLetter(id);
 });
 $('#overview-view').addEventListener('click', e => {
+  const ap = e.target.closest('[data-ap]');
+  if (ap) { if (ap.dataset.ap === 'fetch') apRefresh(); else if (ap.dataset.ap === 'send') apSend(); return; }
   const mg = e.target.closest('[data-mn-go]');
   if (mg) { S.mnFocus = mg.dataset.mnGo; S.mnOpen.add(S.mnFocus); setView('manual'); return; }
   if (e.target.closest('[data-slots]')) { openSlots(); return; }
@@ -3689,6 +3796,8 @@ $('#overview-view').addEventListener('click', e => {
   const o = e.target.closest('[data-open]');
   if (o && S.hires.has(o.dataset.open)) openDrawer(o.dataset.open, S.hires.get(o.dataset.open).stage === 'interview' ? 'comment' : null);
 });
+$('#overview-view').addEventListener('input', e => { if (e.target.id === 'ap-text') OA.text = e.target.value; });
+$('#overview-view').addEventListener('change', e => { if (e.target.id === 'ap-target') { OA.target = e.target.value; renderOverview(); } });
 $('#cal-view').addEventListener('click', e => {
   const c = e.target.closest('[data-cal]');
   if (c && c.dataset.cal === 'add') { calStartEdit(''); return; }
