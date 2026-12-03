@@ -698,3 +698,29 @@ html.auth-locked .app{display:none}
 .lk-form .f:nth-of-type(3),.lk-form .cal-err,.lk-form .cal-fa{grid-column:1/-1}
 @media (max-width:640px){ .lk-form{grid-template-columns:minmax(0,1fr)} }
 
+/* 例行工作頁「LINE 定時通知」 */
+.nf-card{margin:12px 0 8px}
+.nf-card .ov-h{flex-wrap:wrap}
+.nf-card .ov-h .sp{flex:1}
+.nf-groups{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.nf-x{all:unset;cursor:pointer;margin-left:4px;padding:0 2px;color:var(--ink-3)}
+.nf-x:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.nf-code{background:var(--accent-soft);border-radius:8px;padding:8px 10px;margin:0}
+.nf-list{list-style:none;margin:0;padding:0}
+.nf-list > li + li{border-top:1px solid var(--line)}
+.nf-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:start;padding:10px 0}
+.nf-row.off .nf-main{opacity:.6}
+.nf-sw input{width:18px;height:18px;margin:2px 0 0;accent-color:var(--accent);cursor:pointer}
+.nf-main{display:flex;flex-direction:column;gap:2px;min-width:0}
+.nf-sub{font-size:12px;color:var(--ink-2)}
+.nf-text{font-size:12.5px;color:var(--ink-3);overflow-wrap:anywhere}
+.nf-edit{padding:10px 0}
+.nf-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 10px}
+.nf-form .wide,.nf-form .cal-err,.nf-form .cal-fa{grid-column:1/-1}
+.nf-on{display:flex;align-items:center;gap:6px;font-size:13px;grid-column:1/-1}
+.nf-ok{margin:0;font-size:13px;color:var(--ok);grid-column:1/-1}
+.nf-on input{width:16px;height:16px;accent-color:var(--accent)}
+.nf-log summary{cursor:pointer;font-size:12.5px;color:var(--ink-2)}
+.nf-log ul{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:12.5px}
+@media (max-width:640px){ .nf-form{grid-template-columns:minmax(0,1fr)} }
+

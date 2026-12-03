@@ -16,6 +16,7 @@
  *      sched_YYYYMM    班表：一位員工一個月一筆＋月設定（_m）＋部門狀態（_d）；部門連結（sched.html）由雲端後端寫入同一檔
  *      events          行事曆上自己新增的事項（日期、時間、事項、備註）
  *      links           工作手冊頁的常用連結（名稱、網址、說明）
+ *      notify          LINE 定時通知（群組、什麼時候、內容）；雲端後端排程照這個發
  *  - 每類有雲端版本號；上傳時帶「我是根據哪一版改的」，有人搶先更新就先下載，以單筆（id）為單位三方合併後再上傳
  *  - 同一筆的同一個欄位被兩個人改成不同值時，以這台裝置的修改為準，並通知畫面提示
  *  - 證件照片不經過這裡：直接上傳到雲端後端（photoUp），這裡只存檔案 id
@@ -28,9 +29,9 @@
   var STORE = 'kv';
   var POLL_MS = 30000;
   var PUSH_DELAY_MS = 800;
-  var LABELS = { hires: '人事資料', routines: '例行工作項目', checks: '例行工作打勾', slots: '面試時段', recruit: '招募進度', jobs: '職缺條件', manual: '工作清冊', outbox: '104 寄件匣', tpl: '訊息範本', chat: '104 聊聊', staff: '員工名單', depts: '部門班表連結', sched: '班表', events: '行事曆事項', links: '常用連結' };
+  var LABELS = { hires: '人事資料', routines: '例行工作項目', checks: '例行工作打勾', slots: '面試時段', recruit: '招募進度', jobs: '職缺條件', manual: '工作清冊', outbox: '104 寄件匣', tpl: '訊息範本', chat: '104 聊聊', staff: '員工名單', depts: '部門班表連結', sched: '班表', events: '行事曆事項', links: '常用連結', notify: 'LINE 定時通知' };
   var MONTHLY = ['checks', 'sched'];   // 依日期年月分檔的種類（資料要有 date 欄位）
-  var KEY_RE = /^(hires|routines|slots|recruit|jobs|manual|outbox|tpl|chat|staff|depts|events|links|(checks|sched)_\d{6})$/;
+  var KEY_RE = /^(hires|routines|slots|recruit|jobs|manual|outbox|tpl|chat|staff|depts|events|links|notify|(checks|sched)_\d{6})$/;
   var READONLY = ['recruit', 'chat'];   // 雲端後端寫的類別：只下載（manual 搬到看板後由看板編輯，2026-11-30 拿掉）
 
   var parts = Object.create(null);   // 類別 -> JSON 字串（目前本機值，陣列）

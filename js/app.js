@@ -23,6 +23,7 @@
  *              週期性和到期提醒由 js/manual-parse.js 依文字算；2026-12-01 起改成固定欄位：cyc 週期、wd 星期幾、dd 幾號、mos 哪幾個月、
  *              due 日期（不定期／專案），有 cyc 就照欄位，舊資料沒有 cyc 才看週期性文字）{ id, sec, kind: daily|weekly|monthly|yearly|adhoc|project, weekday, day, months, title, owner, parts:[說明、程序、參考…], dues:[到期提醒] }
  *             例行工作清單＝清冊項目（rtItems 的 sheet: true）＋ routines；「工作手冊」頁（#manual）列出全部；總覽提醒 dues。
+ *   notify    { id, title, to: sched|通知群組代號, cyc: daily|weekly|monthly|once, wd, dd, date, time, text, on, order }（LINE 定時通知；雲端後端排程照這個發）
  *   links     { id, title, url（https）, note, order, createdAt, createdBy, updatedAt, updatedBy }（工作手冊頁的「常用連結」；有「例行工作設定」權限才能新增、修改、刪除）
  *   events    { id, date, time, title, note, createdAt, createdBy, updatedAt, updatedBy }（行事曆上自己新增的事項；要有人事資料編輯權限才能新增、修改、刪除）
  *   recruit   （只能讀，雲端後端寫）{ id, src: screen 篩選名單 | invite 面試邀約 | result 面試結果追蹤 | meta, name, job, ... }
@@ -2095,6 +2096,125 @@ function rtColHTML(f){
     ${list}
   </section>`;
 }
+/* ---------- LINE 定時通知（例行工作頁最下面；資料類別 notify，雲端後端每 15 分鐘看一次、時間到就在群組發） ---------- */
+const NF = {st:null, busy:false, msg:'', err:false, edit:null, unbind:''};
+const NF_CYC = [['monthly','每月'],['weekly','每週'],['daily','每天'],['once','只發一次']];
+function nfList(){
+  return ST.list('notify').filter(r => r && r.id != null && typeof r.title === 'string').map(r => ({id:String(r.id), title:r.title.slice(0, 40), to:String(r.to || ''), cyc:NF_CYC.some(([k]) => k === r.cyc) ? r.cyc : 'monthly',
+    wd:Number.isInteger(r.wd) ? r.wd : 1, dd:Number.isInteger(r.dd) ? r.dd : 1, date:isDate(r.date) ? r.date : '', time:/^\d{2}:\d{2}$/.test(r.time || '') ? r.time : '09:00', text:typeof r.text === 'string' ? r.text.slice(0, 1000) : '', on:r.on !== false, order:Number(r.order) || 0}))
+    .sort((a, b) => a.order - b.order);
+}
+const nfWhen = x => (x.cyc === 'daily' ? '每天' : x.cyc === 'weekly' ? `每週${WD7[x.wd]}` : x.cyc === 'monthly' ? `每月 ${x.dd} 號` : x.date.replace(/-/g, '/')) + ' ' + x.time;
+function nfTargets(){ const st = NF.st || {}; return (st.sched ? [['sched', `改班表的群組「${st.sched.name}」`]] : []).concat((st.groups || []).map(g => [g.k, `「${g.name}」`])); }
+const nfTargetName = to => { const t = nfTargets().find(([k]) => k === to); return t ? t[1] : '（群組不見了，請重新選）'; };
+async function nfCall(action, payload, okMsg){
+  NF.busy = true; renderRoutine();
+  try { const j = await AU.api(action, payload || {}); NF.st = j.notify || NF.st; NF.msg = typeof okMsg === 'function' ? okMsg(j) : (okMsg || ''); NF.err = false; }
+  catch (e) { NF.msg = e.message; NF.err = true; if (e.data && e.data.notify) NF.st = e.data.notify; }
+  NF.busy = false; renderRoutine();
+}
+/** 從工作手冊帶入：每週、每月有最後完成日的工作 */
+function nfFromManual(id){
+  const i = M.byId.get(id), d = NF.edit;
+  if (!i || !d) return;
+  d.title = i.title.slice(0, 40);
+  if (i.kind === 'weekly' && i.weekday >= 0) { d.cyc = 'weekly'; d.wd = i.weekday; }
+  else if (i.kind === 'monthly' && mnDay(i)) { d.cyc = 'monthly'; d.dd = mnDay(i); }
+  d.text = `【提醒】今天（{日期}）要完成：${i.title}`;
+}
+function nfFormHTML(){
+  const d = NF.edit, tg = nfTargets();
+  const src = M.items.filter(i => (i.kind === 'weekly' && i.weekday >= 0) || (i.kind === 'monthly' && mnDay(i)));
+  const when = d.cyc === 'weekly' ? `<div class="f"><label for="nff-wd">星期幾</label><select id="nff-wd">${[1, 2, 3, 4, 5, 6, 0].map(w => `<option value="${w}"${d.wd === w ? ' selected' : ''}>星期${WD7[w]}</option>`).join('')}</select></div>`
+    : d.cyc === 'monthly' ? `<div class="f"><label for="nff-dd">每月幾號</label><input id="nff-dd" type="number" min="1" max="31" inputmode="numeric" value="${d.dd}"></div>`
+    : d.cyc === 'once' ? `<div class="f"><label for="nff-date">日期</label><input id="nff-date" type="date" value="${esc(d.date)}"></div>` : '';
+  return `<form class="nf-form" id="nf-form" novalidate aria-label="${d.id ? '修改通知' : '新增通知'}">
+    ${!d.id && src.length ? `<div class="f wide"><label for="nff-src">從工作手冊帶入（可不選）</label><select id="nff-src"><option value="">—</option>${src.map(i => `<option value="${esc(i.id)}">${esc(i.title)}（${esc(mnDeadlineText(i))}）</option>`).join('')}</select></div>` : ''}
+    <div class="f"><label for="nff-title">名稱 *</label><input id="nff-title" maxlength="40" value="${esc(d.title)}" placeholder="例：核對出勤表單"></div>
+    <div class="f"><label for="nff-to">發到哪個群組 *</label><select id="nff-to">${tg.length ? tg.map(([k, n]) => `<option value="${esc(k)}"${d.to === k ? ' selected' : ''}>${esc(n)}</option>`).join('') : '<option value="">還沒有群組</option>'}</select></div>
+    <div class="f"><label for="nff-cyc">多久一次</label><select id="nff-cyc">${NF_CYC.map(([k, l]) => `<option value="${k}"${d.cyc === k ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+    ${when}
+    <div class="f"><label for="nff-time">幾點</label><input id="nff-time" type="time" value="${esc(d.time)}"></div>
+    <div class="f wide"><label for="nff-text">要發的內容 *</label><textarea id="nff-text" rows="3" maxlength="1000" placeholder="例：{月} 月的出勤表單請在今天核對完">${esc(d.text)}</textarea><span class="mn-parse">可以寫 {日期}（12/25（五））、{月}、{下個月}，發的時候會換成當天的日期。</span></div>
+    <label class="nf-on"><input type="checkbox" id="nff-on"${d.on ? ' checked' : ''}> 啟用</label>
+    ${NF.msg ? `<p class="${NF.err ? 'cal-err' : 'nf-ok'}" role="${NF.err ? 'alert' : 'status'}">${esc(NF.msg)}</p>` : ''}
+    <div class="cal-fa"><button class="btn sm primary" type="submit"${NF.busy ? ' disabled' : ''}>${d.id ? '儲存' : '新增'}</button><button class="btn sm" type="button" data-nf="cancel">取消</button>
+      <button class="btn sm ghost" type="button" data-nf="test"${NF.busy || !tg.length ? ' disabled' : ''}>現在發一則試試</button>${d.id ? '<span class="sp"></span><button class="btn sm danger" type="button" data-nf="del">刪除</button>' : ''}</div>
+  </form>`;
+}
+function nfHTML(){
+  if (!canRoutine()) return '';
+  if (!NF.st && !NF.busy && !NF.err && S.loaded) setTimeout(() => { if (!NF.st && !NF.busy) nfCall('notifyStatus'); }, 0);
+  const st = NF.st, list = nfList(), e = NF.edit;
+  let body;
+  if (!st) body = `<p class="muted">${NF.err ? esc(NF.msg) : '讀取中…'}</p>`;
+  else if (!st.token) body = '<p>還沒有設定 LINE 機器人：先到「班表」頁的「LINE 群組改班表」貼 LINE 金鑰，再回來設定定時通知。</p>';
+  else {
+    const groups = (st.sched ? [`<span class="chip">改班表的群組「${esc(st.sched.name)}」</span>`] : []).concat((st.groups || []).map(g => NF.unbind === g.k
+      ? `<span class="chip warn">確定不再發到「${esc(g.name)}」？<button class="link" type="button" data-nf="unbind-yes" data-k="${esc(g.k)}">確定</button> <button class="link" type="button" data-nf="unbind-no">不要</button></span>`
+      : `<span class="chip">「${esc(g.name)}」<button class="nf-x" type="button" data-nf="unbind" data-k="${esc(g.k)}" aria-label="不再發到「${esc(g.name)}」">✕</button></span>`)).join('');
+    const code = st.code ? `<p class="nf-code" role="status">把 LINE 機器人加進要收通知的群組，在群組裡傳：<b>通知綁定 ${esc(st.code.c)}</b>（${new Date(st.code.x).toLocaleTimeString('zh-TW', {hour:'2-digit', minute:'2-digit'})} 前有效）。綁好後按「重新整理」。</p>` : '';
+    const row = x => e && e.id === x.id ? `<li class="nf-edit">${nfFormHTML()}</li>`
+      : `<li class="nf-row${x.on ? '' : ' off'}"><label class="nf-sw"><input type="checkbox" data-nf="on" data-id="${esc(x.id)}"${x.on ? ' checked' : ''} aria-label="啟用「${esc(x.title)}」"></label>
+        <span class="nf-main"><b>${esc(x.title)}</b><span class="nf-sub">${esc(nfWhen(x))} → ${esc(nfTargetName(x.to))}</span><span class="nf-text">${lineHTML(x.text)}</span></span>
+        <button class="btn sm ghost" type="button" data-nf="edit" data-id="${esc(x.id)}">修改</button></li>`;
+    const log = (st.log || []).slice(0, 6).map(l => `<li>${chip(l.ok ? '已發' : '沒發出去', l.ok ? 'ok' : 'warn')} ${esc(new Date(l.at).toLocaleString('zh-TW', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'}))}・${esc(l.title)} → ${esc(l.to)}${l.ok ? '' : `（${esc(String(l.code))}）`}</li>`).join('');
+    body = `<div class="nf-groups"><span class="muted">發到：</span>${groups || '<span class="muted">還沒有群組</span>'}<button class="btn sm" type="button" data-nf="code"${NF.busy ? ' disabled' : ''}>＋ 加一個群組</button><button class="btn sm ghost" type="button" data-nf="refresh"${NF.busy ? ' disabled' : ''}>重新整理</button></div>${code}
+      ${list.length || e ? `<ul class="nf-list">${list.map(row).join('')}${e && !e.id ? `<li class="nf-edit">${nfFormHTML()}</li>` : ''}</ul>` : '<p class="muted">還沒有定時通知。按「＋ 新增通知」，可以直接從工作手冊帶入有最後完成日的工作。</p>'}
+      ${NF.msg && !NF.err && !e ? `<p class="muted" role="status">${esc(NF.msg)}</p>` : ''}
+      ${log ? `<details class="nf-log"><summary>最近發送紀錄</summary><ul>${log}</ul></details>` : ''}`;
+  }
+  const q = st && st.quota ? `<span class="muted">本月 LINE 已用 ${st.quota.used} 則${st.quota.limit ? `／上限 ${st.quota.limit}` : ''}（群組訊息依收到的人數計算）</span>` : '';
+  return `<section class="ov-card nf-card" aria-labelledby="nf-h"><header class="ov-h"><h2 id="nf-h">LINE 定時通知</h2>${q}<span class="sp"></span>${st && st.token ? `<button class="btn sm primary" type="button" data-nf="add"${e && !e.id ? ' disabled' : ''}>＋ 新增通知</button>` : ''}</header>
+    <p class="muted">時間到了，LINE 機器人自動在群組發提醒（每 15 分鐘檢查一次，最多晚 15 分鐘；超過 3 小時沒發就不補）。</p>${body}</section>`;
+}
+function nfStart(id){
+  NF.msg = ''; NF.err = false;
+  if (!id) { const tg = nfTargets(); NF.edit = {id:'', title:'', to:tg.length ? tg[0][0] : '', cyc:'monthly', wd:2, dd:25, date:'', time:'09:00', text:'', on:true}; }
+  else { const x = nfList().find(r => r.id === id); if (!x) return; NF.edit = Object.assign({}, x); }
+  renderRoutine();
+  const el = $('#nff-title'); if (el) { el.focus(); el.closest('.nf-card').scrollIntoView({block:'nearest'}); }
+}
+function nfStop(){ NF.edit = null; NF.msg = ''; NF.err = false; renderRoutine(); }
+function nfItem(d){ return {id:d.id || rid('nf'), title:d.title.trim().slice(0, 40), to:d.to, cyc:d.cyc, ...(d.cyc === 'weekly' ? {wd:d.wd} : d.cyc === 'monthly' ? {dd:d.dd} : d.cyc === 'once' ? {date:d.date} : {}), time:d.time, text:d.text.trim().slice(0, 1000), on:d.on}; }
+function nfCheck(d){
+  if (!d.title.trim()) return ['請填名稱。', '#nff-title'];
+  if (!d.to) return ['請選要發到哪個群組（先按「加一個群組」綁定）。', '#nff-to'];
+  if (d.cyc === 'monthly' && !(d.dd >= 1 && d.dd <= 31)) return ['每月幾號要填 1–31。', '#nff-dd'];
+  if (d.cyc === 'once' && !isDate(d.date)) return ['請選日期。', '#nff-date'];
+  if (!/^\d{2}:\d{2}$/.test(d.time)) return ['請選時間。', '#nff-time'];
+  if (!d.text.trim()) return ['請填要發的內容。', '#nff-text'];
+  return null;
+}
+function nfSave(){
+  const d = NF.edit; if (!d || !canRoutine()) return;
+  const bad = nfCheck(d);
+  if (bad) { NF.msg = bad[0]; NF.err = true; renderRoutine(); const el = $(bad[1]); if (el) el.focus(); return; }
+  const old = d.id ? ST.get('notify', d.id) : null, now = Date.now(), list = nfList();
+  const rec = Object.assign({}, old || {createdAt:now, createdBy:myName(), order:(list.length ? Math.max(...list.map(x => x.order)) : 0) + 1}, nfItem(d), {updatedAt:now, updatedBy:myName()});
+  if (rec.cyc !== 'weekly') delete rec.wd; if (rec.cyc !== 'monthly') delete rec.dd; if (rec.cyc !== 'once') delete rec.date;
+  ST.save('notify', rec);
+  NF.edit = null;
+  toast(old ? `已儲存：${rec.title}` : `已新增通知：${rec.title}`);
+  ST.syncNow().then(() => nfCall('notifyStatus', {}, rec.on ? `「${rec.title}」會在${nfWhen(rec)}發到${nfTargetName(rec.to)}。` : ''));
+}
+function nfDelete(){
+  const d = NF.edit; if (!d || !d.id || !canRoutine()) return;
+  const old = ST.get('notify', d.id); if (!old) { nfStop(); return; }
+  ST.remove('notify', d.id); NF.edit = null; renderRoutine();
+  toast(`已刪除通知：${old.title}`, () => { ST.save('notify', old); renderRoutine(); ST.syncNow().then(() => nfCall('notifyStatus')); }, 10000);
+  ST.syncNow().then(() => nfCall('notifyStatus'));
+}
+function nfField(t){
+  const d = NF.edit; if (!d || !/^nff-/.test(t.id)) return;
+  const k = t.id.slice(4);
+  if (k === 'src') { if (t.value) { nfFromManual(t.value); renderRoutine(); } return; }
+  if (k === 'cyc') { if (d.cyc !== t.value) { d.cyc = t.value; renderRoutine(); } return; }
+  if (k === 'wd') d.wd = parseInt(t.value, 10);
+  else if (k === 'dd') { const v = parseInt(t.value, 10); d.dd = v >= 1 && v <= 31 ? v : 0; }
+  else if (k === 'on') d.on = t.checked;
+  else d[k] = t.value;
+}
 function renderRoutine(){
   const root = $('#routine-view');
   const active = document.activeElement;
@@ -2104,7 +2224,7 @@ function renderRoutine(){
   const vals = {};
   root.querySelectorAll('.inp').forEach(i => { if (i.id) vals[i.id] = i.value; });
   root.innerHTML = `<p class="rt-intro">勾選紀錄依期間自動重新開始：每日於午夜、每週於週一、每月於 1 日、每年於 1 月 1 日（每年的項目只在要處理的月份出現）。每個人都可以打勾，會記下時間和打勾的人。項目來自「HR工作清冊」試算表，按「步驟」看說明與程序；也可以在 App 裡另外新增。</p>
-    <div class="rt-grid">${FREQS.map(rtColHTML).join('')}</div>`;
+    <div class="rt-grid">${FREQS.map(rtColHTML).join('')}</div>${nfHTML()}`;
   for (const [id, v] of Object.entries(vals)) { const el = document.getElementById(id); if (el && root.contains(el)) el.value = v; }
   if (aid) {
     const el = document.getElementById(aid);
@@ -3531,7 +3651,38 @@ rv.addEventListener('change', e => {
   }
 });
 rv.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('[data-rt-field], [data-rt-cfg]')) { e.preventDefault(); e.target.blur(); } });
-rv.addEventListener('submit', e => { const f = e.target.closest('form.rt-add'); if (!f) return; e.preventDefault(); addRoutine(f.dataset.freq); });
+rv.addEventListener('submit', e => { if (e.target.id === 'nf-form') { e.preventDefault(); nfSave(); return; } const f = e.target.closest('form.rt-add'); if (!f) return; e.preventDefault(); addRoutine(f.dataset.freq); });
+rv.addEventListener('input', e => nfField(e.target));
+rv.addEventListener('change', e => {
+  const t = e.target;
+  if (t.matches('input[data-nf="on"]') && canRoutine()) {   // 清單上的啟用開關
+    const cur = ST.get('notify', t.dataset.id); if (!cur) return;
+    ST.save('notify', Object.assign({}, cur, {on:t.checked, updatedAt:Date.now(), updatedBy:myName()}));
+    ST.syncNow().then(() => nfCall('notifyStatus', {}, t.checked ? `已啟用「${cur.title}」` : `已暫停「${cur.title}」`));
+    return;
+  }
+  nfField(t);
+});
+rv.addEventListener('keydown', e => { if (e.key === 'Escape' && NF.edit && e.target.closest('#nf-form')) { e.preventDefault(); nfStop(); } });
+rv.addEventListener('click', e => {
+  const b = e.target.closest('[data-nf]');
+  if (!b || b.matches('input')) return;
+  const act = b.dataset.nf;
+  if (act === 'add') nfStart('');
+  else if (act === 'edit') nfStart(b.dataset.id);
+  else if (act === 'cancel') nfStop();
+  else if (act === 'del') nfDelete();
+  else if (act === 'refresh') nfCall('notifyStatus', {}, '');
+  else if (act === 'code') nfCall('notifyCode', {}, '');
+  else if (act === 'unbind') { NF.unbind = b.dataset.k; renderRoutine(); }
+  else if (act === 'unbind-no') { NF.unbind = ''; renderRoutine(); }
+  else if (act === 'unbind-yes') { NF.unbind = ''; nfCall('notifyUnbind', {k:b.dataset.k}, '已解除。'); }
+  else if (act === 'test' && NF.edit) {
+    const bad = nfCheck(NF.edit);
+    if (bad) { NF.msg = bad[0]; NF.err = true; renderRoutine(); return; }
+    nfCall('notifyTest', {item:nfItem(NF.edit)}, `已發到${nfTargetName(NF.edit.to)}，請到 LINE 看看。`);
+  }
+});
 
 $('#users-view').addEventListener('click', e => {
   const b = e.target.closest('[data-u]'); if (!b) return;
