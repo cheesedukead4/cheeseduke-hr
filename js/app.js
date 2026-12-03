@@ -914,7 +914,8 @@ function cleanManual(d){
     weekday: Number.isInteger(d.weekday) ? d.weekday : -1, day: Number.isInteger(d.day) ? d.day : 0,
     months: Array.isArray(d.months) ? d.months.filter(m => Number.isInteger(m) && m >= 1 && m <= 12) : [],
     owner:s(d.owner, 40), taught:s(d.taught, 40), duration:s(d.duration, 40), parts, dues,
-    cyc: MN_KINDS.includes(d.cyc) ? d.cyc : '', due: isDate(d.due) ? d.due : ''};
+    cyc: MN_KINDS.includes(d.cyc) ? d.cyc : '', due: isDate(d.due) ? d.due : '',
+    fin: d.fin && typeof d.fin === 'object' && Number(d.fin.at) > 0 ? {at:Number(d.fin.at), by:s(d.fin.by, 40), due:isDate(d.fin.due) ? d.fin.due : ''} : null};
 }
 function buildManual(){
   const all = ST.list('manual').filter(r => r && typeof r === 'object' && r.id != null);
@@ -1055,10 +1056,40 @@ function mnReminders(){
       if (d.type === 'mday' && i.sec === 'routine' && mnDay(i)) continue;   // 例行工作有最後完成日：由例行工作提醒（打勾後就不提醒）
       const date = dueNext(d, t), n = dayDiff(t, date);
       if (c && c.st && rtInPeriod(c, date)) continue;   // 例行工作這一期已經打勾了
+      if (mnFinCovers(i, d, date)) continue;              // 不定期、專案性的工作打勾完成了
       if (isFinite(n) && n <= d.lead && n >= -dueGrace(d)) out.push({i, d, date, n, c});
     }
   }
   return out.sort((a, b) => a.n - b.n);
+}
+/* 不定期、專案性的工作打勾完成（2026-12-03）：存在工作手冊那一項的 fin { at, by, due＝打勾時的最後完成日 }。
+ * 最後完成日改了＝新的一次，又變成沒完成（舊的顯示「上次完成」）；說明裡讀出來的其他日期，在打勾之後才進入提醒期間的，也算新的一次。
+ * 都沒有日期的，打勾後一直是完成，直到取消。
+ * 完成後，最後完成日的提醒不再出現；其他從說明讀出來的日期，打勾時已經進入提醒期間（或過了）的也不再出現，之後的照常提醒。 */
+const mnOneOff = i => i.kind === 'adhoc' || i.kind === 'project';
+function mnFin(i){
+  if (!mnOneOff(i) || !i.fin || (i.fin.due || '') !== (i.due || '')) return null;
+  const fd = ymd(new Date(i.fin.at)), t = today();
+  for (const d of i.dues) {   // 打勾之後，說明裡的另一個日期又進入提醒期間：算新的一次
+    if (d.type === 'date' && d.date === i.due) continue;
+    const x = dueNext(d, t);
+    if (dayDiff(fd, x) > d.lead && dayDiff(t, x) <= d.lead) return null;
+  }
+  return i.fin;
+}
+const canFin = () => !!M.local && S.loaded;
+function mnFinCovers(i, d, date){
+  const f = mnFin(i);
+  if (!f) return false;
+  if (d.type === 'date' && d.date === i.due) return true;
+  return dayDiff(ymd(new Date(f.at)), date) <= d.lead;
+}
+function mnSetFin(id, on){
+  const old = ST.get('manual', id), i = M.byId.get(id);
+  if (!old || !i || !mnOneOff(i) || !canFin()) return;
+  ST.save('manual', Object.assign({}, old, {fin: on ? {at:Date.now(), by:myName(), due:i.due || ''} : null}));
+  pullFromStore(); render();
+  toast(on ? `已完成：${i.title}` : `已取消完成：${i.title}`, () => mnSetFin(id, !on));
 }
 const dueText = n => n > 0 ? `還有 ${n} 天` : n === 0 ? '今天' : `已過 ${-n} 天`;
 const lineHTML = t => esc(t).replace(/\n/g, '<br>');
@@ -1994,7 +2025,7 @@ function renderOverview(){
     const pending = cnt('interview'), confirming = cnt('confirm');
     const docsMissing = [...S.hires.values()].filter(h => h.stage === 'docs' && !docsReady(h)).length;
     const fresh = R.meta ? extItems('x_screen', false) : [], top = fresh.filter(r => r.tier === '推薦面試').length;
-    const remRows = (M.meta ? mnReminders() : []).map(x => `<li><button class="ov-row" type="button" ${x.c ? `data-go="routine" data-focus="rt:${esc(x.i.id)}"` : `data-mn-go="${esc(x.i.id)}"`}><span class="ov-who"><span class="ov-name">${esc(x.d.label || x.i.title)}</span><span class="ov-sub">${esc(x.i.title)}${x.c ? '・例行工作' : '・工作手冊'}・${x.date.replace(/-/g, '/')}</span></span>${chip(dueText(x.n), x.n <= 7 ? 'warn' : '')}</button></li>`).join('');
+    const remRows = (M.meta ? mnReminders() : []).map(x => `<li${!x.c && mnOneOff(x.i) && canFin() ? ` class="ov-chk"><input type="checkbox" class="mn-fin" data-mn-fin="${esc(x.i.id)}" aria-label="標示完成：${esc(x.i.title)}">` : '>'}<button class="ov-row" type="button" ${x.c ? `data-go="routine" data-focus="rt:${esc(x.i.id)}"` : `data-mn-go="${esc(x.i.id)}"`}><span class="ov-who"><span class="ov-name">${esc(x.d.label || x.i.title)}</span><span class="ov-sub">${esc(x.i.title)}${x.c ? '・例行工作' : '・工作手冊'}・${x.date.replace(/-/g, '/')}</span></span>${chip(dueText(x.n), x.n <= 7 ? 'warn' : '')}</button></li>`).join('');
     const rtRows = rtDueAlerts().map(x => `<li><button class="ov-row" type="button" data-go="routine" data-focus="rt:${esc(x.r.id)}"><span class="ov-who"><span class="ov-name">${esc(x.r.title)}</span><span class="ov-sub">例行工作・最後完成日 ${x.dl.replace(/-/g, '/')}${x.r.due && !x.r.sheet ? '・' + esc(x.r.due) : ''}</span></span>${chip(x.n < 0 ? `已過 ${-x.n} 天・還沒打勾` : dueText(x.n), 'warn')}</button></li>`).join('');
     const nfFail = new Map();   // 同一則通知、同一個對象合併（次數、最近一次）
     for (const l of (canRoutine() && NF.st && Array.isArray(NF.st.log) ? NF.st.log : [])) {
@@ -2548,9 +2579,11 @@ let MN_CK = null;   // renderManual 畫的時候算一次：例行工作這一�
 function mnCardHTML(i){
   const t = today(), c = MN_CK && MN_CK.get(i.id), nfs = nfList().filter(x => x.mn === i.id);
   const dlt = i.kind === 'daily' ? '' : mnDeadlineText(i), hasDay = !!mnDay(i);
-  const dues = i.dues.filter(d => !(d.type === 'mday' && hasDay) && !(d.type === 'date' && d.date === i.due)).map(d => { const x = dueNext(d, t), n = dayDiff(t, x), lb = d.label || '到期', ok = c && c.st && rtInPeriod(c, x), w = !ok && isFinite(n) && n <= d.lead && n >= -dueGrace(d); return {w, n:isFinite(n) && n >= 0 ? n : 9999, h:chip(d.type === 'date' && /\d/.test(lb) ? lb : `${lb}・${md(x)}`, w ? 'warn' : '')}; });
+  const f = mnFin(i), one = mnOneOff(i);
+  const dues = i.dues.filter(d => !(d.type === 'mday' && hasDay) && !(d.type === 'date' && d.date === i.due)).map(d => { const x = dueNext(d, t), n = dayDiff(t, x), lb = d.label || '到期', ok = (c && c.st && rtInPeriod(c, x)) || mnFinCovers(i, d, x), w = !ok && isFinite(n) && n <= d.lead && n >= -dueGrace(d); return {w, n:isFinite(n) && n >= 0 ? n : 9999, h:chip(d.type === 'date' && /\d/.test(lb) ? lb : `${lb}・${md(x)}`, w ? 'warn' : '')}; });
   const many = dues.length > 3, shown = many ? dues.map((d, k) => Object.assign({k}, d)).sort((a, b) => (b.w - a.w) || (a.n - b.n) || (a.k - b.k)).slice(0, 2).sort((a, b) => a.k - b.k) : dues;
-  const chips = [chip(mnCycText(i)), dlt && chip(`最後完成日 ${dlt}`), i.owner && chip(i.owner), c && c.st && chip(`這一期已完成・${md(ymd(new Date(c.st.at)))}${c.st.by ? ' ' + c.st.by : ''}`, 'ok')]
+  const chips = [chip(mnCycText(i)), dlt && chip(`最後完成日 ${dlt}`), i.owner && chip(i.owner), c && c.st && chip(`這一期已完成・${md(ymd(new Date(c.st.at)))}${c.st.by ? ' ' + c.st.by : ''}`, 'ok'),
+    f && chip(`已完成・${md(ymd(new Date(f.at)))}${f.by ? ' ' + f.by : ''}`, 'ok'), one && !f && i.fin && chip(`上次完成・${md(ymd(new Date(i.fin.at)))}${i.fin.by ? ' ' + i.fin.by : ''}`)]
     .concat(shown.map(d => d.h), many ? [chip(`＋${dues.length - 2} 個日期`)] : [])
     .concat(nfs.map(x => chip(`LINE 提醒 ${nfWhen(x)}${x.on ? '' : '（暫停）'}`)))
     .filter(Boolean).join('');
@@ -2561,7 +2594,8 @@ function mnCardHTML(i){
     c ? `<button class="btn sm ghost" type="button" data-mn-rt="${esc(i.id)}">${c.st ? '看例行工作' : '到例行工作打勾'}</button>` : '',
     canNf ? `<button class="btn sm ghost" type="button" data-mn-nf="${esc(i.id)}">設 LINE 提醒</button>` : ''].filter(Boolean).join('');
   const body = editing ? mnFormHTML() : allDues + mnDetailHTML(i) + (acts ? `<div class="mn-acts">${acts}</div>` : '');
-  return `<details class="mn-item${editing ? ' editing' : ''}" id="mn-${esc(i.id)}" data-mn="${esc(i.id)}"${editing || S.mnOpen.has(i.id) ? ' open' : ''}><summary><span class="mn-t">${esc(i.title)}</span><span class="chips">${chips}</span></summary><div class="mn-body">${body}</div></details>`;
+  const box = one && canFin() && !editing ? `<input type="checkbox" class="mn-fin" data-mn-fin="${esc(i.id)}" aria-label="標示完成：${esc(i.title)}"${f ? ' checked' : ''}>` : '';
+  return `<details class="mn-item${editing ? ' editing' : ''}${f ? ' fin' : ''}" id="mn-${esc(i.id)}" data-mn="${esc(i.id)}"${editing || S.mnOpen.has(i.id) ? ' open' : ''}><summary>${box}<span class="mn-t">${esc(i.title)}</span><span class="chips">${chips}</span></summary><div class="mn-body">${body}</div></details>`;
 }
 /* ---------- 工作手冊在看板編輯（搬到看板後；要有「例行工作設定」權限） ---------- */
 const canManual = () => !!M.local && canRoutine();
@@ -2777,7 +2811,7 @@ function calEvents(ym){
     for (const i of M.items) {
       for (const d of i.dues) {
         if (d.type === 'mday' && i.sec === 'routine' && mnDay(i)) continue;   // 有最後完成日的例行工作，下面另外放
-        const x = dueInMonth(d, ym); if (x) ev.push({k:'due', date:x, time:'', title:d.label || i.title, sub:`${i.title}・提前 ${d.lead} 天提醒`, mn:i.id, ...st(i.id, x)});
+        const x = dueInMonth(d, ym); if (x) ev.push({k:'due', date:x, time:'', title:d.label || i.title, sub:`${i.title}・提前 ${d.lead} 天提醒`, mn:i.id, ...st(i.id, x), ...(mnFinCovers(i, d, x) ? {done:true} : {})});
       }
       if (i.sec === 'routine' && i.kind === 'weekly' && i.weekday >= 0)
         for (let dd = 1; dd <= last; dd++) if (new Date(y, m - 1, dd).getDay() === i.weekday) { const x = `${ym}-${pad(dd)}`; ev.push({k:'wk', date:x, time:'', title:i.title, sub:`每週${WD7[i.weekday]}${i.owner ? '・' + i.owner : ''}`, mn:i.id, ...st(i.id, x)}); }
@@ -3827,6 +3861,22 @@ async function readImportFile(file){
 
 /* ================= 提示、放大圖 ================= */
 let toastTimer;
+document.addEventListener('click', e => {
+  const t = e.target.closest && e.target.closest('input[data-mn-fin]');
+  if (!t) return;
+  e.preventDefault();   // 勾選狀態由重畫決定；在 summary 裡也不會開合
+  FIN_FOCUS = {id:t.dataset.mnFin, until:Date.now() + 800};
+  mnSetFin(t.dataset.mnFin, t.checked);
+  finRefocus();
+}, true);
+let FIN_FOCUS = null;
+/** 打勾後重畫：焦點放回同一項的勾選框（總覽勾完那一行不見了就不放） */
+function finRefocus(){
+  if (!FIN_FOCUS) return;
+  if (Date.now() > FIN_FOCUS.until) { FIN_FOCUS = null; return; }
+  const el = document.querySelector(`input[data-mn-fin="${CSS.escape(FIN_FOCUS.id)}"]`);
+  if (el && document.activeElement !== el) el.focus({preventScroll:true});
+}
 function toast(msg, undo, ms){
   const t = $('#toast');
   t.textContent = '';
@@ -3849,6 +3899,7 @@ let rq = 0;
 function schedule(){ if (rq) return; rq = requestAnimationFrame(() => { rq = 0; render(); }); }
 function render(){
   showView();
+  queueMicrotask(finRefocus);
   renderViews(); renderBanner(); renderFoot(); renderSync();
   if (S.view === 'overview') renderOverview();
   else if (S.view === 'pipeline' || S.view === 'recruit') { renderToolbar(); renderStats(); renderTabs(); renderChat(); renderBoard(); renderBatchBar(); }
