@@ -574,6 +574,7 @@ html.auth-locked .app{display:none}
   --kdu-bg:#E3ECE2; --kdu-ink:var(--cd-green); --kdu-dot:var(--cd-green-mid);
   --kwk-bg:#EFE4CB; --kwk-ink:#4F4331; --kwk-dot:#6B5D47;
   --kho-bg:var(--cd-gold-light); --kho-ink:var(--cd-text); --kho-dot:var(--cd-gold-deep);
+  --knf-bg:#F6F1E2; --knf-ink:var(--cd-green); --knf-dot:var(--cd-gold-deep);
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
@@ -582,6 +583,7 @@ html.auth-locked .app{display:none}
     --kdu-bg:#2A4B35; --kdu-ink:var(--cd-bg); --kdu-dot:#6FA07D;
     --kwk-bg:#102619; --kwk-ink:#D3C7A8; --kwk-dot:#BFB293;
     --kho-bg:#3A3220; --kho-ink:var(--cd-gold-light); --kho-dot:var(--cd-gold-light);
+    --knf-bg:#1B2A20; --knf-ink:var(--cd-gold-light); --knf-dot:var(--cd-gold);
   }
 }
 :root[data-theme="dark"]{
@@ -590,6 +592,7 @@ html.auth-locked .app{display:none}
   --kdu-bg:#2A4B35; --kdu-ink:var(--cd-bg); --kdu-dot:#6FA07D;
   --kwk-bg:#102619; --kwk-ink:#D3C7A8; --kwk-dot:#BFB293;
   --kho-bg:#3A3220; --kho-ink:var(--cd-gold-light); --kho-dot:var(--cd-gold-light);
+  --knf-bg:#1B2A20; --knf-ink:var(--cd-gold-light); --knf-dot:var(--cd-gold);
 }
 .k-own{--k-bg:var(--surface);--k-ink:var(--ink);--k-dot:var(--ink)}
 .k-iv{--k-bg:var(--kiv-bg);--k-ink:var(--kiv-ink);--k-dot:var(--kiv-dot)}
@@ -597,6 +600,12 @@ html.auth-locked .app{display:none}
 .k-due{--k-bg:var(--kdu-bg);--k-ink:var(--kdu-ink);--k-dot:var(--kdu-dot)}
 .k-wk{--k-bg:var(--kwk-bg);--k-ink:var(--kwk-ink);--k-dot:var(--kwk-dot)}
 .k-hol{--k-bg:var(--kho-bg);--k-ink:var(--kho-ink);--k-dot:var(--kho-dot)}
+.k-nf{--k-bg:var(--knf-bg);--k-ink:var(--knf-ink);--k-dot:var(--knf-dot)}
+.cal-ev.done{opacity:.7;text-decoration:line-through}
+/* 從總覽、行事曆、工作手冊跳過來的那一項，閃一下 */
+.flash{animation:cd-flash 2.4s ease-out}
+@keyframes cd-flash{0%,30%{box-shadow:0 0 0 3px var(--cd-gold)}100%{box-shadow:0 0 0 3px transparent}}
+@media (prefers-reduced-motion:reduce){.flash{animation:none;outline:3px solid var(--cd-gold)}}
 .cal-top{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;margin:14px 0 10px}
 .cal-legend{display:flex;flex-wrap:wrap;gap:6px}
 .cal-lg{all:unset;box-sizing:border-box;cursor:pointer;display:inline-flex;align-items:center;gap:6px;font-size:12.5px;padding:5px 10px;border-radius:999px;border:1px solid var(--line-2);color:var(--ink-2);background:var(--surface)}

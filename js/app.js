@@ -2,7 +2,10 @@
  * 人事工作看板｜全部畫面
  * ---------------------------------------------------------------
  * 頁面（網址 #overview #cal #recruit #pipeline #routine #manual #sched #users）：總覽、行事曆、招募、新進人員・勞健保、例行工作、工作手冊、班表、管理（只有管理員）。
- *   「行事曆」把面試、報到、工作手冊的到期／週期事項、每週例行會議、班表設定的國定假日排在月曆上（只是彙整，不另外存資料）。
+ *   「行事曆」把面試、報到、工作手冊的到期／週期事項、每週例行會議、LINE 定時通知、班表設定的國定假日排在月曆上（只是彙整，不另外存資料）。
+ *   頁面之間的連動（2026-12-03 整理）：例行工作這一期打勾（rtCheckMap／rtInPeriod）→ 總覽、工作手冊的到期提醒不再出現，行事曆標「已完成」；
+ *   總覽、行事曆、工作手冊點例行工作的項目 → 例行工作頁跳到那一項（S.rtFocus：rt:項目 id、an 出缺勤異常、nf LINE 定時通知）；
+ *   工作手冊「設 LINE 提醒」→ 例行工作頁的 LINE 定時通知帶入那一項（notify.mn 記得是哪一項，工作手冊顯示「LINE 提醒」）。
  *   「班表」頁在 sched-board.js（window.HRSched），格子與工時檢查在 sched-core.js（部門填寫頁 sched.html 共用）。
  * 流程（白板）：Gmail 撈履歷 → AI 篩選 → 邀約（選時 → 人事表）→ 面試（錄／不錄）→ 確認入職（要／不要）→ Offer → 報到 → 證件 → APOLLO → 勞健保。
  *   「招募」頁前三欄（履歷篩選、邀約中、已約面試）是 hr@ 的「履歷篩選」試算表的進度：雲端後端每 10 分鐘讀一次存成 recruit，這裡只能看；
@@ -169,7 +172,7 @@ const S = {
   openId:null, creating:false, confirm:null, uploading:{}, pendingSlot:null, showId:false,
   rtEdit:{}, rtConfirm:null, imp:null,
   batch:false, sel:new Set(), batchConfirm:false, batchDate:'', jobs:[],
-  mnQ:'', mnOpen:new Set(), mnFocus:'', rtMn:new Set(), mnEdit:null, mnErr:'',   // 工作手冊：正在新增／修改的項目（{id, d: 草稿}）
+  mnQ:'', mnOpen:new Set(), mnFocus:'', rtMn:new Set(), rtFocus:'', mnEdit:null, mnErr:'',   // 工作手冊：正在新增／修改的項目（{id, d: 草稿}）
   lkEdit:null, lkErr:'',   // 工作手冊「常用連結」：正在新增／修改的連結（{id, title, url, note}）
   calMonth:'', calSel:'', calOff:new Set(), calEdit:null, calErr:'',   // 行事曆：顯示的月份、選的日期、關掉的類別、正在新增／修改的事項
   outbox:[], tpl:[], cfg:{company:'起士公爵', place:'', contactName:'', contactPhone:'', replyDays:3},
@@ -993,7 +996,7 @@ function rtDeadline(r){
 /** 有最後完成日的每月／每年工作（工作清冊＋App 新增），給行事曆用 */
 function rtWithDay(){
   return M.items.filter(i => i.sec === 'routine' && (i.kind === 'monthly' || i.kind === 'yearly')).map(i => ({title:i.title, freq:i.kind, months:i.months, day:mnDay(i), mn:i.id}))
-    .concat([...S.routines.values()].filter(r => r.freq === 'monthly' || r.freq === 'yearly').map(r => ({title:r.title, freq:r.freq, months:r.months, day:r.day, note:r.due})))
+    .concat([...S.routines.values()].filter(r => r.freq === 'monthly' || r.freq === 'yearly').map(r => ({id:r.id, title:r.title, freq:r.freq, months:r.months, day:r.day, note:r.due})))
     .filter(x => x.day);
 }
 /** 快到（3 天內）或過了最後完成日、還沒打勾的例行工作（總覽「需要處理」） */
@@ -1025,12 +1028,35 @@ function dueNext(d, t){
   if (dayDiff(t, x) < -14) x = mk(y + 1);
   return x;
 }
+/** 例行工作這一期的打勾狀態：項目 id（工作手冊的項目 id 或 App 新增的 id）→ { r, freq, st：打勾紀錄（沒打勾是 null）}（2026-12-03：到期提醒、工作手冊、行事曆都看這個） */
+function rtCheckMap(){
+  const out = new Map();
+  for (const f of ['daily', 'weekly', 'monthly', 'yearly']) {
+    const done = S.checks[f].done;
+    for (const r of rtItems(f)) { const st = done[ckOf(r)]; out.set(r.id, {r, freq:f, st:st && st.at ? st : null}); }
+  }
+  return out;
+}
+/** date 在不在這一期裡（每日＝今天、每週＝這週一到週日、每月＝這個月、每年＝這一次的那幾個月） */
+function rtInPeriod(c, date){
+  if (!c || !isDate(date)) return false;
+  const t = today();
+  if (c.freq === 'daily') return date === t;
+  if (c.freq === 'weekly') { const mon = mondayOf(new Date()); return date >= ymd(mon) && date <= ymd(new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6)); }
+  if (c.freq === 'monthly') return date.slice(0, 7) === t.slice(0, 7);
+  if (c.freq === 'yearly') { const ms = c.r.months || [], m = +date.slice(5, 7); return date.slice(0, 4) === t.slice(0, 4) && ms.includes(m) && runStart(ms, m) === runStart(ms, +t.slice(5, 7)); }
+  return false;
+}
 function mnReminders(){
-  const t = today(), out = [];
-  for (const i of M.items) for (const d of i.dues) {
-    if (d.type === 'mday' && i.sec === 'routine' && mnDay(i)) continue;   // 例行工作有最後完成日：由例行工作提醒（打勾後就不提醒）
-    const date = dueNext(d, t), n = dayDiff(t, date);
-    if (isFinite(n) && n <= d.lead && n >= -dueGrace(d)) out.push({i, d, date, n});
+  const t = today(), out = [], ck = rtCheckMap();
+  for (const i of M.items) {
+    const c = ck.get(i.id);
+    for (const d of i.dues) {
+      if (d.type === 'mday' && i.sec === 'routine' && mnDay(i)) continue;   // 例行工作有最後完成日：由例行工作提醒（打勾後就不提醒）
+      const date = dueNext(d, t), n = dayDiff(t, date);
+      if (c && c.st && rtInPeriod(c, date)) continue;   // 例行工作這一期已經打勾了
+      if (isFinite(n) && n <= d.lead && n >= -dueGrace(d)) out.push({i, d, date, n, c});
+    }
   }
   return out.sort((a, b) => a.n - b.n);
 }
@@ -1960,10 +1986,13 @@ function renderOverview(){
     const pending = cnt('interview'), confirming = cnt('confirm');
     const docsMissing = [...S.hires.values()].filter(h => h.stage === 'docs' && !docsReady(h)).length;
     const fresh = R.meta ? extItems('x_screen', false) : [], top = fresh.filter(r => r.tier === '推薦面試').length;
-    const remRows = (M.meta ? mnReminders() : []).map(x => `<li><button class="ov-row" type="button" data-mn-go="${esc(x.i.id)}"><span class="ov-who"><span class="ov-name">${esc(x.d.label || x.i.title)}</span><span class="ov-sub">${esc(x.i.title)}・${x.date.replace(/-/g, '/')}</span></span>${chip(dueText(x.n), x.n <= 7 ? 'warn' : '')}</button></li>`).join('');
-    const rtRows = rtDueAlerts().map(x => `<li><button class="ov-row" type="button" data-go="routine"><span class="ov-who"><span class="ov-name">${esc(x.r.title)}</span><span class="ov-sub">例行工作・最後完成日 ${x.dl.replace(/-/g, '/')}${x.r.due && !x.r.sheet ? '・' + esc(x.r.due) : ''}</span></span>${chip(x.n < 0 ? `已過 ${-x.n} 天・還沒打勾` : dueText(x.n), 'warn')}</button></li>`).join('');
-    alertBody = (rows || rtRows || remRows ? `<ul class="ov-list">${rows}${rtRows}${remRows}</ul>` : '<p class="rt-empty">目前沒有報到、加保或到期事項需要處理。</p>')
+    const remRows = (M.meta ? mnReminders() : []).map(x => `<li><button class="ov-row" type="button" ${x.c ? `data-go="routine" data-focus="rt:${esc(x.i.id)}"` : `data-mn-go="${esc(x.i.id)}"`}><span class="ov-who"><span class="ov-name">${esc(x.d.label || x.i.title)}</span><span class="ov-sub">${esc(x.i.title)}${x.c ? '・例行工作' : '・工作手冊'}・${x.date.replace(/-/g, '/')}</span></span>${chip(dueText(x.n), x.n <= 7 ? 'warn' : '')}</button></li>`).join('');
+    const rtRows = rtDueAlerts().map(x => `<li><button class="ov-row" type="button" data-go="routine" data-focus="rt:${esc(x.r.id)}"><span class="ov-who"><span class="ov-name">${esc(x.r.title)}</span><span class="ov-sub">例行工作・最後完成日 ${x.dl.replace(/-/g, '/')}${x.r.due && !x.r.sheet ? '・' + esc(x.r.due) : ''}</span></span>${chip(x.n < 0 ? `已過 ${-x.n} 天・還沒打勾` : dueText(x.n), 'warn')}</button></li>`).join('');
+    const nfRows = (canRoutine() && NF.st && Array.isArray(NF.st.log) ? NF.st.log : []).filter(l => l && !l.ok && Date.now() - Number(l.at) < 3 * 86400000).slice(0, 3)
+      .map(l => `<li><button class="ov-row" type="button" data-go="routine" data-focus="nf"><span class="ov-who"><span class="ov-name">LINE 通知沒發出去：${esc(l.title)}</span><span class="ov-sub">${esc(l.to)}・${esc(new Date(l.at).toLocaleString('zh-TW', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'}))}</span></span>${chip('沒發出去', 'warn')}</button></li>`).join('');
+    alertBody = (rows || rtRows || nfRows || remRows ? `<ul class="ov-list">${rows}${rtRows}${nfRows}${remRows}</ul>` : '<p class="rt-empty">目前沒有報到、加保或到期事項需要處理。</p>')
       + (docsMissing ? `<button class="ov-more" type="button" data-go="pipeline" data-tab="docs">已報到、證件還沒上傳 ${docsMissing} 位 →</button>` : '')
+      + (window.HRSched && HRSched.badge() ? `<button class="ov-more" type="button" data-go="sched">班表：${HRSched.badge()} 個部門送出了，等你確認鎖定 →</button>` : '')
       + (S.chat.unread ? `<button class="ov-more" type="button" data-go="recruit" data-tab="x_screen">104 聊聊未讀 ${S.chat.unread} 則 →</button>` : '')
       + (S.outbox.some(o => o.status === 'failed') ? `<button class="ov-more" type="button" data-go="recruit" data-tab="x_screen">104 送出失敗 ${S.outbox.filter(o => o.status === 'failed').length} 筆 →</button>` : '')
       + (confirming ? `<button class="ov-more" type="button" data-go="recruit" data-tab="confirm">錄取待確認入職 ${confirming} 位 →</button>` : '')
@@ -2061,7 +2090,7 @@ function rtItemHTML(r, st){
   const sched = r.sheet ? ((r.freq === 'monthly' || r.freq === 'weekly') && dl ? '' : r.due) : (r.when || '');   // 工作手冊的週期文字；每週／每月有最後完成日就不用再寫
   const dlTxt = dl ? `最後完成日 ${dayLabel(dl)}${checked ? '' : n < 0 ? `・已過 ${-n} 天` : n === 0 ? '・今天' : n <= 3 ? `・還有 ${n} 天` : ''}` : '';
   const due = [sched, dlTxt].filter(Boolean).join('・'), note = r.sheet ? '' : r.due;
-  return `<li class="rt-item${checked ? ' checked' : ''}"><input type="checkbox" id="${cid}" data-rt="check" data-id="${esc(ck)}" data-freq="${r.freq}"${checked ? ' checked' : ''}>
+  return `<li class="rt-item${checked ? ' checked' : ''}" data-rt-id="${esc(r.id)}"><input type="checkbox" id="${cid}" data-rt="check" data-id="${esc(ck)}" data-freq="${r.freq}"${checked ? ' checked' : ''}>
     <label for="${cid}"><span class="rt-t">${esc(r.title)}</span>${due ? `<span class="rt-due${urgent ? ' urgent' : ''}">${esc(due)}</span>` : ''}${note ? `<span class="rt-note">${esc(note)}</span>` : ''}${checked ? `<span class="rt-by">${fmtTime(st.at)}${st.by ? '・' + esc(st.by) : ''}</span>` : ''}</label>
     ${mi ? `<button class="rt-more" type="button" data-mn-open="${esc(r.id)}" aria-expanded="${open}">${open ? '收起' : '步驟'}</button>` : ''}
     ${open ? `<div class="rt-detail">${mnDetailHTML(mi)}</div>` : ''}</li>`;
@@ -2294,7 +2323,7 @@ function apHTML(){
       ${s.fm && s.fm.byApprover.length ? `<div class="ap-row"><span class="muted">在誰那裡</span><span class="chips">${chips(s.fm.byApprover)}</span></div>` : ''}
       ${s.fm && s.fm.oldest ? `<p class="muted">最早一張還沒簽完的是 ${esc(md(s.fm.oldest))} 送出的${s.fm.truncated ? '（表單太多，小幫手只讀了一部分）' : ''}。</p>` : ''}
       ${s.fmNote ? `<p class="muted">${esc(s.fmNote)}</p>` : ''}
-      ${AN.res && s.an.n ? '<button class="ov-more" type="button" data-go="routine">看異常明細、發給主管群組 →</button>' : ''}`;
+      ${AN.res && s.an.n ? '<button class="ov-more" type="button" data-go="routine" data-focus="an">看異常明細、發給主管群組 →</button>' : ''}`;
   const send = s ? `<div class="an-send">
       <div class="f"><label for="ap-target">發給</label><select id="ap-target">${dm.length ? '' : '<option value="">— 請選 —</option>'}${tg.map(([k, n]) => `<option value="${esc(k)}"${OA.target === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
       <div class="f"><label for="ap-text">要發的內容（可以改）</label><textarea id="ap-text" rows="6" maxlength="4900">${esc(OA.text)}</textarea></div>
@@ -2311,7 +2340,7 @@ const NF = {st:null, busy:false, msg:'', err:false, edit:null, unbind:''};
 const NF_CYC = [['monthly','每月'],['weekly','每週'],['daily','每天'],['once','只發一次']];
 function nfList(){
   return ST.list('notify').filter(r => r && r.id != null && typeof r.title === 'string').map(r => ({id:String(r.id), title:r.title.slice(0, 40), to:String(r.to || ''), cyc:NF_CYC.some(([k]) => k === r.cyc) ? r.cyc : 'monthly',
-    wd:Number.isInteger(r.wd) ? r.wd : 1, dd:Number.isInteger(r.dd) ? r.dd : 1, date:isDate(r.date) ? r.date : '', time:/^\d{2}:\d{2}$/.test(r.time || '') ? r.time : '09:00', text:typeof r.text === 'string' ? r.text.slice(0, 1000) : '', on:r.on !== false, order:Number(r.order) || 0}))
+    wd:Number.isInteger(r.wd) ? r.wd : 1, dd:Number.isInteger(r.dd) ? r.dd : 1, date:isDate(r.date) ? r.date : '', time:/^\d{2}:\d{2}$/.test(r.time || '') ? r.time : '09:00', text:typeof r.text === 'string' ? r.text.slice(0, 1000) : '', on:r.on !== false, order:Number(r.order) || 0, mn:typeof r.mn === 'string' ? r.mn.slice(0, 40) : ''}))
     .sort((a, b) => a.order - b.order);
 }
 const nfWhen = x => (x.cyc === 'daily' ? '每天' : x.cyc === 'weekly' ? `每週${WD7[x.wd]}` : x.cyc === 'monthly' ? `每月 ${x.dd} 號` : x.date.replace(/-/g, '/')) + ' ' + x.time;
@@ -2335,6 +2364,7 @@ function nfFromManual(id){
   if (i.kind === 'weekly' && i.weekday >= 0) { d.cyc = 'weekly'; d.wd = i.weekday; }
   else if (i.kind === 'monthly' && mnDay(i)) { d.cyc = 'monthly'; d.dd = mnDay(i); }
   d.text = `【提醒】今天（{日期}）要完成：${i.title}`;
+  d.mn = i.id;   // 記得是哪一項：工作手冊會顯示「LINE 提醒」
 }
 function nfFormHTML(){
   const d = NF.edit, tg = nfTargets();
@@ -2390,7 +2420,7 @@ function nfStart(id){
   const el = $('#nff-title'); if (el) { el.focus(); el.closest('.nf-card').scrollIntoView({block:'nearest'}); }
 }
 function nfStop(){ NF.edit = null; NF.msg = ''; NF.err = false; renderRoutine(); }
-function nfItem(d){ return {id:d.id || rid('nf'), title:d.title.trim().slice(0, 40), to:d.to, cyc:d.cyc, ...(d.cyc === 'weekly' ? {wd:d.wd} : d.cyc === 'monthly' ? {dd:d.dd} : d.cyc === 'once' ? {date:d.date} : {}), time:d.time, text:d.text.trim().slice(0, 1000), on:d.on}; }
+function nfItem(d){ return {id:d.id || rid('nf'), title:d.title.trim().slice(0, 40), to:d.to, cyc:d.cyc, ...(d.cyc === 'weekly' ? {wd:d.wd} : d.cyc === 'monthly' ? {dd:d.dd} : d.cyc === 'once' ? {date:d.date} : {}), time:d.time, text:d.text.trim().slice(0, 1000), on:d.on, ...(d.mn ? {mn:String(d.mn).slice(0, 40)} : {})}; }
 function nfCheck(d){
   if (!d.title.trim()) return ['請填名稱。', '#nff-title'];
   if (!d.to) return ['請選要發到哪個群組（先按「加群組／私訊」綁定）。', '#nff-to'];
@@ -2437,23 +2467,34 @@ function renderRoutine(){
   try { if (aid && typeof active.selectionStart === 'number') sel = [active.selectionStart, active.selectionEnd]; } catch {}
   const vals = {};
   root.querySelectorAll('.inp').forEach(i => { if (i.id) vals[i.id] = i.value; });
-  root.innerHTML = `<p class="rt-intro">勾選紀錄依期間自動重新開始：每日於午夜、每週於週一、每月於 1 日、每年於 1 月 1 日（每年的項目只在要處理的月份出現）。每個人都可以打勾，會記下時間和打勾的人。項目來自「HR工作清冊」試算表，按「步驟」看說明與程序；也可以在 App 裡另外新增。</p>
+  root.innerHTML = `<p class="rt-intro">勾選紀錄依期間自動重新開始：每日於午夜、每週於週一、每月於 1 日、每年於 1 月 1 日（每年的項目只在要處理的月份出現）。每個人都可以打勾，會記下時間和打勾的人。${M.local ? '項目來自「工作手冊」（要改週期、最後完成日請到工作手冊），按「步驟」看說明與程序；也可以在這裡另外新增。打勾後，總覽和工作手冊的到期提醒就不再出現。' : '項目來自「HR工作清冊」試算表，按「步驟」看說明與程序；也可以在 App 裡另外新增。'}</p>
     <div class="rt-grid">${FREQS.map(rtColHTML).join('')}</div>${anHTML()}${nfHTML()}`;
   for (const [id, v] of Object.entries(vals)) { const el = document.getElementById(id); if (el && root.contains(el)) el.value = v; }
   if (aid) {
     const el = document.getElementById(aid);
     if (el && root.contains(el)) { el.focus(); if (sel) try { el.setSelectionRange(sel[0], sel[1]); } catch {} }
   }
+  if (S.rtFocus && S.view === 'routine') {   // 從總覽、行事曆、工作手冊點過來：跳到那一項
+    const f = S.rtFocus; S.rtFocus = '';
+    const el = f === 'an' ? root.querySelector('.an-card') : f === 'nf' ? root.querySelector('.nf-card') : f.startsWith('rt:') ? root.querySelector(`[data-rt-id="${CSS.escape(f.slice(3))}"]`) : null;
+    if (el) { el.scrollIntoView({block:'center'}); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2400); }
+  }
 }
 /* ================= 工作手冊（工作清冊的全部工作，可以搜尋） ================= */
+let MN_CK = null;   // renderManual 畫的時候算一次：例行工作這一期的打勾狀態
 function mnCardHTML(i){
-  const t = today();
+  const t = today(), c = MN_CK && MN_CK.get(i.id), nfs = nfList().filter(x => x.mn === i.id);
   const dlt = i.kind === 'daily' ? '' : mnDeadlineText(i), hasDay = !!mnDay(i);
-  const chips = [chip(mnCycText(i)), dlt && chip(`最後完成日 ${dlt}`), i.owner && chip(i.owner)]
-    .concat(i.dues.filter(d => !(d.type === 'mday' && hasDay) && !(d.type === 'date' && d.date === i.due)).map(d => { const x = dueNext(d, t), n = dayDiff(t, x), lb = d.label || '到期'; return chip(d.type === 'date' && /\d/.test(lb) ? lb : `${lb}・${md(x)}`, isFinite(n) && n <= d.lead && n >= -dueGrace(d) ? 'warn' : ''); }))
+  const chips = [chip(mnCycText(i)), dlt && chip(`最後完成日 ${dlt}`), i.owner && chip(i.owner), c && c.st && chip(`這一期已完成・${md(ymd(new Date(c.st.at)))}${c.st.by ? ' ' + c.st.by : ''}`, 'ok')]
+    .concat(i.dues.filter(d => !(d.type === 'mday' && hasDay) && !(d.type === 'date' && d.date === i.due)).map(d => { const x = dueNext(d, t), n = dayDiff(t, x), lb = d.label || '到期', ok = c && c.st && rtInPeriod(c, x); return chip(d.type === 'date' && /\d/.test(lb) ? lb : `${lb}・${md(x)}`, !ok && isFinite(n) && n <= d.lead && n >= -dueGrace(d) ? 'warn' : ''); }))
+    .concat(nfs.map(x => chip(`LINE 提醒 ${nfWhen(x)}${x.on ? '' : '（暫停）'}`)))
     .filter(Boolean).join('');
   const editing = S.mnEdit && S.mnEdit.id === i.id;
-  const body = editing ? mnFormHTML() : mnDetailHTML(i) + (canManual() ? `<div class="mn-acts"><button class="btn sm" type="button" data-mn-act="edit" data-id="${esc(i.id)}">修改</button></div>` : '');
+  const canNf = canRoutine() && !nfs.length && ((i.kind === 'weekly' && i.weekday >= 0) || (i.kind === 'monthly' && mnDay(i)));
+  const acts = [canManual() ? `<button class="btn sm" type="button" data-mn-act="edit" data-id="${esc(i.id)}">修改</button>` : '',
+    c ? `<button class="btn sm ghost" type="button" data-mn-rt="${esc(i.id)}">${c.st ? '看例行工作' : '到例行工作打勾'}</button>` : '',
+    canNf ? `<button class="btn sm ghost" type="button" data-mn-nf="${esc(i.id)}">設 LINE 提醒</button>` : ''].filter(Boolean).join('');
+  const body = editing ? mnFormHTML() : mnDetailHTML(i) + (acts ? `<div class="mn-acts">${acts}</div>` : '');
   return `<details class="mn-item${editing ? ' editing' : ''}" id="mn-${esc(i.id)}" data-mn="${esc(i.id)}"${editing || S.mnOpen.has(i.id) ? ' open' : ''}><summary><span class="mn-t">${esc(i.title)}</span><span class="chips">${chips}</span></summary><div class="mn-body">${body}</div></details>`;
 }
 /* ---------- 工作手冊在看板編輯（搬到看板後；要有「例行工作設定」權限） ---------- */
@@ -2621,6 +2662,7 @@ function renderManual(){
     : `來源：「HR工作清冊」試算表的「${M.meta.sheet || '工作清冊'}」分頁・共 ${M.items.length} 項・要修改請改試算表`;
   $('#mn-addw').innerHTML = canManual() ? `<button class="btn primary" type="button" data-mn-act="add"${S.mnEdit && !S.mnEdit.id ? ' disabled' : ''}>＋ 新增工作</button>` : '';
   const q = S.mnQ.toLowerCase();
+  MN_CK = S.loaded ? rtCheckMap() : null;
   const hit = i => !q || (S.mnEdit && S.mnEdit.id === i.id) || [i.title, i.freqRaw, i.owner].concat(i.parts.flatMap(p => Object.values(p))).some(v => String(v).toLowerCase().includes(q));
   let body;
   if (!S.loaded) body = '<p class="rt-empty">讀取中…</p>';
@@ -2640,8 +2682,8 @@ function renderManual(){
   }
 }
 /* ================= 行事曆（面試、報到、工作手冊到期／週期事項、每週例行、國定假日；只彙整，不另外存資料） ================= */
-const CAL_KINDS = [['own','自訂事項'],['iv','面試'],['start','報到'],['due','工作手冊'],['wk','例行工作'],['hol','國定假日']];
-const CAL_LABEL = Object.fromEntries(CAL_KINDS), CAL_ORD = {hol:0, iv:1, own:2, start:3, due:4, wk:5};
+const CAL_KINDS = [['own','自訂事項'],['iv','面試'],['start','報到'],['due','工作手冊'],['wk','例行工作'],['nf','LINE 通知'],['hol','國定假日']];
+const CAL_LABEL = Object.fromEntries(CAL_KINDS), CAL_ORD = {hol:0, iv:1, own:2, start:3, due:4, wk:5, nf:6};
 const realDate = x => isDate(x) && new Date(x + 'T00:00:00').getDate() === +x.slice(8, 10);
 /** 工作手冊的一個提醒在 ym 這個月落在哪一天（沒有就回傳 ''） */
 function dueInMonth(d, ym){
@@ -2662,18 +2704,26 @@ function calEvents(ym){
     if (inM(st)) ev.push({k:'start', date:st, time:'', title:`報到 ${nm(h)}`, sub:[h.position, h.dept, '當天加勞保、就保'].filter(Boolean).join('・'), open:h.id});
   }
   if (R.meta) for (const r of extItems('x_booked', false)) if (inM(r.ivD)) ev.push({k:'iv', date:r.ivD, time:r.ivT || '', title:`面試 ${r.name}`, sub:[r.job, r.formFill === '已填寫' ? '人事表已填' : '人事表未填'].filter(Boolean).join('・'), go:'x_booked'});
+  const y = +ym.slice(0, 4), m = +ym.slice(5, 7), last = new Date(y, m, 0).getDate(), ck = rtCheckMap();
+  const st = (id, date) => { const c = ck.get(id); return c && rtInPeriod(c, date) ? {rt:id, done:!!c.st} : {}; };   // 這一期的例行工作：點了到例行工作那一項、打勾了標「已完成」
   if (M.meta) {
-    const y = +ym.slice(0, 4), m = +ym.slice(5, 7), last = new Date(y, m, 0).getDate();
     for (const i of M.items) {
       for (const d of i.dues) {
         if (d.type === 'mday' && i.sec === 'routine' && mnDay(i)) continue;   // 有最後完成日的例行工作，下面另外放
-        const x = dueInMonth(d, ym); if (x) ev.push({k:'due', date:x, time:'', title:d.label || i.title, sub:`${i.title}・提前 ${d.lead} 天提醒`, mn:i.id});
+        const x = dueInMonth(d, ym); if (x) ev.push({k:'due', date:x, time:'', title:d.label || i.title, sub:`${i.title}・提前 ${d.lead} 天提醒`, mn:i.id, ...st(i.id, x)});
       }
       if (i.sec === 'routine' && i.kind === 'weekly' && i.weekday >= 0)
-        for (let dd = 1; dd <= last; dd++) if (new Date(y, m - 1, dd).getDay() === i.weekday) ev.push({k:'wk', date:`${ym}-${pad(dd)}`, time:'', title:i.title, sub:`每週${WD7[i.weekday]}${i.owner ? '・' + i.owner : ''}`, mn:i.id});
+        for (let dd = 1; dd <= last; dd++) if (new Date(y, m - 1, dd).getDay() === i.weekday) { const x = `${ym}-${pad(dd)}`; ev.push({k:'wk', date:x, time:'', title:i.title, sub:`每週${WD7[i.weekday]}${i.owner ? '・' + i.owner : ''}`, mn:i.id, ...st(i.id, x)}); }
     }
   }
-  for (const x of rtWithDay()) { const d = rtDueIn(x, ym); if (d) ev.push({k:'wk', date:d, time:'', title:x.title, sub:`例行工作・最後完成日${x.note ? '・' + x.note : ''}`, ...(x.mn ? {mn:x.mn} : {go2:'routine'})}); }
+  for (const x of rtWithDay()) { const d = rtDueIn(x, ym); if (d) ev.push({k:'wk', date:d, time:'', title:x.title, sub:`例行工作・最後完成日${x.note ? '・' + x.note : ''}`, ...(x.mn ? {mn:x.mn} : {go2:'routine'}), ...st(x.mn || x.id, d)}); }
+  for (const x of nfList()) {   // LINE 定時通知（每天的不排，太多）
+    if (!x.on) continue;
+    const add = d => ev.push({k:'nf', date:d, time:x.time, title:x.title, sub:`LINE 定時通知・${NF.st ? '發到' + nfTargetName(x.to) : nfWhen(x)}`, go2:'routine', focus:'nf'});
+    if (x.cyc === 'monthly') add(mdayOf({day:x.dd}, y, m));
+    else if (x.cyc === 'weekly') { for (let dd = 1; dd <= last; dd++) if (new Date(y, m - 1, dd).getDay() === x.wd) add(`${ym}-${pad(dd)}`); }
+    else if (x.cyc === 'once' && x.date.startsWith(ym)) add(x.date);
+  }
   for (const x of calOwnList()) if (x.date.startsWith(ym)) ev.push({k:'own', date:x.date, time:x.time, title:x.title, sub:[x.createdBy && `${x.createdBy} 新增`, x.updatedBy && x.updatedBy !== x.createdBy && `${x.updatedBy} 修改`].filter(Boolean).join('・'), note:x.note, ev:x.id});
   const hol = obj(ST.get('sched', ym + '|_m')).hol;
   if (Array.isArray(hol)) for (const d of hol) { const x = `${ym}-${pad(parseInt(d, 10))}`; if (realDate(x)) ev.push({k:'hol', date:x, time:'', title:'國定假日', sub:'班表「每月設定」填的國定假日'}); }
@@ -2687,8 +2737,9 @@ function calOwnList(){
       createdAt:r.createdAt || 0, createdBy:typeof r.createdBy === 'string' ? r.createdBy : '', updatedBy:typeof r.updatedBy === 'string' ? r.updatedBy : ''}));
 }
 function calRowHTML(e){
-  const attr = e.ev ? (canEdit() ? `data-cal-edit="${esc(e.ev)}" aria-label="修改事項：${esc(e.title)}"` : '') : e.open && S.hires.has(e.open) ? `data-open="${esc(e.open)}"` : e.mn ? `data-mn-go="${esc(e.mn)}"` : e.go ? `data-go="recruit" data-tab="${e.go}"` : e.go2 ? `data-go="${e.go2}"` : '';
-  const inner = `<span class="cal-mark k-${e.k}" aria-hidden="true"></span><span class="ov-who"><span class="ov-name">${esc(e.title)}</span>${e.sub ? `<span class="ov-sub">${esc(e.sub)}</span>` : ''}${e.note ? `<span class="cal-note">${lineHTML(e.note)}</span>` : ''}</span>${chip(e.time || CAL_LABEL[e.k])}`;
+  const attr = e.ev ? (canEdit() ? `data-cal-edit="${esc(e.ev)}" aria-label="修改事項：${esc(e.title)}"` : '') : e.open && S.hires.has(e.open) ? `data-open="${esc(e.open)}"`
+    : e.rt ? `data-go="routine" data-focus="rt:${esc(e.rt)}"` : e.mn ? `data-mn-go="${esc(e.mn)}"` : e.go ? `data-go="recruit" data-tab="${e.go}"` : e.go2 ? `data-go="${e.go2}"${e.focus ? ` data-focus="${e.focus}"` : ''}` : '';
+  const inner = `<span class="cal-mark k-${e.k}" aria-hidden="true"></span><span class="ov-who"><span class="ov-name">${esc(e.title)}</span>${e.sub ? `<span class="ov-sub">${esc(e.sub)}</span>` : ''}${e.note ? `<span class="cal-note">${lineHTML(e.note)}</span>` : ''}</span>${e.done ? chip('已完成', 'ok') : chip(e.time || CAL_LABEL[e.k])}`;
   return `<li>${attr ? `<button class="ov-row" type="button" ${attr}>${inner}</button>` : `<div class="ov-row cal-static">${inner}</div>`}</li>`;
 }
 /** 新增／修改事項的表單（放在右邊當天清單的位置） */
@@ -2760,7 +2811,7 @@ function renderCal(){
   for (let dd = 1; dd <= last; dd++) {
     const date = `${ym}-${pad(dd)}`, list = by.get(date) || [], wd = (first + dd - 1) % 7, isHol = list.some(e => e.k === 'hol');
     const shown = list.filter(e => e.k !== 'hol');
-    const evs = shown.slice(0, 3).map(e => `<span class="cal-ev k-${e.k}" title="${esc(e.title)}">${e.time ? `<b>${esc(e.time)}</b> ` : ''}${esc(e.title)}</span>`).join('') + (shown.length > 3 ? `<span class="cal-more">還有 ${shown.length - 3} 件</span>` : '');
+    const evs = shown.slice(0, 3).map(e => `<span class="cal-ev k-${e.k}${e.done ? ' done' : ''}" title="${esc(e.title)}${e.done ? '（已完成）' : ''}">${e.done ? '✓ ' : ''}${e.time ? `<b>${esc(e.time)}</b> ` : ''}${esc(e.title)}</span>`).join('') + (shown.length > 3 ? `<span class="cal-more">還有 ${shown.length - 3} 件</span>` : '');
     const dots = shown.slice(0, 4).map(e => `<i class="k-${e.k}"></i>`).join('');
     cells.push(`<button type="button" class="cal-cell${date === t ? ' today' : ''}${date === S.calSel ? ' sel' : ''}${isHol || wd === 0 || wd === 6 ? ' off' : ''}${isHol ? ' hol' : ''}" data-cal-day="${date}" aria-pressed="${date === S.calSel}" aria-label="${m} 月 ${dd} 日（${WD7[wd]}）${date === t ? '，今天' : ''}${list.length ? `，${list.length} 件事` : ''}"><span class="cal-n">${dd}</span>${isHol ? '<span class="cal-hol">國定假日</span>' : ''}<span class="cal-evs">${evs}</span><span class="cal-dots" aria-hidden="true">${dots}</span></button>`);
   }
@@ -2779,7 +2830,7 @@ function renderCal(){
       <div class="cal-grid"><div class="cal-wd" aria-hidden="true">${[...WD7].map((w, i) => `<span${i === 0 || i === 6 ? ' class="off"' : ''}>${w}</span>`).join('')}</div><div class="cal-days">${cells.join('')}</div></div>
       <section class="ov-card cal-agenda" id="cal-agenda" aria-labelledby="cal-ag-h" aria-live="polite"><header class="ov-h"><h2 id="cal-ag-h">${agH}</h2><span class="muted">${!S.calEdit && sel.length ? `${sel.length} 件` : ''}</span></header>${agenda}</section>
     </div>
-    <p class="foot-note">「自訂事項」是在這裡新增的，大家都看得到${canEdit() ? '，點清單裡的事項可以修改或刪除' : '（有人事資料編輯權限的人可以新增、修改）'}；面試、報到來自看板上的人和「已約面試」；工作手冊的事項來自「HR工作清冊」寫的到期日和週期（點了會打開那一項，提醒會提前出現在總覽和工作手冊）；國定假日來自班表的「每月設定」。${M.meta ? '' : '工作清冊還沒連結，所以看不到工作手冊的事項。'}</p>`;
+    <p class="foot-note">「自訂事項」是在這裡新增的，大家都看得到${canEdit() ? '，點清單裡的事項可以修改或刪除' : '（有人事資料編輯權限的人可以新增、修改）'}；面試、報到來自看板上的人和「已約面試」；工作手冊、例行工作的事項來自${M.local ? '「工作手冊」的週期和最後完成日' : '「HR工作清冊」寫的到期日和週期'}（點了會打開那一項；這一期的例行工作打勾後標「已完成」，提醒會提前出現在總覽和工作手冊）；LINE 通知是「例行工作 → LINE 定時通知」設定的發送時間；國定假日來自班表的「每月設定」。${M.meta ? '' : '工作清冊還沒連結，所以看不到工作手冊的事項。'}</p>`;
   if (focusSel) { const f = root.querySelector(focusSel); if (f) { f.focus(); if (caret) try { f.setSelectionRange(caret[0], caret[1]); } catch {} } }
 }
 function toggleCheck(freq, itemId, on){
@@ -3726,8 +3777,8 @@ function setView(v){
   S.view = VIEWS.includes(v) && (v !== 'users' || isAdmin()) ? v : 'overview';
   if (S.view !== 'recruit' && S.batch) { S.batch = false; S.sel.clear(); S.batchConfirm = false; }
   if (location.hash.slice(1) !== S.view) { try { history.replaceState(null, '', '#' + S.view); } catch {} }
+  window.scrollTo(0, 0);   // 先捲到最上面再畫：要跳到某一項（工作手冊、例行工作）時才不會被捲回去
   render();
-  window.scrollTo(0, 0);
   if (['recruit','pipeline','overview','routine','manual','cal'].includes(S.view)) formSync();
 }
 
@@ -3792,7 +3843,7 @@ $('#overview-view').addEventListener('click', e => {
   if (mg) { S.mnFocus = mg.dataset.mnGo; S.mnOpen.add(S.mnFocus); setView('manual'); return; }
   if (e.target.closest('[data-slots]')) { openSlots(); return; }
   const g = e.target.closest('[data-go]');
-  if (g) { const tb = g.dataset.tab; if (tb && BOARD_OF[tb]) S.tabs[BOARD_OF[tb]] = tb; setView(g.dataset.go); return; }
+  if (g) { const tb = g.dataset.tab; if (tb && BOARD_OF[tb]) S.tabs[BOARD_OF[tb]] = tb; S.rtFocus = g.dataset.focus || ''; setView(g.dataset.go); return; }
   const o = e.target.closest('[data-open]');
   if (o && S.hires.has(o.dataset.open)) openDrawer(o.dataset.open, S.hires.get(o.dataset.open).stage === 'interview' ? 'comment' : null);
 });
@@ -3821,7 +3872,7 @@ $('#cal-view').addEventListener('click', e => {
   const mg = e.target.closest('[data-mn-go]');
   if (mg) { S.mnFocus = mg.dataset.mnGo; S.mnOpen.add(S.mnFocus); setView('manual'); return; }
   const g = e.target.closest('[data-go]');
-  if (g) { const tb = g.dataset.tab; if (tb && BOARD_OF[tb]) S.tabs[BOARD_OF[tb]] = tb; setView(g.dataset.go); return; }
+  if (g) { const tb = g.dataset.tab; if (tb && BOARD_OF[tb]) S.tabs[BOARD_OF[tb]] = tb; S.rtFocus = g.dataset.focus || ''; setView(g.dataset.go); return; }
   const o = e.target.closest('[data-open]');
   if (o && S.hires.has(o.dataset.open)) openDrawer(o.dataset.open, S.hires.get(o.dataset.open).stage === 'interview' ? 'comment' : null);
 });
@@ -4156,6 +4207,10 @@ $('#manual-view').addEventListener('click', e => {
   else if (act === 'del') lkDelete();
 });
 $('#manual-view').addEventListener('click', e => {
+  const rt = e.target.closest('[data-mn-rt]');   // 到例行工作打勾
+  if (rt) { S.rtFocus = 'rt:' + rt.dataset.mnRt; setView('routine'); return; }
+  const nb = e.target.closest('[data-mn-nf]');   // 設 LINE 提醒：到例行工作的 LINE 定時通知，帶入這一項
+  if (nb && canRoutine()) { setView('routine'); nfStart(''); nfFromManual(nb.dataset.mnNf); renderRoutine(); const el = $('#nff-title'); if (el) { el.focus(); el.closest('.nf-card').scrollIntoView({block:'start'}); } return; }
   const b = e.target.closest('[data-mn-act]');
   if (!b) return;
   const act = b.dataset.mnAct;
