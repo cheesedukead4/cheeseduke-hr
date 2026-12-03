@@ -419,7 +419,7 @@ function renderStaff(){
   const ap = cfg().staffAp, busy = B.apSt && B.apSt.st === 'busy';
   const imp = c ? `<div class="sc-imp">
       <div class="sc-row"><button type="button" class="btn primary" data-sc="ap-staff"${busy ? ' disabled' : ''}>${busy ? '讀取中…' : '從 Apollo 讀員工名單'}</button>${ap && ap.at ? `<span class="sc-sub">上次從 Apollo 更新：${when(ap.at)} ${esc(ap.by || '')}</span>` : ''}<span class="sp"></span><button type="button" class="btn" data-sc="add-staff">手動新增一位</button></div>
-      ${hint('sc-staff-ap', '只讀 Apollo；讀完先列出差異，按「匯入」才會改看板。', '小幫手到這台電腦已經登入的 Apollo 讀員工清單，不會改 Apollo。讀完先列出要新增、更新、標成離職的人，新增的人可以取消勾選，按「匯入」才會改看板。用員工編號對應：已經有的人更新部門、職稱、身分、在職；新進的人加入；Apollo 已離職、看板也沒有的人不會加進來。只存員工編號、姓名、部門、職稱、身分、在職，身分證、生日等不會存。要用裝了 104 小幫手（1.8.0 以上）的 Chrome。')}
+      ${hint('sc-staff-ap', '只讀 Apollo；讀完先列出差異，按「匯入」才會改看板。', '小幫手到這台電腦已經登入的 Apollo 讀員工清單，不會改 Apollo。讀完先列出要新增、更新、標成離職的人，新增的人可以取消勾選，按「匯入」才會改看板。用員工編號對應：已經有的人更新姓名、部門、在職（今年在 Apollo 離職的人會標成離職）；新進的人加入；已經離職、看板也沒有的人不會加進來。Apollo 這份名單沒有職稱、身分，看板原本填的不會被改掉，新進的人要自己補身分。只存員工編號、姓名、部門、在職，身分證、生日等不會存。要用裝了 104 小幫手（1.8.0 以上）的 Chrome。')}
       ${apStaffHTML()}
       <details class="sc-stpd"${B.stPaste || (B.imp && B.imp.src !== 'apollo') ? ' open' : ''}><summary>小幫手不能用時：從 Apollo 匯出 Excel 貼上</summary>
         <p class="sc-sub">從 Apollo 匯出員工清單（Excel），<b>整張表連標題列一起複製</b>貼到下面（或選 CSV 檔）。會找「員工編號、姓名、部門、職稱、員工類別、離職日」這幾欄，其他欄位（身分證、生日等）不會存。</p>
@@ -527,13 +527,13 @@ function impPreview(){
     ? `從 Apollo 讀到 <b>${B.imp.rows.length}</b> 位${B.imp.nOff ? `（在職 ${B.imp.rows.length - B.imp.nOff}、已離職 ${B.imp.nOff}）` : ''}：新增 <b>${p.add.length}</b>、更新 <b>${p.upd.length}</b>、沒變 ${p.same}${gone}。${B.imp.truncated ? '<br><b>Apollo 的人太多，小幫手只讀到一部分</b>：這次不會把其他人標成離職。' : ''}`
     : `讀到 <b>${B.imp.rows.length}</b> 位：新增 <b>${p.add.length}</b>、更新 <b>${p.upd.length}</b>、沒變 ${p.same}${gone}。對到的欄位：${Object.entries(B.imp.head).map(([f, h]) => `${L[f]}←「${esc(h)}」`).join('、')}${B.imp.head.no ? '' : '<br><b>沒有員工編號欄</b>：之後匯出給 Apollo 需要員工編號，建議從 Apollo 匯出含員工編號的清單。'}`;
   const sk = B.impSkip;
-  const adds = p.add.length ? `<fieldset class="sc-adds"><legend>新增 ${p.add.length} 位（取消勾選的人不會加入）</legend><div class="sc-addl">${p.add.map(r => { const k = impKey(r); return `<label class="sc-on"><input type="checkbox" data-addk="${esc(k)}"${sk.has(k) ? '' : ' checked'}>${esc(r.name)}${r.dept ? `<span class="sc-sub">${esc(r.dept)}</span>` : ''}</label>`; }).join('')}</div></fieldset>` : '';
+  const adds = p.add.length ? `<fieldset class="sc-adds"><legend>新增 ${p.add.length} 位（取消勾選的人不會加入）</legend><div class="sc-addl">${p.add.map(r => { const k = impKey(r); return `<label class="sc-on"><input type="checkbox" data-addk="${esc(k)}"${sk.has(k) ? '' : ' checked'}>${esc(r.name)}${r.dept ? `<span class="sc-sub">${esc(r.dept)}</span>` : ''}</label>`; }).join('')}</div>${ap && B.imp.noKind ? '<p class="sc-sub">Apollo 沒有給職稱、身分：匯入後到下面表格補上；兼職、工讀要改「身分」，不然會當正職比對應排時數。</p>' : ''}</fieldset>` : '';
   const chg = p.chg.length ? `<details class="sc-chgd"${p.chg.length <= 8 ? ' open' : ''}><summary>更新 ${p.chg.length} 位：改了什麼</summary><ul class="sc-chg">${p.chg.slice(0, 300).map(x => `<li><b>${esc(x.name)}</b>：${esc(x.d.join('、'))}</li>`).join('')}</ul></details>` : '';
   const offLb = ap ? (B.imp.activeOnly ? `Apollo 在職名單裡沒有的 ${p.off.length} 位標成離職` : `Apollo 裡找不到員工編號的 ${p.off.length} 位在職員工標成離職`) : `名單裡沒有的 ${p.off.length} 位在職員工標成離職`;
   return `<div class="sc-prev" role="status">
     <p>${head}</p>
     ${adds}${chg}
-    ${p.off.length ? `<label class="sc-on"><input type="checkbox" id="sc-imp-off">${offLb}（${p.off.slice(0, 6).map(s => esc(s.name)).join('、')}${p.off.length > 6 ? '…' : ''}）</label>` : ''}
+    ${p.off.length ? `<label class="sc-on"><input type="checkbox" id="sc-imp-off">${offLb}（${p.off.slice(0, 6).map(s => esc(s.name)).join('、')}${p.off.length > 6 ? '…' : ''}）</label>${ap && !B.imp.activeOnly ? '<p class="sc-sub">這些人多半是今年以前就離職，或看板的員工編號跟 Apollo 不一樣；編號不一樣的話，改下面表格的員工編號就好，不要勾。</p>' : ''}` : ''}
     <div class="sc-row"><button type="button" class="btn primary" data-sc="import"${p.add.length + p.upd.length || p.off.length ? '' : ' disabled'}>匯入</button><button type="button" class="btn" data-sc="imp-cancel">取消</button></div></div>`;
 }
 /* ---------- 員工名單從 Apollo 讀（小幫手 1.8.0 起）----------
@@ -555,7 +555,7 @@ function staffFromApollo(r){
   }
   const rows = [...by.values(), ...rest];
   if (!rows.length) return {err:'Apollo 沒有回任何員工（可能是帳號看不到員工資料），看板沒有改。'};
-  return {rows, src:'apollo', at:Date.now(), nOff:rows.filter(x => !x.on).length, truncated:!!r.truncated, activeOnly:!!r.activeOnly};
+  return {rows, src:'apollo', at:Date.now(), nOff:rows.filter(x => !x.on).length, truncated:!!r.truncated, activeOnly:!!r.activeOnly, noKind:rows.every(x => !x.kind)};
 }
 function apStaffHTML(){
   const a = B.apSt; if (!a) return '';
