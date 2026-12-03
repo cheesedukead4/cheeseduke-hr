@@ -39,6 +39,8 @@ const linkOf = t => new URL('sched.html#t=' + t, location.href.replace(/#.*$/, '
 /* ---------- 資料 ---------- */
 const byOrder = (a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.name).localeCompare(String(b.name), 'zh-Hant');
 const staffAll = () => ST.list('staff').filter(s => s && s.id && s.name).sort(byOrder);
+/** 依員工編號排（數字照大小：A0102 在 A0110 前面）；沒有編號的放最後、照姓名 */
+const byNo = (a, b) => (a.no ? 0 : 1) - (b.no ? 0 : 1) || String(a.no || '').localeCompare(String(b.no || ''), 'en', {numeric:true}) || String(a.name).localeCompare(String(b.name), 'zh-Hant');
 const deptRecs = () => ST.list('depts').filter(d => d && d.id && d.id !== '_cfg' && d.name);
 const cfg = () => ST.get('depts', '_cfg') || {};
 const anchor = () => SC.isDate(cfg().anchor) ? cfg().anchor : SC.DEFAULT_ANCHOR;
@@ -414,7 +416,7 @@ function renderStaff(){
   const el = document.getElementById('sc-staff'), all = staffAll(), on = all.filter(s => s.on !== false).length, c = can();
   const need = all.filter(s => needSched(s) && !skipSet().has(s.dept)).length;
   el.querySelector('.sc-sum').textContent = `員工名單（在職 ${on} 人，要排班 ${need} 人${all.length > on ? `，離職 ${all.length - on} 人` : ''}）`;
-  const q = B.q.toLowerCase(), list = all.filter(s => !q || [s.no, s.name, s.dept, s.title, s.kind].some(x => String(x || '').toLowerCase().includes(q)));
+  const q = B.q.toLowerCase(), list = all.filter(s => !q || [s.no, s.name, s.dept, s.title, s.kind].some(x => String(x || '').toLowerCase().includes(q))).sort(byNo);
   const depts = [...new Set(all.map(s => s.dept).filter(Boolean))];
   const ap = cfg().staffAp, busy = B.apSt && B.apSt.st === 'busy';
   const imp = c ? `<div class="sc-imp">
@@ -512,10 +514,11 @@ function impPlan(){
     if (!s) { if (r.on === false) plan.gone++; else plan.add.push(r); continue; }   // 已經離職、看板也沒有的人不加
     const next = Object.assign({}, s, {no:r.no || s.no || '', name:r.name, dept:r.dept || s.dept || '', title:r.title || s.title || '', kind:r.kind || s.kind || '', on:r.on});
     const d = staffDiff(s, next);
-    if (d.length) { plan.upd.push(next); plan.chg.push({name:next.name, d}); } else plan.same++;
+    if (d.length) { plan.upd.push(next); plan.chg.push({no:next.no, name:next.name, d}); } else plan.same++;
   }
   const nos = new Set(B.imp.rows.map(r => r.no).filter(Boolean));
   if (nos.size && !B.imp.truncated) plan.off = all.filter(s => s.on !== false && s.no && !nos.has(s.no));   // 只讀到一部分時不提「標成離職」
+  plan.add.sort(byNo); plan.chg.sort(byNo); plan.off.sort(byNo);   // 預覽依員工編號排
   return plan;
 }
 function impPreview(){
