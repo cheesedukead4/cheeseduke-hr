@@ -2260,7 +2260,7 @@ function apText(){
     if (s.fm.total) {
       L.push(`Apollo 還有 ${s.fm.total} 張表單沒簽完${s.fm.byKind.length ? '：' + s.fm.byKind.map(([k, n]) => `${k} ${n} 張`).join('、') : ''}。`);
       if (s.fm.byApprover.length) L.push(`目前在：${s.fm.byApprover.slice(0, 8).map(([k, n]) => `${k} ${n} 張`).join('、')}${s.fm.byApprover.length > 8 ? '…' : ''}。`);
-      if (s.fm.oldest) L.push(`最早一張是 ${md(s.fm.oldest)} 的。`);
+      if (s.fm.oldest) L.push(`最早一張是 ${md(s.fm.oldest)} 送出的。`);
     } else L.push('Apollo 目前沒有還沒簽完的表單。');
   }
   L.push(s.an.n ? `本月（${md(s.from)}～${md(s.to)}）還沒補單的出缺勤異常：${s.an.n} 筆、${s.an.people} 人。` : `本月（${md(s.from)}～${md(s.to)}）沒有還沒補單的出缺勤異常。`);
@@ -2292,7 +2292,7 @@ function apHTML(){
       ${s.an.depts.length ? `<div class="ap-row"><span class="muted">異常</span><span class="chips">${chips(s.an.depts, 'warn')}</span></div>` : ''}
       ${s.fm && s.fm.byKind.length ? `<div class="ap-row"><span class="muted">表單</span><span class="chips">${chips(s.fm.byKind)}</span></div>` : ''}
       ${s.fm && s.fm.byApprover.length ? `<div class="ap-row"><span class="muted">在誰那裡</span><span class="chips">${chips(s.fm.byApprover)}</span></div>` : ''}
-      ${s.fm && s.fm.oldest ? `<p class="muted">最早一張還沒簽完的是 ${esc(md(s.fm.oldest))} 的${s.fm.truncated ? '（表單太多，小幫手只讀了一部分）' : ''}。</p>` : ''}
+      ${s.fm && s.fm.oldest ? `<p class="muted">最早一張還沒簽完的是 ${esc(md(s.fm.oldest))} 送出的${s.fm.truncated ? '（表單太多，小幫手只讀了一部分）' : ''}。</p>` : ''}
       ${s.fmNote ? `<p class="muted">${esc(s.fmNote)}</p>` : ''}
       ${AN.res && s.an.n ? '<button class="ov-more" type="button" data-go="routine">看異常明細、發給主管群組 →</button>' : ''}`;
   const send = s ? `<div class="an-send">
