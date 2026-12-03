@@ -1065,6 +1065,7 @@ function exportMatrix(){   // 跟原本的 Excel 班表一樣一個人好幾列�
 window.HRSched = {
   init: ctx => { B.ctx = ctx || {}; },
   render,
+  xlsx: xlsxBlob, saveBlob,   // 例行工作頁「出缺勤異常」的 Excel 也用這個
   badge: () => { try { return deptNames().filter(n => { const st = statusRec(B.month, deptRec(n)); return st && st.st === 'sent' && !st.lock; }).length; } catch { return 0; } },
   _test: {parseStaff, parseCSV}
 };

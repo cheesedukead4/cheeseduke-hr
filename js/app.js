@@ -2097,8 +2097,10 @@ function rtColHTML(f){
   </section>`;
 }
 /* ---------- 出缺勤異常（例行工作頁；人資按一下：小幫手在已登入的 Apollo 讀異常紀錄 → 依部門列出 → 確認後發到 LINE 主管群組） ---------- */
-// 看板 ↔ 小幫手（104小幫手擴充功能 apolloBridge.js，1.6.0 起）：{ cdApollo:1, id, t:'anomaly', from, to } → { cdApolloExt:1, id, t:'result', r: { ok, rows:[{ no, name, dept, date, kind, detail }], total } }
-const AN = {from:'', to:'', busy:false, prog:'', res:null, err:'', steps:[], text:'', target:'', sent:''};
+// 看板 ↔ 小幫手（104小幫手擴充功能 apolloBridge.js，1.6.0 起）：{ cdApollo:1, id, t:'anomaly', from, to, noForm } → { cdApolloExt:1, id, t:'result', r }
+//   r 成功＝{ ok, rows:[{ no, name, dept, date, kind, detail, reason（Apollo 原文）, forms:[已申請表單] }], total, people, truncated }；
+//   失敗＝{ ok:false, need, message, steps }。Apollo 用「打卡紀錄維護 → 異常紀錄」（mCheckinRecords/excpetion，區間最多 180 天；noForm＝只要沒有申請表單的）。
+const AN = {from:'', to:'', noForm:true, busy:false, prog:'', res:null, err:'', steps:[], text:'', target:'', sent:''};
 function apHelper(msg, ms){
   return new Promise((resolve, reject) => {
     const id = 'an' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -2117,6 +2119,7 @@ const anVer = v => String(v || '0').split('.').map(Number).reduce((a, n, i) => a
 async function anFetch(){
   if (AN.busy) return;
   if (!(isDate(AN.from) && isDate(AN.to) && AN.from <= AN.to)) { AN.err = '日期區間不對。'; AN.steps = []; renderRoutine(); return; }
+  if (dayDiff(AN.from, AN.to) > 179) { AN.err = 'Apollo 一次最多查 180 天，請把區間縮短。'; AN.steps = []; renderRoutine(); return; }
   AN.busy = true; AN.err = ''; AN.steps = []; AN.prog = '找小幫手…'; AN.res = null; AN.sent = ''; renderRoutine();
   try {
     let p;
@@ -2124,11 +2127,12 @@ async function anFetch(){
     catch { throw Object.assign(new Error('這個瀏覽器沒有 104 小幫手（或小幫手沒有開）。'), {steps:['用裝了 104 小幫手的 Chrome 打開看板再按一次。', '剛裝好或剛更新小幫手的話，先重新整理這個看板頁面。']}); }
     if (anVer(p.version) < anVer('1.6.0')) throw Object.assign(new Error(`小幫手是 ${p.version || '舊版'}，要 1.6.0 以上才能讀 Apollo 異常紀錄。`), {steps:['到 chrome://extensions 把小幫手換成新版（解壓縮覆蓋資料夾）再按「重新載入」，然後重新整理看板。']});
     AN.prog = '小幫手在 Apollo 讀異常紀錄…'; renderRoutine();
-    const r = await apHelper({t:'anomaly', from:AN.from, to:AN.to}, 180000).catch(() => { throw new Error('小幫手 3 分鐘沒有回應，請再按一次。'); });
+    const r = await apHelper({t:'anomaly', from:AN.from, to:AN.to, noForm:AN.noForm}, 180000).catch(() => { throw new Error('小幫手 3 分鐘沒有回應，請再按一次。'); });
     if (!r.ok) throw Object.assign(new Error(r.message || 'Apollo 沒有回應'), {steps:Array.isArray(r.steps) ? r.steps : []});
     const rows = (Array.isArray(r.rows) ? r.rows : []).filter(x => x && typeof x === 'object').slice(0, 1000).map(x => ({no:String(x.no || '').slice(0, 20), name:String(x.name || '').slice(0, 30), dept:String(x.dept || '（未分部門）').slice(0, 30),
-      date:isDate(x.date) ? x.date : '', kind:String(x.kind || '異常').slice(0, 30), detail:String(x.detail || '').slice(0, 80)}));
-    AN.res = {rows, total:Number(r.total) || rows.length, at:Date.now()};
+      date:isDate(x.date) ? x.date : '', kind:String(x.kind || '異常').slice(0, 30), detail:String(x.detail || '').slice(0, 80),
+      forms:(Array.isArray(x.forms) ? x.forms : []).map(f => String(f).slice(0, 30)).filter(Boolean).slice(0, 5)}));
+    AN.res = {rows, total:Number(r.total) || rows.length, people:Number(r.people) || new Set(rows.map(x => x.no || x.name)).size, truncated:!!r.truncated, noForm:AN.noForm, at:Date.now()};
     AN.text = anText();
   } catch (e) { AN.err = e.message; AN.steps = e.steps || []; }
   AN.busy = false; AN.prog = ''; renderRoutine();
@@ -2147,11 +2151,23 @@ function anText(){
   const head = `【出缺勤異常】${md(AN.from)}～${md(AN.to)}\n請各部門主管協助確認，需要補單的請提醒同仁補單：`;
   let out = head, n = 0, all = AN.res ? AN.res.rows.length : 0;
   for (const [dept, list] of anGroups()) {
-    const block = `\n\n▍${dept}（${list.length} 筆）\n` + list.map(x => `・${x.name} ${md(x.date)} ${x.kind}${x.detail ? `（${x.detail}）` : ''}`).join('\n');
-    if ((out + block).length > 4700) { out += `\n\n…還有 ${all - n} 筆，請到 Apollo「報表中心 → 出勤紀錄 → 異常紀錄」查看。`; break; }
+    const block = `\n\n▍${dept}（${list.length} 筆）\n` + list.map(x => `・${x.name} ${md(x.date)} ${x.kind}${x.detail ? `（${x.detail}）` : ''}${x.forms.length ? `［已申請：${x.forms.join('、')}］` : ''}`).join('\n');
+    if ((out + block).length > 4700) { out += `\n\n…還有 ${all - n} 筆，請看 Excel 明細或 Apollo「打卡紀錄維護 → 異常紀錄」。`; break; }
     out += block; n += list.length;
   }
-  return all ? out : `【出缺勤異常】${md(AN.from)}～${md(AN.to)}\n這段期間 Apollo 沒有出缺勤異常。`;
+  return all ? out : `【出缺勤異常】${md(AN.from)}～${md(AN.to)}\n這段期間 Apollo 沒有${AN.res && AN.res.noForm ? '還沒補單的' : ''}出缺勤異常。`;
+}
+/** 異常明細 Excel（依部門、姓名、日期排序；全部存成文字；最後一欄留給主管填） */
+const anFile = () => `出缺勤異常_${AN.from.replace(/-/g, '')}-${AN.to.replace(/-/g, '')}.xlsx`;
+async function anExcel(){
+  if (!AN.res || !AN.res.rows.length || !window.HRSched || !HRSched.xlsx) return;
+  const rows = [['部門', '員工編號', '姓名', '日期', '星期', '異常', '說明', '已申請表單', '主管回覆']];
+  for (const [dept, list] of anGroups()) for (const x of list) {
+    const d = x.date ? new Date(x.date + 'T00:00:00') : null;
+    rows.push([dept, x.no, x.name, x.date.replace(/-/g, '/'), d ? WD7[d.getDay()] : '', x.kind, x.detail, x.forms.join('、'), '']);
+  }
+  try { HRSched.saveBlob(anFile(), await HRSched.xlsx('出缺勤異常', rows, [14, 10, 10, 12, 6, 14, 28, 18, 24])); toast(`已下載 ${anFile()}`); }
+  catch { AN.err = 'Excel 做不出來（Excel 元件載入失敗），請確認網路後再按一次。'; AN.steps = []; renderRoutine(); }
 }
 async function anSend(){
   if (AN.busy || !AN.target || !AN.text.trim()) return;
@@ -2169,19 +2185,21 @@ function anHTML(){
   const tg = nfTargets();
   if (!AN.target || !tg.some(([k]) => k === AN.target)) AN.target = (tg.find(([k]) => k !== 'sched') || tg[0] || [''])[0];
   const groups = anGroups(), res = AN.res;
-  const list = res ? (res.rows.length ? groups.map(([dept, l]) => `<div class="an-dept"><h3>${esc(dept)}<span class="h-count">${l.length}</span></h3><ul>${l.map(x => `<li><b>${esc(x.name)}</b>${x.no ? `<span class="muted"> ${esc(x.no)}</span>` : ''} ${esc(md(x.date))} ${chip(x.kind, 'warn')}${x.detail ? ` <span class="muted">${esc(x.detail)}</span>` : ''}</li>`).join('')}</ul></div>`).join('') : '<p class="nf-ok">這段期間 Apollo 沒有出缺勤異常。</p>') : '';
+  const list = res ? (res.rows.length ? groups.map(([dept, l]) => `<div class="an-dept"><h3>${esc(dept)}<span class="h-count">${l.length}</span></h3><ul>${l.map(x => `<li><b>${esc(x.name)}</b>${x.no ? `<span class="muted"> ${esc(x.no)}</span>` : ''} ${esc(md(x.date))} ${chip(x.kind, 'warn')}${x.detail ? ` <span class="muted">${esc(x.detail)}</span>` : ''}${x.forms.length ? ` ${chip('已申請：' + x.forms.join('、'), 'ok')}` : ''}</li>`).join('')}</ul></div>`).join('') : `<p class="nf-ok">這段期間 Apollo 沒有${res.noForm ? '還沒補單的' : ''}出缺勤異常。</p>`) : '';
   const send = res ? `<div class="an-send">
       <div class="f"><label for="an-target">發到哪個群組</label><select id="an-target">${tg.length ? tg.map(([k, n]) => `<option value="${esc(k)}"${AN.target === k ? ' selected' : ''}>${esc(n)}</option>`).join('') : '<option value="">還沒有群組</option>'}</select></div>
       <div class="f"><label for="an-text">要發的內容（可以改）</label><textarea id="an-text" rows="8" maxlength="4900">${esc(AN.text)}</textarea></div>
-      <div class="cal-fa"><button class="btn sm primary" type="button" data-an="send"${AN.busy || !tg.length ? ' disabled' : ''}>發給主管群組</button>${AN.sent ? `<span class="nf-ok" role="status">${esc(AN.sent)}</span>` : ''}</div>
+      <div class="cal-fa"><button class="btn sm primary" type="button" data-an="send"${AN.busy || !tg.length ? ' disabled' : ''}>發給主管群組</button>${res.rows.length ? '<button class="btn sm" type="button" data-an="xlsx">下載 Excel</button>' : ''}${AN.sent ? `<span class="nf-ok" role="status">${esc(AN.sent)}</span>` : ''}</div>
+      ${res.rows.length ? '<p class="muted">LINE 機器人不能傳檔案：要給主管 Excel 明細的話，按「下載 Excel」再自己傳到群組。</p>' : ''}
       ${tg.some(([k]) => k !== 'sched') ? '' : '<p class="muted">還沒有主管群組：把 LINE 機器人加進主管群組，在下面「LINE 定時通知」按「＋ 加一個群組」綁定。</p>'}
     </div>` : '';
   return `<section class="ov-card an-card" aria-labelledby="an-h"><header class="ov-h"><h2 id="an-h">出缺勤異常（Apollo）</h2></header>
     <p class="muted">每月 29 號抓一次：按「從 Apollo 抓異常」，小幫手會在你已登入的 Apollo 讀異常紀錄（只讀），依部門列出；看過沒問題再發給主管群組。要用裝了 104 小幫手的 Chrome。</p>
     <div class="an-bar"><div class="f"><label for="an-from">從</label><input id="an-from" type="date" value="${esc(AN.from)}"></div><div class="f"><label for="an-to">到</label><input id="an-to" type="date" value="${esc(AN.to)}"></div>
+      <label class="nf-on an-nf"><input type="checkbox" id="an-noform"${AN.noForm ? ' checked' : ''}> 只列還沒補單的（Apollo 沒有申請表單）</label>
       <button class="btn primary" type="button" data-an="fetch"${AN.busy ? ' disabled' : ''}>從 Apollo 抓異常</button>${AN.busy && AN.prog ? `<span class="muted" role="status">${esc(AN.prog)}</span>` : ''}</div>
     ${AN.err ? `<div class="cal-err" role="alert"><p>${esc(AN.err)}</p>${AN.steps.length ? `<ol>${AN.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}</div>` : ''}
-    ${res ? `<p class="muted">${esc(md(AN.from))}～${esc(md(AN.to))} 共 ${res.rows.length} 筆異常${res.total > res.rows.length ? `（Apollo 有 ${res.total} 筆，只列前 ${res.rows.length} 筆）` : ''}。</p>` : ''}
+    ${res ? `<p class="muted">${esc(md(AN.from))}～${esc(md(AN.to))} ${res.noForm ? '還沒補單的' : ''}異常共 ${res.rows.length} 筆、${res.people} 人${res.truncated || res.total > res.rows.length ? `（Apollo 有 ${res.total} 筆，只列前 ${res.rows.length} 筆）` : ''}。</p>` : ''}
     ${list}${send}</section>`;
 }
 /* ---------- LINE 定時通知（例行工作頁最下面；資料類別 notify，雲端後端每 15 分鐘看一次、時間到就在群組發） ---------- */
@@ -3747,6 +3765,7 @@ rv.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'an-text') { AN.text = t.value; return; }
   if (t.id === 'an-from' || t.id === 'an-to') { AN[t.id.slice(3)] = t.value; return; }
+  if (t.id === 'an-noform') { AN.noForm = t.checked; return; }
   nfField(t);
 });
 rv.addEventListener('change', e => {
@@ -3763,7 +3782,7 @@ rv.addEventListener('change', e => {
 rv.addEventListener('keydown', e => { if (e.key === 'Escape' && NF.edit && e.target.closest('#nf-form')) { e.preventDefault(); nfStop(); } });
 rv.addEventListener('click', e => {
   const an = e.target.closest('[data-an]');
-  if (an) { if (an.dataset.an === 'fetch') anFetch(); else if (an.dataset.an === 'send') anSend(); return; }
+  if (an) { if (an.dataset.an === 'fetch') anFetch(); else if (an.dataset.an === 'send') anSend(); else if (an.dataset.an === 'xlsx') anExcel(); return; }
   const b = e.target.closest('[data-nf]');
   if (!b || b.matches('input')) return;
   const act = b.dataset.nf;
