@@ -23,6 +23,7 @@
  *              週期性和到期提醒由 js/manual-parse.js 依文字算；2026-12-01 起改成固定欄位：cyc 週期、wd 星期幾、dd 幾號、mos 哪幾個月、
  *              due 日期（不定期／專案），有 cyc 就照欄位，舊資料沒有 cyc 才看週期性文字）{ id, sec, kind: daily|weekly|monthly|yearly|adhoc|project, weekday, day, months, title, owner, parts:[說明、程序、參考…], dues:[到期提醒] }
  *             例行工作清單＝清冊項目（rtItems 的 sheet: true）＋ routines；「工作手冊」頁（#manual）列出全部；總覽提醒 dues。
+ *   links     { id, title, url（https）, note, order, createdAt, createdBy, updatedAt, updatedBy }（工作手冊頁的「常用連結」；有「例行工作設定」權限才能新增、修改、刪除）
  *   events    { id, date, time, title, note, createdAt, createdBy, updatedAt, updatedBy }（行事曆上自己新增的事項；要有人事資料編輯權限才能新增、修改、刪除）
  *   recruit   （只能讀，雲端後端寫）{ id, src: screen 篩選名單 | invite 面試邀約 | result 面試結果追蹤 | meta, name, job, ... }
  *             對到看板上的人：result 用「資料表連結」的文件 id（= hires 的 doc-文件id），其他用姓名＋日期相近（extFor）。
@@ -168,6 +169,7 @@ const S = {
   rtEdit:{}, rtConfirm:null, imp:null,
   batch:false, sel:new Set(), batchConfirm:false, batchDate:'', jobs:[],
   mnQ:'', mnOpen:new Set(), mnFocus:'', rtMn:new Set(), mnEdit:null, mnErr:'',   // 工作手冊：正在新增／修改的項目（{id, d: 草稿}）
+  lkEdit:null, lkErr:'',   // 工作手冊「常用連結」：正在新增／修改的連結（{id, title, url, note}）
   calMonth:'', calSel:'', calOff:new Set(), calEdit:null, calErr:'',   // 行事曆：顯示的月份、選的日期、關掉的類別、正在新增／修改的事項
   outbox:[], tpl:[], cfg:{company:'起士公爵', place:'', contactName:'', contactPhone:'', replyDays:3},
   chat:{unread:0, total:0, items:[]}, chatAll:false
@@ -2210,11 +2212,73 @@ function mnDelete(){
   renderManual();
   toast(`已刪除：${old.title}`, () => { ST.save('manual', old); renderManual(); }, 10000);
 }
+/* ---------- 常用連結（工作手冊頁最上面；資料類別 links 存在雲端，網址不寫進網站檔案） ---------- */
+const canLinks = () => canRoutine();
+function linkList(){
+  return ST.list('links').filter(r => r && r.id != null && typeof r.url === 'string' && /^https:\/\/\S+$/.test(r.url) && typeof r.title === 'string' && r.title.trim())
+    .map(r => ({id:String(r.id), title:r.title.slice(0, 60), url:r.url.slice(0, 1000), note:typeof r.note === 'string' ? r.note.slice(0, 120) : '', order:Number(r.order) || 0}))
+    .sort((a, b) => a.order - b.order || (a.title < b.title ? -1 : 1));
+}
+function lkFormHTML(){
+  const d = S.lkEdit;
+  return `<form class="lk-form" id="lk-form" novalidate aria-label="${d.id ? '修改連結' : '新增連結'}">
+    <div class="f"><label for="lkf-title">名稱 *</label><input id="lkf-title" maxlength="60" value="${esc(d.title)}" placeholder="例：AI 履歷篩選"></div>
+    <div class="f wide"><label for="lkf-url">網址 *</label><input id="lkf-url" type="url" maxlength="1000" value="${esc(d.url)}" placeholder="https://"></div>
+    <div class="f wide"><label for="lkf-note">說明（可不填）</label><input id="lkf-note" maxlength="120" value="${esc(d.note)}" placeholder="做什麼用"></div>
+    ${S.lkErr ? `<p class="cal-err" role="alert">${esc(S.lkErr)}</p>` : ''}
+    <div class="cal-fa"><button class="btn sm primary" type="submit">${d.id ? '儲存' : '新增'}</button><button class="btn sm" type="button" data-lk="cancel">取消</button>${d.id ? '<span class="sp"></span><button class="btn sm danger" type="button" data-lk="del">刪除</button>' : ''}</div>
+  </form>`;
+}
+function linksHTML(){
+  const list = linkList(), can = canLinks(), e = S.lkEdit;
+  if (!S.loaded || (!list.length && !can)) return '';
+  const row = x => e && e.id === x.id ? `<li class="lk-edit">${lkFormHTML()}</li>`
+    : `<li class="lk-row"><a class="lk-a" href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a><span class="lk-note">${esc(x.note)}</span>${can ? `<button class="btn sm ghost" type="button" data-lk="edit" data-id="${esc(x.id)}" aria-label="修改連結：${esc(x.title)}">修改</button>` : ''}</li>`;
+  const items = list.map(row).join('') + (e && !e.id ? `<li class="lk-edit">${lkFormHTML()}</li>` : '');
+  return `<section class="ov-card lk-card" aria-labelledby="lk-h"><header class="ov-h"><h2 id="lk-h">常用連結</h2>${can ? `<button class="btn sm" type="button" data-lk="add"${e && !e.id ? ' disabled' : ''}>＋ 新增連結</button>` : ''}</header>
+    ${items ? `<ul class="lk-list">${items}</ul>` : '<p class="muted">還沒有連結。按「＋ 新增連結」加常用的網址（例如 AI 工具）。</p>'}</section>`;
+}
+function lkStart(id){
+  if (!canLinks()) return;
+  S.lkErr = '';
+  if (!id) S.lkEdit = {id:'', title:'', url:'', note:''};
+  else { const x = linkList().find(r => r.id === id); if (!x) return; S.lkEdit = {id:x.id, title:x.title, url:x.url, note:x.note}; }
+  renderManual();
+  const el = $('#lkf-title'); if (el) el.focus();
+}
+function lkStop(){ S.lkEdit = null; S.lkErr = ''; renderManual(); const b = $('#manual-view [data-lk="add"]'); if (b) b.focus(); }
+function lkSave(){
+  const d = S.lkEdit;
+  if (!d || !canLinks()) return;
+  const title = d.title.trim(), url = d.url.trim(), note = d.note.trim();
+  const fail = (msg, sel) => { S.lkErr = msg; renderManual(); const el = $(sel); if (el) el.focus(); };
+  if (!title) return fail('請填名稱。', '#lkf-title');
+  if (!/^https:\/\/\S+$/.test(url)) return fail('網址要以 https:// 開頭，中間不能有空白。', '#lkf-url');
+  const old = d.id ? ST.get('links', d.id) : null, now = Date.now(), list = linkList();
+  const rec = Object.assign({}, old || {id:rid('lk'), order:(list.length ? Math.max(...list.map(x => x.order)) : 0) + 1, createdAt:now, createdBy:myName()},
+    {title:title.slice(0, 60), url:url.slice(0, 1000), note:note.slice(0, 120), updatedAt:now, updatedBy:myName()});
+  ST.save('links', rec);
+  S.lkEdit = null; S.lkErr = '';
+  renderManual();
+  toast(old ? `已儲存：${rec.title}` : `已新增連結：${rec.title}`);
+}
+function lkDelete(){
+  const d = S.lkEdit;
+  if (!d || !d.id || !canLinks()) return;
+  const old = ST.get('links', d.id);
+  if (!old) { lkStop(); return; }
+  ST.remove('links', d.id);
+  S.lkEdit = null; S.lkErr = '';
+  renderManual();
+  toast(`已刪除連結：${old.title}`, () => { ST.save('links', old); renderManual(); }, 10000);
+}
 function renderManual(){
   const root = $('#manual-view');
-  if (!root.querySelector('#mn-q')) root.innerHTML = `<div class="mn-top"><input class="inp" type="search" id="mn-q" placeholder="搜尋工作項目、說明、程序、路徑" aria-label="搜尋工作手冊"><span class="muted" id="mn-src"></span><span class="sp"></span><span id="mn-addw"></span></div><div id="mn-body"></div>`;
+  if (!root.querySelector('#mn-q')) root.innerHTML = `<div class="mn-top"><input class="inp" type="search" id="mn-q" placeholder="搜尋工作項目、說明、程序、路徑" aria-label="搜尋工作手冊"><span class="muted" id="mn-src"></span><span class="sp"></span><span id="mn-addw"></span></div><div id="mn-links"></div><div id="mn-body"></div>`;
+  if (!$('#mn-links')) $('#mn-body').insertAdjacentHTML('beforebegin', '<div id="mn-links"></div>');
   if (S.mnEdit && !canManual()) S.mnEdit = null;
-  const a = document.activeElement, inBody = a && $('#mn-body').contains(a) && /^mnf-/.test(a.id || '') ? a.id : '';
+  if (S.lkEdit && !canLinks()) S.lkEdit = null;
+  const a = document.activeElement, inBody = a && root.contains(a) && /^(mnf|lkf)-/.test(a.id || '') ? a.id : '';
   let caret = null;
   try { if (inBody && typeof a.selectionStart === 'number') caret = [a.selectionStart, a.selectionEnd]; } catch {}
   const when = ms => { const d = new Date(ms); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
@@ -2232,6 +2296,7 @@ function renderManual(){
     return list.length ? `<section class="mn-group" aria-labelledby="mn-g-${k}"><h2 id="mn-g-${k}">${title}<span class="h-count">${list.length}</span></h2>${list.map(mnCardHTML).join('')}</section>` : '';
   }).join('') || '<p class="rt-empty">沒有符合搜尋的工作。</p>';
   if (S.mnEdit && !S.mnEdit.id) body = `<section class="mn-new ov-card" aria-labelledby="mn-new-h"><header class="ov-h"><h2 id="mn-new-h">新增工作</h2></header>${mnFormHTML()}</section>` + body;
+  $('#mn-links').innerHTML = linksHTML();
   $('#mn-body').innerHTML = body;
   if (inBody) { const el = document.getElementById(inBody); if (el) { el.focus(); if (caret) try { el.setSelectionRange(caret[0], caret[1]); } catch {} } }
   if (S.mnFocus) {
@@ -3697,8 +3762,21 @@ function mnField(t){
   const pz = $('#mnf-parse'); if (pz) pz.textContent = mnParseText(d);
 }
 $('#manual-view').addEventListener('change', e => mnField(e.target));
-$('#manual-view').addEventListener('submit', e => { if (e.target.id === 'mn-form') { e.preventDefault(); mnSave(); } });
-$('#manual-view').addEventListener('keydown', e => { if (e.key === 'Escape' && S.mnEdit && e.target.closest('#mn-form')) { e.preventDefault(); mnStopEdit(); } });
+$('#manual-view').addEventListener('submit', e => { if (e.target.id === 'mn-form') { e.preventDefault(); mnSave(); } else if (e.target.id === 'lk-form') { e.preventDefault(); lkSave(); } });
+$('#manual-view').addEventListener('keydown', e => {
+  if (e.key === 'Escape' && S.mnEdit && e.target.closest('#mn-form')) { e.preventDefault(); mnStopEdit(); }
+  else if (e.key === 'Escape' && S.lkEdit && e.target.closest('#lk-form')) { e.preventDefault(); lkStop(); }
+});
+$('#manual-view').addEventListener('input', e => { const k = ({'lkf-title':'title', 'lkf-url':'url', 'lkf-note':'note'})[e.target.id]; if (k && S.lkEdit) S.lkEdit[k] = e.target.value; });
+$('#manual-view').addEventListener('click', e => {
+  const b = e.target.closest('[data-lk]');
+  if (!b) return;
+  const act = b.dataset.lk;
+  if (act === 'add') lkStart('');
+  else if (act === 'edit') lkStart(b.dataset.id);
+  else if (act === 'cancel') lkStop();
+  else if (act === 'del') lkDelete();
+});
 $('#manual-view').addEventListener('click', e => {
   const b = e.target.closest('[data-mn-act]');
   if (!b) return;
