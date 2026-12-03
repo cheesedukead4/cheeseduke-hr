@@ -745,6 +745,14 @@ html.auth-locked .app{display:none}
 .an-send{display:flex;flex-direction:column;gap:8px;border-top:1px dashed var(--line-2);padding-top:10px;margin-top:6px}
 .an-send .f{max-width:420px}
 .an-send .f:nth-child(2){max-width:none}
+/* 出缺勤異常對照看板班表（2026-12-03） */
+.an-cmp{background:var(--col);border-radius:8px;padding:8px 12px;margin:10px 0 2px;font-size:13px;display:flex;flex-direction:column;gap:4px}
+.an-cmp p{margin:0}
+.an-cmp .an-nf{padding:2px 0 0;align-self:flex-start}
+.an-sch{color:var(--ink-2);font-size:12.5px}
+.an-dept li.an-bad{border-left:3px solid var(--warn);padding-left:8px}
+.an-hint{display:block;color:var(--ink-2);font-size:12.5px;margin-top:2px}
+.an-hint .link{font-size:12.5px}
 .ap-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
 .ap-fm{cursor:default}
 .ap-fm:hover{background:var(--col)}

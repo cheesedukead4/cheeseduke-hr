@@ -2136,7 +2136,7 @@ function rtColHTML(f){
 // 看板 ↔ 小幫手（104小幫手擴充功能 apolloBridge.js，1.6.0 起）：{ cdApollo:1, id, t:'anomaly', from, to, noForm } → { cdApolloExt:1, id, t:'result', r }
 //   r 成功＝{ ok, rows:[{ no, name, dept, date, kind, detail, reason（Apollo 原文）, forms:[已申請表單] }], total, people, truncated }；
 //   失敗＝{ ok:false, need, message, steps }。Apollo 用「打卡紀錄維護 → 異常紀錄」（mCheckinRecords/excpetion，區間最多 180 天；noForm＝只要沒有申請表單的）。
-const AN = {from:'', to:'', noForm:true, busy:false, prog:'', res:null, err:'', steps:[], text:'', target:'', sent:''};
+const AN = {from:'', to:'', noForm:true, only:false, busy:false, prog:'', res:null, err:'', steps:[], text:'', target:'', sent:''};
 function apHelper(msg, ms, onProg){
   return new Promise((resolve, reject) => {
     const id = 'an' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -2176,6 +2176,36 @@ async function anFetch(){
   } catch (e) { AN.err = e.message; AN.steps = e.steps || []; }
   AN.busy = false; AN.prog = ''; renderRoutine();
 }
+/* 對照看板班表（2026-12-03）：Apollo 的異常 ↔ 看板班表那一天（HRSched.day）。每次畫面都重算：改了班表、再送 Apollo 之後馬上看得到。
+ *   t：off 看板是休假（例假／休息日／國定假日）｜leave 看板排請假（整天或幾小時）｜trip 看板排公差｜changed 這個人的班表在送 Apollo 之後又改過｜
+ *      same 看板也是上班｜none 看板這天沒排｜nostaff 員工名單找不到這個人｜'' 沒有班表功能 */
+const AN_CMP = {off:'看板是休假', leave:'要補請假單', trip:'要補公差單', changed:'送 Apollo 後改過班'};
+function anCmp(x){
+  const r = window.HRSched && HRSched.day ? HRSched.day(x.no, x.name, x.date) : null;
+  if (!r) return {t:''};
+  if (r.st !== 'ok') return {t:r.st, r};
+  const d = r.d, t = ['R', 'X', 'H'].includes(d.k) ? 'off' : (d.k === 'L' || d.lv) ? 'leave' : (d.k === 'B' || d.bt) ? 'trip' : r.changed ? 'changed' : 'same';
+  return {t, r};
+}
+const anBad = c => !!AN_CMP[c.t];
+/** 一筆對照的說明（畫面、Excel 用） */
+function anHint(c){
+  const r = c.r, hm = t => { const d = new Date(t); return `${md(ymd(d))} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  const ch = r && r.changed ? `；這個人的班表 ${hm(r.upAt)} 改過${r.upBy ? '（' + r.upBy + '）' : ''}，在 ${hm(r.apAt)} 送 Apollo 之後，Apollo 可能還是舊班，到班表頁再送一次` : '';
+  if (c.t === 'off') return `看板這天是${r.label}：可能是 Apollo 的班跟看板不一樣（改班後沒再送 Apollo），或當天有來上班要補加班單${ch}`;
+  if (c.t === 'leave') return `看板排${r.brief}：提醒補請假單${ch}`;
+  if (c.t === 'trip') return `看板排${r.brief}：提醒補公差單${ch}`;
+  if (c.t === 'changed') return ch.slice(1);
+  return '';
+}
+/** 發給主管群組的文字裡加的一小段（休假、請假、公差才加） */
+const anTag = c => c.t === 'off' ? `［班表排${c.r.brief}］` : c.t === 'leave' ? `［班表排${c.r.brief}，請補假單］` : c.t === 'trip' ? `［班表排${c.r.brief}，請補公差單］` : '';
+/** 統計：{ off, leave, trip, changed, none, nostaff, n（有對照到看板班表的筆數） } */
+function anCmpSum(rows){
+  const o = {off:0, leave:0, trip:0, changed:0, none:0, nostaff:0, n:0};
+  for (const x of rows) { const c = anCmp(x); if (c.t in o) o[c.t]++; if (c.t && c.t !== 'nostaff') o.n++; }
+  return o;
+}
 /** 依部門整理；同一個人同一天幾種異常合併 */
 function anGroups(){
   const g = new Map();
@@ -2190,7 +2220,7 @@ function anText(){
   const head = `【出缺勤異常】${md(AN.from)}～${md(AN.to)}\n請各部門主管協助確認，需要補單的請提醒同仁補單：`;
   let out = head, n = 0, all = AN.res ? AN.res.rows.length : 0;
   for (const [dept, list] of anGroups()) {
-    const block = `\n\n▍${dept}（${list.length} 筆）\n` + list.map(x => `・${x.name} ${md(x.date)} ${x.kind}${x.detail ? `（${x.detail}）` : ''}${x.forms.length ? `［已申請：${x.forms.join('、')}］` : ''}`).join('\n');
+    const block = `\n\n▍${dept}（${list.length} 筆）\n` + list.map(x => `・${x.name} ${md(x.date)} ${x.kind}${x.detail ? `（${x.detail}）` : ''}${x.forms.length ? `［已申請：${x.forms.join('、')}］` : ''}${anTag(anCmp(x))}`).join('\n');
     if ((out + block).length > 4700) { out += `\n\n…還有 ${all - n} 筆，請看 Excel 明細或 Apollo「打卡紀錄維護 → 異常紀錄」。`; break; }
     out += block; n += list.length;
   }
@@ -2200,12 +2230,13 @@ function anText(){
 const anFile = () => `出缺勤異常_${AN.from.replace(/-/g, '')}-${AN.to.replace(/-/g, '')}.xlsx`;
 async function anExcel(){
   if (!AN.res || !AN.res.rows.length || !window.HRSched || !HRSched.xlsx) return;
-  const rows = [['部門', '員工編號', '姓名', '日期', '星期', '異常', '說明', '已申請表單', '主管回覆']];
+  const rows = [['部門', '員工編號', '姓名', '日期', '星期', '異常', '說明', '已申請表單', '看板班表', '對照班表', '主管回覆']];
   for (const [dept, list] of anGroups()) for (const x of list) {
     const d = x.date ? new Date(x.date + 'T00:00:00') : null;
-    rows.push([dept, x.no, x.name, x.date.replace(/-/g, '/'), d ? WD7[d.getDay()] : '', x.kind, x.detail, x.forms.join('、'), '']);
+    const c = anCmp(x), sch = c.t === 'nostaff' ? '員工名單沒有這個人' : c.t === 'none' ? '這天沒排班' : c.r && c.r.label ? c.r.label : '';
+    rows.push([dept, x.no, x.name, x.date.replace(/-/g, '/'), d ? WD7[d.getDay()] : '', x.kind, x.detail, x.forms.join('、'), sch, anHint(c), '']);
   }
-  try { HRSched.saveBlob(anFile(), await HRSched.xlsx('出缺勤異常', rows, [14, 10, 10, 12, 6, 14, 28, 18, 24])); toast(`已下載 ${anFile()}`); }
+  try { HRSched.saveBlob(anFile(), await HRSched.xlsx('出缺勤異常', rows, [14, 10, 10, 12, 6, 14, 28, 18, 22, 40, 24])); toast(`已下載 ${anFile()}`); }
   catch { AN.err = 'Excel 做不出來（Excel 元件載入失敗），請確認網路後再按一次。'; AN.steps = []; renderRoutine(); }
 }
 async function anSend(){
@@ -2224,8 +2255,23 @@ function anHTML(){
   const tg = nfTargets();
   const dmK = new Set(((NF.st && NF.st.groups) || []).filter(g => g.type === 'user').map(g => g.k));   // 預設發到群組，不是私訊
   if (!AN.target || !tg.some(([k]) => k === AN.target)) AN.target = (tg.find(([k]) => k !== 'sched' && !dmK.has(k)) || tg.find(([k]) => k !== 'sched') || tg[0] || [''])[0];
-  const groups = anGroups(), res = AN.res;
-  const list = res ? (res.rows.length ? groups.map(([dept, l]) => `<div class="an-dept"><h3>${esc(dept)}<span class="h-count">${l.length}</span></h3><ul>${l.map(x => `<li><b>${esc(x.name)}</b>${x.no ? `<span class="muted"> ${esc(x.no)}</span>` : ''} ${esc(md(x.date))} ${chip(x.kind, 'warn')}${x.detail ? ` <span class="muted">${esc(x.detail)}</span>` : ''}${x.forms.length ? ` ${chip('已申請：' + x.forms.join('、'), 'ok')}` : ''}</li>`).join('')}</ul></div>`).join('') : `<p class="nf-ok">這段期間 Apollo 沒有${res.noForm ? '還沒補單的' : ''}出缺勤異常。</p>`) : '';
+  const res = AN.res, cs = res && res.rows.length ? anCmpSum(res.rows) : null, bad = cs ? cs.off + cs.leave + cs.trip + cs.changed : 0;
+  if (!bad) AN.only = false;
+  const groups = anGroups().map(([dept, l]) => [dept, l.map(x => [x, anCmp(x)]).filter(([, c]) => !AN.only || anBad(c))]).filter(([, l]) => l.length);
+  const rowHTML = (x, c) => {
+    const sch = c.t === 'nostaff' ? '' : c.t === 'none' ? '<span class="an-sch">班表：這天沒排</span>' : c.r && c.r.label ? `<span class="an-sch">班表：${esc(c.r.label)}</span>` : '';
+    const flag = anBad(c) ? ` ${chip(AN_CMP[c.t], c.t === 'off' || c.t === 'changed' ? 'warn' : '')}` : '';
+    const hint = anBad(c) ? `<span class="an-hint">${esc(anHint(c))}　<button class="link" type="button" data-an="sched" data-m="${esc(x.date.slice(0, 7))}" data-dept="${esc(c.r.dept)}">看班表</button></span>` : '';
+    return `<li class="${anBad(c) ? 'an-bad' : ''}"><b>${esc(x.name)}</b>${x.no ? `<span class="muted"> ${esc(x.no)}</span>` : ''} ${esc(md(x.date))} ${chip(x.kind, 'warn')}${x.detail ? ` <span class="muted">${esc(x.detail)}</span>` : ''}${x.forms.length ? ` ${chip('已申請：' + x.forms.join('、'), 'ok')}` : ''} ${sch}${flag}${hint}</li>`;
+  };
+  const parts = cs ? [cs.off && `看板是休假 <b>${cs.off}</b> 筆`, cs.leave && `看板排請假（要補請假單）<b>${cs.leave}</b> 筆`, cs.trip && `看板排公差（要補公差單）<b>${cs.trip}</b> 筆`, cs.changed && `送 Apollo 後改過班 <b>${cs.changed}</b> 筆`].filter(Boolean) : [];
+  const extra = cs ? [cs.none && `${cs.none} 筆看板那天沒排班`, cs.nostaff && `${cs.nostaff} 筆的人不在看板員工名單`].filter(Boolean) : [];
+  const cmp = !cs ? '' : !cs.n ? `<div class="an-cmp"><p class="muted">對照看板班表：${cs.nostaff ? '這些人都不在看板的員工名單（班表頁「員工名單」從 Apollo 匯入後就能對照）。' : '沒有可以對照的班表。'}</p></div>`
+    : `<div class="an-cmp">${bad ? `<p><b>對照看板班表</b>：${parts.join('、')}。${extra.length ? `<span class="muted">（另有 ${extra.join('、')}）</span>` : ''}</p>
+        ${cs.off || cs.changed ? '<p class="muted">看板是休假卻有異常、或送 Apollo 後又改過班：多半是 Apollo 的班跟看板不一樣，到班表頁按「送到 Apollo」後再抓一次；當天真的有來上班的話，要補加班單。</p>' : ''}
+        <label class="nf-on an-nf"><input type="checkbox" id="an-only"${AN.only ? ' checked' : ''}> 只看跟班表對不上的（${bad} 筆）</label>`
+      : `<p class="nf-ok">對照看板班表：這些異常那天看板都是上班，班表沒有對不上的。${extra.length ? `<span class="muted">（${extra.join('、')}）</span>` : ''}</p>`}</div>`;
+  const list = res ? (res.rows.length ? cmp + groups.map(([dept, l]) => `<div class="an-dept"><h3>${esc(dept)}<span class="h-count">${l.length}</span></h3><ul>${l.map(([x, c]) => rowHTML(x, c)).join('')}</ul></div>`).join('') : `<p class="nf-ok">這段期間 Apollo 沒有${res.noForm ? '還沒補單的' : ''}出缺勤異常。</p>`) : '';
   const send = res ? `<div class="an-send">
       <div class="f"><label for="an-target">發到哪個群組</label><select id="an-target">${tg.length ? tg.map(([k, n]) => `<option value="${esc(k)}"${AN.target === k ? ' selected' : ''}>${esc(n)}</option>`).join('') : '<option value="">還沒有群組</option>'}</select></div>
       <div class="f"><label for="an-text">要發的內容（可以改）</label><textarea id="an-text" rows="8" maxlength="4900">${esc(AN.text)}</textarea></div>
@@ -2267,7 +2313,8 @@ async function apRefresh(){
     if (!r.ok) throw Object.assign(new Error(r.message || 'Apollo 沒有回應'), {steps:Array.isArray(r.steps) ? r.steps : []});
     Object.assign(AN, {from, to, noForm:true, res:anRes(r, anRows(r), true), err:'', steps:[], sent:''});   // 明細也放到例行工作頁的「出缺勤異常」
     AN.text = anText();
-    const sum = {at:Date.now(), from, to, an:{n:AN.res.rows.length, total:AN.res.total, people:AN.res.people, depts:anGroups().map(([d, l]) => [d, l.length])}, fm:null, fmNote:''};
+    const cs = anCmpSum(AN.res.rows);
+    const sum = {at:Date.now(), from, to, an:{n:AN.res.rows.length, total:AN.res.total, people:AN.res.people, depts:anGroups().map(([d, l]) => [d, l.length]), cmp:{off:cs.off, leave:cs.leave, trip:cs.trip, changed:cs.changed}}, fm:null, fmNote:''};
     if (anVer(p.version) >= anVer('1.7.0')) {
       prog('小幫手在 Apollo 讀還沒簽完的表單…');
       const f = await apHelper({t:'forms'}, 180000, prog).catch(() => ({ok:false, message:'小幫手 3 分鐘沒有回應'}));
@@ -2319,6 +2366,7 @@ function apHTML(){
         <button class="fm" type="button" data-go="routine"><span class="fm-n">${s.an.n}</span><span class="fm-t">本月還沒補單的異常・${s.an.people} 人</span></button>
         <div class="fm ap-fm"><span class="fm-n">${s.fm ? s.fm.total : '–'}</span><span class="fm-t">還沒簽完的表單</span></div></div>
       ${s.an.depts.length ? `<div class="ap-row"><span class="muted">異常</span><span class="chips">${chips(s.an.depts, 'warn')}</span></div>` : ''}
+      ${s.an.cmp && (s.an.cmp.off + s.an.cmp.leave + s.an.cmp.trip + s.an.cmp.changed) ? `<div class="ap-row"><span class="muted">對照班表</span><span class="chips">${chips([['看板是休假', s.an.cmp.off], ['要補請假單', s.an.cmp.leave], ['要補公差單', s.an.cmp.trip], ['送 Apollo 後改過班', s.an.cmp.changed]].filter(x => x[1]))}</span></div>` : ''}
       ${s.fm && s.fm.byKind.length ? `<div class="ap-row"><span class="muted">表單</span><span class="chips">${chips(s.fm.byKind)}</span></div>` : ''}
       ${s.fm && s.fm.byApprover.length ? `<div class="ap-row"><span class="muted">在誰那裡</span><span class="chips">${chips(s.fm.byApprover)}</span></div>` : ''}
       ${s.fm && s.fm.oldest ? `<p class="muted">最早一張還沒簽完的是 ${esc(md(s.fm.oldest))} 送出的${s.fm.truncated ? '（表單太多，小幫手只讀了一部分）' : ''}。</p>` : ''}
@@ -3926,6 +3974,7 @@ rv.addEventListener('input', e => {
   if (t.id === 'an-text') { AN.text = t.value; return; }
   if (t.id === 'an-from' || t.id === 'an-to') { AN[t.id.slice(3)] = t.value; return; }
   if (t.id === 'an-noform') { AN.noForm = t.checked; return; }
+  if (t.id === 'an-only') { AN.only = t.checked; renderRoutine(); const el = document.getElementById('an-only'); if (el) el.focus(); return; }
   nfField(t);
 });
 rv.addEventListener('change', e => {
@@ -3942,7 +3991,15 @@ rv.addEventListener('change', e => {
 rv.addEventListener('keydown', e => { if (e.key === 'Escape' && NF.edit && e.target.closest('#nf-form')) { e.preventDefault(); nfStop(); } });
 rv.addEventListener('click', e => {
   const an = e.target.closest('[data-an]');
-  if (an) { if (an.dataset.an === 'fetch') anFetch(); else if (an.dataset.an === 'send') anSend(); else if (an.dataset.an === 'xlsx') anExcel(); return; }
+  if (an) {
+    const a = an.dataset.an;
+    if (a === 'fetch') anFetch(); else if (a === 'send') anSend(); else if (a === 'xlsx') anExcel();
+    else if (a === 'sched' && window.HRSched && HRSched.open) {   // 看班表：班表頁打開那個月、那個部門
+      HRSched.open(an.dataset.m, an.dataset.dept); setView('sched');
+      setTimeout(() => { const g = document.getElementById('sc-gridsec'); if (g && !g.hidden) g.scrollIntoView({block:'start'}); }, 80);
+    }
+    return;
+  }
   const b = e.target.closest('[data-nf]');
   if (!b || b.matches('input')) return;
   const act = b.dataset.nf;

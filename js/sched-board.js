@@ -1062,11 +1062,39 @@ function exportMatrix(){   // 跟原本的 Excel 班表一樣一個人好幾列�
   toast(`已匯出 ${list.length} 位的班表總表`);
 }
 
+/** 出缺勤異常對照（2026-12-03）：Apollo 員工編號（找不到再用姓名，同名不猜）＋日期 → 看板班表那一天
+ *  回 null（日期不對）｜{ st:'nostaff' }｜{ st:'none', s, dept }（這天沒排）｜
+ *     { st:'ok', s, dept, d: 一天, label: 簡短說明, apAt: 這個月最後一次用看板送到 Apollo 的時間（這個部門或全部部門）, upAt, upBy: 這個人這個月的班表最後修改, changed: 送 Apollo 之後又改過 } */
+function dayFor(no, name, date){
+  if (!SC.isDate(date)) return null;
+  const all = staffAll(), n = String(no || '').trim();
+  let s = n ? all.find(x => String(x.no || '').trim() === n) : null;
+  if (!s && name) { const l = all.filter(x => x.name === name); if (l.length === 1) s = l[0]; }
+  if (!s) return {st:'nostaff'};
+  const m = date.slice(0, 7), r = ST.get('sched', `${m}|${s.id}`), dept = (r && r.dept) || s.dept || '';
+  const d = r ? SC.cleanDays(r.days, m)[date.slice(8)] : null;
+  if (!d) return {st:'none', s, dept};
+  const aps = (Array.isArray(monthCfg(m).ap) ? monthCfg(m).ap : []).filter(a => a && (!a.dept || a.dept === dept)).map(a => Number(a.at) || 0);
+  const apAt = aps.length ? Math.max(...aps) : 0, upAt = Number(r.updatedAt) || 0;
+  const sh = d.c ? shiftsAll().find(x => x.c === d.c) : null;
+  const tm = d.s && d.e ? ` ${SC.tShow(d.s)}–${SC.tShow(d.e)}` : '（時間未填）';
+  const lv = d.lv ? `，${d.lt || '補／特休'} ${fmtH(d.lv)} 小時` : '';
+  const label = d.k === 'w' ? `${sh ? sh.n : '上班'}${d.c && (!sh || sh.n !== d.c) ? ' ' + d.c : ''}${tm}${d.bt ? `，公差 ${fmtH(d.bt)} 小時` : ''}${lv}`
+    : d.k === 'B' ? `公差${tm}`
+    : d.k === 'L' ? (d.lt || '請假') + (d.lv ? ` ${fmtH(d.lv)} 小時` : '')
+    : SC.KIND_LABEL[d.k] || d.k;
+  // brief：給主管看的短說明（請假只講假別時數、公差只講公差）
+  const brief = d.k === 'w' && d.lv ? `${d.lt || '補／特休'} ${fmtH(d.lv)} 小時` : d.k === 'w' && d.bt ? `公差 ${fmtH(d.bt)} 小時` : d.k === 'B' ? '公差' : label;
+  return {st:'ok', s, dept, d, label, brief, apAt, upAt, upBy:String(r.updatedBy || ''), changed:!!(apAt && upAt > apAt)};
+}
+
 window.HRSched = {
   init: ctx => { B.ctx = ctx || {}; },
   render,
   xlsx: xlsxBlob, saveBlob,   // 例行工作頁「出缺勤異常」的 Excel 也用這個
   badge: () => { try { return deptNames().filter(n => { const st = statusRec(B.month, deptRec(n)); return st && st.st === 'sent' && !st.lock; }).length; } catch { return 0; } },
+  day: dayFor,   // 例行工作頁「出缺勤異常」對照看板班表
+  open: (m, dept) => { if (!SC.isMonth(m)) return; if (B.month !== m && B.ap && B.ap.st !== 'busy') B.ap = null; B.month = m; B.dept = dept || ''; B.grid = null; B.gridKey = ''; },
   _test: {parseStaff, parseCSV}
 };
 })();
