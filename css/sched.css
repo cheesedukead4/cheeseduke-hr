@@ -184,7 +184,7 @@ details.sc-card[open] > .sc-sum{margin-bottom:10px}
 .ov-h{flex-wrap:wrap}
 .sc-empty{margin:0;color:var(--ink-2)}
 .sc-warn{margin:0;padding:8px 12px;border-radius:8px;background:var(--warn-soft);color:var(--warn);font-weight:500;font-size:13px}
-.sc-tw{overflow-x:auto}
+.sc-tw{overflow-x:auto;position:relative}   /* relative：表格裡的 .sr-only 才不會跑出畫面、把手機頁面撐寬 */
 .sc-t{border-collapse:collapse;width:100%;font-size:13px}
 .sc-t th,.sc-t td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:middle;white-space:nowrap}
 .sc-t thead th{font-size:12px;color:var(--ink-3);font-weight:500}
@@ -206,6 +206,9 @@ details.sc-card[open] > .sc-sum{margin-bottom:10px}
 
 /* 每月設定、班別設定 */
 .sc-mrow{display:grid;grid-template-columns:auto auto;justify-content:start;align-items:center;gap:8px 12px}
+.sc-spadd .inp{height:34px;width:auto}
+.sc-spadd .sc-sp-t{flex:1 1 180px;max-width:280px}
+.sc-card .hint{margin-top:2px}
 .sc-big{font-size:14px;font-weight:700;color:var(--ink)}
 #sc-target{width:7em;font-size:16px;font-weight:700}
 .sc-mro{margin:0;font-size:14px}

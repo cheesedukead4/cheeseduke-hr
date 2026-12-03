@@ -97,16 +97,20 @@ function keep(el, fn){   // 重畫一個區塊，保留正在輸入的欄位（�
   for (const [id, v] of Object.entries(vals)) { const i = document.getElementById(id); if (i && el.contains(i)) i.value = v; }
   if (inside) { const i = document.getElementById(inside); if (i && el.contains(i)) { i.focus(); if (sel) try { i.setSelectionRange(sel[0], sel[1]); } catch {} } }
 }
+const hint = (k, short, long) => window.cdHint ? window.cdHint(k, short, long) : `<p class="sc-sub">${short} ${long}</p>`;
 function render(){
   const root = document.getElementById('sched-view');
   if (!root) return;
   if (!root.dataset.ready) {
     root.dataset.ready = '1';
+    // 排版（2026-12-03）：各部門班表（每天看）→ 部門班表 → 本月設定 → 總表（今年從這個月起還有沒填的才打開）→ 其他設定
+    const y0 = B.month.slice(0, 4), m0 = +B.month.slice(5);
+    const yOpen = Array.from({length:12 - m0 + 1}, (_, i) => `${y0}-${pad(m0 + i)}`).some(m => !monthCfg(m).target);
     root.innerHTML = `<div class="sc-top" id="sc-top"></div>
-      <section class="ov-card sc-card" id="sc-month" aria-label="每月設定"></section>
-      <details class="ov-card sc-card" id="sc-year" open><summary class="sc-sum"></summary><div id="sc-year-body"></div></details>
       <section class="ov-card sc-card" id="sc-depts" aria-label="各部門班表"></section>
       <section class="ov-card sc-card" id="sc-gridsec" aria-label="部門班表" hidden></section>
+      <section class="ov-card sc-card" id="sc-month" aria-label="每月設定"></section>
+      <details class="ov-card sc-card" id="sc-year"${yOpen ? ' open' : ''}><summary class="sc-sum"></summary><div id="sc-year-body"></div></details>
       <details class="ov-card sc-card" id="sc-shift"><summary class="sc-sum"></summary><div id="sc-shift-body"></div></details>
       <details class="ov-card sc-card" id="sc-staff"><summary class="sc-sum"></summary><div id="sc-staff-body"></div></details>
       <details class="ov-card sc-card" id="sc-line"><summary class="sc-sum">LINE 群組改班表</summary><div id="sc-line-body"></div></details>
@@ -114,10 +118,10 @@ function render(){
     bind(root);
   }
   keep(document.getElementById('sc-top'), renderTop);
-  keep(document.getElementById('sc-month'), renderMonth);
-  keep(document.getElementById('sc-year'), renderYear);
   keep(document.getElementById('sc-depts'), renderDepts);
   renderGrid();
+  keep(document.getElementById('sc-month'), renderMonth);
+  keep(document.getElementById('sc-year'), renderYear);
   keep(document.getElementById('sc-shift'), renderShifts);
   keep(document.getElementById('sc-staff'), renderStaff);
   keep(document.getElementById('sc-line'), renderLine);
@@ -146,8 +150,8 @@ function renderMonth(){
       <label class="sc-f sc-big" for="sc-target">${m} 月正職應排時數</label><span class="sc-f"><input class="inp" id="sc-target" type="number" min="0" max="400" step="0.5" inputmode="decimal" value="${mc.target || ''}" placeholder="例：152">小時</span>
       <label class="sc-f sc-big" for="sc-hol">國定假日</label><span class="sc-f"><input class="inp" id="sc-hol" inputmode="numeric" value="${esc(hol.join(', '))}" placeholder="例：25（多天用逗號分開）">日</span>
     </div>` : `<p class="sc-mro">正職應排 <b>${mc.target ? fmtH(mc.target) + ' 小時' : '未填'}</b>　國定假日 <b>${hol.length ? hol.join('、') + ' 日' : '無'}</b></p>`}
-    <p class="sc-sub">應排時數用來比對正職員工（身分寫「正職」或空白）這個月「班表＋公差」的時數（補／特休不算），兼職、工讀不比對。國定假日在部門「快速填入」時會自動排成「國定假日」。每個月各填一次，換月份用上面的 ‹ ›。</p>
-    ${spEditorHTML(B.month, c)}`;
+    ${spEditorHTML(B.month, c)}
+    ${hint('sc-month', '', '應排時數用來比對正職員工（身分寫「正職」或空白）這個月「班表＋公差」的時數（補／特休不算），兼職、工讀不比對。國定假日在部門「快速填入」時會自動排成「國定假日」。每個月各填一次，換月份用上面的 ‹ ›。特殊日全公司都看得到（班表表頭會標「節」「會」）；各門市也可以在自己的填寫頁標門市自己的特殊日。')}`;
 }
 /** 特殊日（節慶、會議）：人資標的全公司都看得到；各部門在自己的填寫頁另外標 */
 const spOf = m => SC.cleanSp(monthCfg(m).sp, m);
@@ -156,13 +160,12 @@ function spEditorHTML(m, c){
   const chips = list.map((x, i) => `<span class="sg-spi y-${x.y}">${+x.d} 日 ${esc(SC.spText(x))}${c ? `<button type="button" class="sc-spx" data-sc="sp-del|${i}" aria-label="刪除 ${+x.d} 日 ${esc(x.t)}">✕</button>` : ''}</span>`).join('');
   return `<h3 class="sc-h3">${+m.slice(5)} 月特殊日（節慶、會議）</h3>
     <div class="sc-row sc-sps">${chips || '<span class="sc-sub">還沒有標特殊日</span>'}</div>
-    ${c ? `<div class="sc-row sc-mrow">
-      <label class="sc-f" for="sc-sp-d">日期</label><select class="inp" id="sc-sp-d" data-keep="1">${Array.from({length:n}, (_, i) => `<option value="${i + 1}">${i + 1} 日（${SC.WD[SC.wday(SC.dateOf(m, pad(i + 1)))]}）</option>`).join('')}</select>
-      <label class="sc-f" for="sc-sp-t">名稱</label><input class="inp sc-sp-t" id="sc-sp-t" maxlength="20" data-keep="1" placeholder="例：情人節、店長會議" autocomplete="off">
-      <label class="sc-f" for="sc-sp-y">類別</label><select class="inp" id="sc-sp-y" data-keep="1"><option value="f">節慶</option><option value="m">會議</option></select>
-      <button type="button" class="btn" data-sc="sp-add">新增</button>
-    </div>` : ''}
-    <p class="sc-sub">這裡標的全公司都看得到（班表表頭會標「節」「會」）；各門市也可以在自己的填寫頁標門市自己的特殊日。</p>`;
+    ${c ? `<div class="sc-row sc-spadd">
+      <label class="sr-only" for="sc-sp-d">特殊日日期</label><select class="inp" id="sc-sp-d" data-keep="1">${Array.from({length:n}, (_, i) => `<option value="${i + 1}">${i + 1} 日（${SC.WD[SC.wday(SC.dateOf(m, pad(i + 1)))]}）</option>`).join('')}</select>
+      <label class="sr-only" for="sc-sp-t">特殊日名稱</label><input class="inp sc-sp-t" id="sc-sp-t" maxlength="20" data-keep="1" placeholder="名稱，例：情人節、店長會議" autocomplete="off">
+      <label class="sr-only" for="sc-sp-y">特殊日類別</label><select class="inp" id="sc-sp-y" data-keep="1"><option value="f">節慶</option><option value="m">會議</option></select>
+      <button type="button" class="btn" data-sc="sp-add">＋ 新增特殊日</button>
+    </div>` : ''}`;
 }
 /** 每月應排時數總表：一次填好整年的正職應排時數和國定假日（和「X 月設定」是同一份資料） */
 function renderYear(){
@@ -217,11 +220,11 @@ function renderDepts(){
       <td class="sc-acts">${link}</td>
       <td class="sc-acts"><button type="button" class="btn${B.dept === name ? ' primary' : ''}" data-sc="open" data-d="${esc(name)}">${B.dept === name ? '班表在下面' : '開啟班表'}</button>${lockBtn}</td></tr>`;
   }).join('');
-  el.innerHTML = `<div class="ov-h"><h2>各部門班表</h2><span class="sc-sub">${+B.month.slice(5)} 月・部門主管用填寫連結填好後按「送出給人資」，確認沒問題再鎖定、匯出</span></div>
+  el.innerHTML = `<div class="ov-h"><h2>各部門班表</h2><span class="sc-sub">${+B.month.slice(5)} 月・部門送出後確認、鎖定、匯出</span></div>
     ${noDept ? `<p class="sc-warn">有 ${noDept} 位在職員工沒有部門，班表連結看不到他們；請在下面「員工名單」填上部門。</p>` : ''}
     <div class="sc-tw"><table class="sc-t"><thead><tr><th scope="col">部門</th><th scope="col">人數</th><th scope="col">排班進度</th><th scope="col">狀態</th><th scope="col">工時檢查</th><th scope="col">填寫連結</th><th scope="col"><span class="sr-only">動作</span></th></tr></thead><tbody>${rows}</tbody></table></div>
     ${sk.length || noNeed ? `<p class="foot-note">${sk.length ? `不需要班表的部門：${sk.map(esc).join('、')}（在「班表設定」改）。` : ''}${noNeed ? `另有 ${noNeed} 位員工設成不需要班表（在「員工名單」的「要排班」改）。` : ''}</p>` : ''}
-    ${c ? '<p class="foot-note">「複製連結」後用 LINE 或 Email 傳給部門主管；連結不用登入、只看得到自己部門。連結外流時按「換新連結」，舊的就不能用了。</p>' : ''}`;
+    ${c ? hint('sc-depts', '', '部門主管用填寫連結填好後按「送出給人資」，你在這裡確認沒問題再鎖定、匯出。「複製連結」後用 LINE 或 Email 傳給部門主管；連結不用登入、只看得到自己部門。連結外流時按「換新連結」，舊的就不能用了。') : ''}`;
 }
 function renderGrid(){
   const sec = document.getElementById('sc-gridsec');

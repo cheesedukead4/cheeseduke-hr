@@ -1388,14 +1388,16 @@ function renderViews(){
     ['overview', '總覽', urgent ? `${urgent} 項緊急` : ''],
     ['cal', '行事曆', ''],
     ['recruit', '招募', S.loaded ? `${inRecruit} 人` : ''],
-    ['pipeline', '新進人員・勞健保', S.loaded ? `${inFlow} 人` : ''],
+    ['pipeline', '新進人員<span class="vl">・勞健保</span>', S.loaded ? `${inFlow} 人` : ''],
     ['routine', '例行工作', S.loaded && left ? `未完成 ${left}` : ''],
     ['manual', '工作手冊', S.loaded && M.meta && remN ? `${remN} 項到期` : ''],
     ['sched', '班表', S.loaded && window.HRSched && HRSched.badge() ? `${HRSched.badge()} 部門待確認` : '']
   ];
   if (isAdmin()) tabs.push(['users', '管理', '']);
+  // 徽章：桌機整句（未完成 7），手機只留數字和短字（7）；手機兩排排滿（css .views）
+  const short = b => { const m = /\d+/.exec(b); return m ? m[0] : b; };
   $('#views').innerHTML = tabs.map(([k, t, b]) =>
-    `<button class="view-btn" type="button" aria-selected="${S.view === k}" data-view="${k}">${t}${b ? `<span class="badge">${esc(b)}</span>` : ''}</button>`).join('');
+    `<button class="view-btn" type="button" aria-selected="${S.view === k}" data-view="${k}"><span class="vt">${t}</span>${b ? `<span class="badge"><span class="vl">${esc(b)}</span><span class="vs">${esc(short(b))}</span></span>` : ''}</button>`).join('');
 }
 function renderBanner(){
   const msgs = [];
@@ -1417,7 +1419,8 @@ function renderFoot(){
   const u = AU && AU.user();
   const me = u ? `<span>登入：<b>${esc(myName())}</b>${isAdmin() ? '（管理員）' : canEdit() ? '' : '（只能查看）'} <button type="button" class="link" data-act="logout">登出</button></span>` : '';
   const n = S.hires.size;
-  $('#foot').innerHTML = `${me}<span>${n} 筆人事資料 · ${S.routines.size} 項例行工作</span>`;
+  let rt = 0; try { rt = FREQS.reduce((x, f) => x + rtItems(f.key, true).length, 0); } catch { rt = S.routines.size; }
+  $('#foot').innerHTML = `${me}<span>${n} 筆人事資料 · ${rt} 項例行工作</span>`;
 }
 function showView(){
   for (const k of ['overview','cal','pipeline','routine','manual','sched','users']) $('#' + k + '-view').hidden = BOX[S.view] !== k;
@@ -1485,6 +1488,11 @@ function renderTabs(){
     `<button class="tab" type="button" role="tab" aria-selected="${tab === st.key}" data-tab="${st.key}">${st.title}<span>${S.loaded && (!EXT.includes(st.key) || R.meta) ? colItems(st.key).length : ''}</span></button>`).join('');
 }
 const chip = (text, cls) => `<span class="chip ${cls || ''}">${esc(text)}</span>`;
+/* 說明收合（2026-12-03 排版整理）：short＝一直看得到的一行（HTML），long＝點「說明」才展開（HTML）。班表頁也用（window.cdHint） */
+const HINT_OPEN = new Set();
+const hint = (key, short, long) => `<details class="hint" data-hint="${esc(key)}"${HINT_OPEN.has(key) ? ' open' : ''}><summary>${short ? `<span class="hint-s">${short}</span>` : ''}<span class="hint-more">說明</span></summary><div class="hint-b">${long}</div></details>`;
+window.cdHint = hint;
+document.addEventListener('toggle', e => { const d = e.target; if (d && d.matches && d.matches('details[data-hint]')) { if (d.open) HINT_OPEN.add(d.dataset.hint); else HINT_OPEN.delete(d.dataset.hint); } }, true);
 const extLink = (u, t) => httpsUrl(u) ? `<a class="link" href="${esc(u)}" target="_blank" rel="noopener">${esc(t)} ↗</a>` : '';
 const decCls = s => /確認錄取|^錄取/.test(s) ? 'ok' : /不錄取|婉拒|取消/.test(s) ? 'danger' : '';
 /** 試算表的面試結果／錄取決策，放在卡片上提醒 */
@@ -1988,8 +1996,14 @@ function renderOverview(){
     const fresh = R.meta ? extItems('x_screen', false) : [], top = fresh.filter(r => r.tier === '推薦面試').length;
     const remRows = (M.meta ? mnReminders() : []).map(x => `<li><button class="ov-row" type="button" ${x.c ? `data-go="routine" data-focus="rt:${esc(x.i.id)}"` : `data-mn-go="${esc(x.i.id)}"`}><span class="ov-who"><span class="ov-name">${esc(x.d.label || x.i.title)}</span><span class="ov-sub">${esc(x.i.title)}${x.c ? '・例行工作' : '・工作手冊'}・${x.date.replace(/-/g, '/')}</span></span>${chip(dueText(x.n), x.n <= 7 ? 'warn' : '')}</button></li>`).join('');
     const rtRows = rtDueAlerts().map(x => `<li><button class="ov-row" type="button" data-go="routine" data-focus="rt:${esc(x.r.id)}"><span class="ov-who"><span class="ov-name">${esc(x.r.title)}</span><span class="ov-sub">例行工作・最後完成日 ${x.dl.replace(/-/g, '/')}${x.r.due && !x.r.sheet ? '・' + esc(x.r.due) : ''}</span></span>${chip(x.n < 0 ? `已過 ${-x.n} 天・還沒打勾` : dueText(x.n), 'warn')}</button></li>`).join('');
-    const nfRows = (canRoutine() && NF.st && Array.isArray(NF.st.log) ? NF.st.log : []).filter(l => l && !l.ok && Date.now() - Number(l.at) < 3 * 86400000).slice(0, 3)
-      .map(l => `<li><button class="ov-row" type="button" data-go="routine" data-focus="nf"><span class="ov-who"><span class="ov-name">LINE 通知沒發出去：${esc(l.title)}</span><span class="ov-sub">${esc(l.to)}・${esc(new Date(l.at).toLocaleString('zh-TW', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'}))}</span></span>${chip('沒發出去', 'warn')}</button></li>`).join('');
+    const nfFail = new Map();   // 同一則通知、同一個對象合併（次數、最近一次）
+    for (const l of (canRoutine() && NF.st && Array.isArray(NF.st.log) ? NF.st.log : [])) {
+      if (!l || l.ok || !(Date.now() - Number(l.at) < 3 * 86400000)) continue;
+      const k = (l.title || '') + '\u0001' + (l.to || ''), g = nfFail.get(k);
+      if (g) { g.n++; if (Number(l.at) > Number(g.at)) g.at = l.at; } else nfFail.set(k, {title:l.title, to:l.to, at:l.at, n:1});
+    }
+    const nfRows = [...nfFail.values()].sort((a, b) => Number(b.at) - Number(a.at)).slice(0, 3)
+      .map(l => `<li><button class="ov-row" type="button" data-go="routine" data-focus="nf"><span class="ov-who"><span class="ov-name">LINE 通知沒發出去：${esc(l.title)}</span><span class="ov-sub">${esc(l.to)}・${l.n > 1 ? '最近一次 ' : ''}${esc(new Date(l.at).toLocaleString('zh-TW', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'}))}</span></span>${chip(l.n > 1 ? `沒發出去 ${l.n} 次` : '沒發出去', 'warn')}</button></li>`).join('');
     alertBody = (rows || rtRows || nfRows || remRows ? `<ul class="ov-list">${rows}${rtRows}${nfRows}${remRows}</ul>` : '<p class="rt-empty">目前沒有報到、加保或到期事項需要處理。</p>')
       + (docsMissing ? `<button class="ov-more" type="button" data-go="pipeline" data-tab="docs">已報到、證件還沒上傳 ${docsMissing} 位 →</button>` : '')
       + (window.HRSched && HRSched.badge() ? `<button class="ov-more" type="button" data-go="sched">班表：${HRSched.badge()} 個部門送出了，等你確認鎖定 →</button>` : '')
@@ -2003,8 +2017,9 @@ function renderOverview(){
     const n = !S.loaded ? '–' : EXT.includes(s.key) ? (R.meta ? extItems(s.key, false).length : '–') : [...S.hires.values()].filter(h => h.stage === s.key).length;
     return `<button class="fm" type="button" data-go="${s.board}" data-tab="${s.key}"><span class="fm-n">${n}</span><span class="fm-t">${s.title}</span></button>`;
   };
-  const flow = `<h3 class="fm-h">招募</h3><div class="flow-mini">${BOARDS.recruit.map(fm).join('')}</div>`
-    + `<h3 class="fm-h">新進人員・勞健保</h3><div class="flow-mini">${BOARDS.pipeline.filter(s => s.key !== 'done').map(fm).join('')}</div>`;
+  const pl = BOARDS.pipeline.filter(s => s.key !== 'done');
+  const flow = `<h3 class="fm-h">招募</h3><div class="flow-mini fm-row" style="--n:${BOARDS.recruit.length}">${BOARDS.recruit.map(fm).join('')}</div>`
+    + `<h3 class="fm-h">新進人員・勞健保</h3><div class="flow-mini fm-row" style="--n:${pl.length}">${pl.map(fm).join('')}</div>`;
   const t0 = today();
   // 近期面試：看板上的人（面試日期沒填就用試算表的面試時間）＋試算表裡已約、還沒填人事資料表的人
   const ups = [...S.hires.values()].filter(h => h.stage === 'interview').map(h => {
@@ -2020,8 +2035,8 @@ function renderOverview(){
   root.innerHTML = `<p class="ov-date">今天 ${dateLabel}</p>
     <div class="ov-grid">
       <div class="ov-col">
-        <section class="ov-card" aria-labelledby="ov-up-h"><header class="ov-h"><h2 id="ov-up-h">近期面試</h2>${canEdit() ? '<button class="link" type="button" data-slots="1">面試時段 →</button>' : ''}</header>${upHTML}</section>
         <section class="ov-card" aria-labelledby="ov-alert-h"><header class="ov-h"><h2 id="ov-alert-h">需要處理</h2></header>${alertBody}</section>
+        <section class="ov-card${S.loaded && !ups.length ? ' ov-slim' : ''}" aria-labelledby="ov-up-h"><header class="ov-h"><h2 id="ov-up-h">近期面試</h2>${S.loaded && !ups.length ? '<span class="muted">接下來沒有排定的面試</span><span class="sp"></span>' : ''}${canEdit() ? '<button class="link" type="button" data-slots="1">面試時段 →</button>' : ''}</header>${S.loaded && !ups.length ? '' : upHTML}</section>
       </div>
       <div class="ov-col">
         <section class="ov-card" aria-labelledby="ov-flow-h"><header class="ov-h"><h2 id="ov-flow-h">招募・新進人員</h2><button class="link" type="button" data-go="recruit">開啟招募 →</button></header>${flow}</section>
@@ -2515,7 +2530,7 @@ function renderRoutine(){
   try { if (aid && typeof active.selectionStart === 'number') sel = [active.selectionStart, active.selectionEnd]; } catch {}
   const vals = {};
   root.querySelectorAll('.inp').forEach(i => { if (i.id) vals[i.id] = i.value; });
-  root.innerHTML = `<p class="rt-intro">勾選紀錄依期間自動重新開始：每日於午夜、每週於週一、每月於 1 日、每年於 1 月 1 日（每年的項目只在要處理的月份出現）。每個人都可以打勾，會記下時間和打勾的人。${M.local ? '項目來自「工作手冊」（要改週期、最後完成日請到工作手冊），按「步驟」看說明與程序；也可以在這裡另外新增。打勾後，總覽和工作手冊的到期提醒就不再出現。' : '項目來自「HR工作清冊」試算表，按「步驟」看說明與程序；也可以在 App 裡另外新增。'}</p>
+  root.innerHTML = `<div class="rt-intro">${hint('rt', '做完打勾；打勾後，總覽和工作手冊的提醒就不再出現。', `勾選紀錄依期間自動重新開始：每日於午夜、每週於週一、每月於 1 日、每年於 1 月 1 日（每年的項目只在要處理的月份出現）。每個人都可以打勾，會記下時間和打勾的人。${M.local ? '項目來自「工作手冊」（要改週期、最後完成日請到工作手冊），按「步驟」看說明與程序；也可以在這裡另外新增。' : '項目來自「HR工作清冊」試算表，按「步驟」看說明與程序；也可以在 App 裡另外新增。'}`)}</div>
     <div class="rt-grid">${FREQS.map(rtColHTML).join('')}</div>${anHTML()}${nfHTML()}`;
   for (const [id, v] of Object.entries(vals)) { const el = document.getElementById(id); if (el && root.contains(el)) el.value = v; }
   if (aid) {
@@ -2533,16 +2548,19 @@ let MN_CK = null;   // renderManual 畫的時候算一次：例行工作這一�
 function mnCardHTML(i){
   const t = today(), c = MN_CK && MN_CK.get(i.id), nfs = nfList().filter(x => x.mn === i.id);
   const dlt = i.kind === 'daily' ? '' : mnDeadlineText(i), hasDay = !!mnDay(i);
+  const dues = i.dues.filter(d => !(d.type === 'mday' && hasDay) && !(d.type === 'date' && d.date === i.due)).map(d => { const x = dueNext(d, t), n = dayDiff(t, x), lb = d.label || '到期', ok = c && c.st && rtInPeriod(c, x), w = !ok && isFinite(n) && n <= d.lead && n >= -dueGrace(d); return {w, n:isFinite(n) && n >= 0 ? n : 9999, h:chip(d.type === 'date' && /\d/.test(lb) ? lb : `${lb}・${md(x)}`, w ? 'warn' : '')}; });
+  const many = dues.length > 3, shown = many ? dues.map((d, k) => Object.assign({k}, d)).sort((a, b) => (b.w - a.w) || (a.n - b.n) || (a.k - b.k)).slice(0, 2).sort((a, b) => a.k - b.k) : dues;
   const chips = [chip(mnCycText(i)), dlt && chip(`最後完成日 ${dlt}`), i.owner && chip(i.owner), c && c.st && chip(`這一期已完成・${md(ymd(new Date(c.st.at)))}${c.st.by ? ' ' + c.st.by : ''}`, 'ok')]
-    .concat(i.dues.filter(d => !(d.type === 'mday' && hasDay) && !(d.type === 'date' && d.date === i.due)).map(d => { const x = dueNext(d, t), n = dayDiff(t, x), lb = d.label || '到期', ok = c && c.st && rtInPeriod(c, x); return chip(d.type === 'date' && /\d/.test(lb) ? lb : `${lb}・${md(x)}`, !ok && isFinite(n) && n <= d.lead && n >= -dueGrace(d) ? 'warn' : ''); }))
+    .concat(shown.map(d => d.h), many ? [chip(`＋${dues.length - 2} 個日期`)] : [])
     .concat(nfs.map(x => chip(`LINE 提醒 ${nfWhen(x)}${x.on ? '' : '（暫停）'}`)))
     .filter(Boolean).join('');
+  const allDues = many ? `<div class="mn-dues"><span class="muted">全部日期</span>${dues.map(d => d.h).join('')}</div>` : '';
   const editing = S.mnEdit && S.mnEdit.id === i.id;
   const canNf = canRoutine() && !nfs.length && ((i.kind === 'weekly' && i.weekday >= 0) || (i.kind === 'monthly' && mnDay(i)));
   const acts = [canManual() ? `<button class="btn sm" type="button" data-mn-act="edit" data-id="${esc(i.id)}">修改</button>` : '',
     c ? `<button class="btn sm ghost" type="button" data-mn-rt="${esc(i.id)}">${c.st ? '看例行工作' : '到例行工作打勾'}</button>` : '',
     canNf ? `<button class="btn sm ghost" type="button" data-mn-nf="${esc(i.id)}">設 LINE 提醒</button>` : ''].filter(Boolean).join('');
-  const body = editing ? mnFormHTML() : mnDetailHTML(i) + (acts ? `<div class="mn-acts">${acts}</div>` : '');
+  const body = editing ? mnFormHTML() : allDues + mnDetailHTML(i) + (acts ? `<div class="mn-acts">${acts}</div>` : '');
   return `<details class="mn-item${editing ? ' editing' : ''}" id="mn-${esc(i.id)}" data-mn="${esc(i.id)}"${editing || S.mnOpen.has(i.id) ? ' open' : ''}><summary><span class="mn-t">${esc(i.title)}</span><span class="chips">${chips}</span></summary><div class="mn-body">${body}</div></details>`;
 }
 /* ---------- 工作手冊在看板編輯（搬到看板後；要有「例行工作設定」權限） ---------- */
@@ -2658,8 +2676,9 @@ function linksHTML(){
   const row = x => e && e.id === x.id ? `<li class="lk-edit">${lkFormHTML()}</li>`
     : `<li class="lk-row"><a class="lk-a" href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a><span class="lk-note">${esc(x.note)}</span>${can ? `<button class="btn sm ghost" type="button" data-lk="edit" data-id="${esc(x.id)}" aria-label="修改連結：${esc(x.title)}">修改</button>` : ''}</li>`;
   const items = list.map(row).join('') + (e && !e.id ? `<li class="lk-edit">${lkFormHTML()}</li>` : '');
+  if (!items) return `<section class="ov-card lk-card ov-slim" aria-labelledby="lk-h"><header class="ov-h"><h2 id="lk-h">常用連結</h2><span class="muted">還沒有連結（例如 AI 工具的網址）</span>${can ? '<button class="btn sm" type="button" data-lk="add">＋ 新增連結</button>' : ''}</header></section>`;
   return `<section class="ov-card lk-card" aria-labelledby="lk-h"><header class="ov-h"><h2 id="lk-h">常用連結</h2>${can ? `<button class="btn sm" type="button" data-lk="add"${e && !e.id ? ' disabled' : ''}>＋ 新增連結</button>` : ''}</header>
-    ${items ? `<ul class="lk-list">${items}</ul>` : '<p class="muted">還沒有連結。按「＋ 新增連結」加常用的網址（例如 AI 工具）。</p>'}</section>`;
+    <ul class="lk-list">${items}</ul></section>`;
 }
 function lkStart(id){
   if (!canLinks()) return;
@@ -2872,13 +2891,13 @@ function renderCal(){
       <button class="btn" type="button" data-cal="today"${ym === curMonth() && S.calSel === t ? ' disabled' : ''}>今天</button>
       ${canEdit() ? `<button class="btn primary" type="button" data-cal="add"${S.calEdit && !S.calEdit.id ? ' disabled' : ''}>＋ 新增事項</button>` : ''}
       <span class="sp"></span>
-      <div class="cal-legend" role="group" aria-label="顯示哪些事項">${CAL_KINDS.map(([k, l]) => `<button type="button" class="cal-lg" data-cal-k="${k}" aria-pressed="${!S.calOff.has(k)}"><i class="k-${k}" aria-hidden="true"></i>${l}</button>`).join('')}</div>
+      <div class="cal-legend" role="group" aria-label="顯示哪些事項"><span class="cal-lg-h" aria-hidden="true">顯示</span>${CAL_KINDS.map(([k, l]) => `<button type="button" class="cal-lg" data-cal-k="${k}" aria-pressed="${!S.calOff.has(k)}"><i class="k-${k}" aria-hidden="true"></i>${l}</button>`).join('')}</div>
     </div>
     <div class="cal-wrap">
       <div class="cal-grid"><div class="cal-wd" aria-hidden="true">${[...WD7].map((w, i) => `<span${i === 0 || i === 6 ? ' class="off"' : ''}>${w}</span>`).join('')}</div><div class="cal-days">${cells.join('')}</div></div>
       <section class="ov-card cal-agenda" id="cal-agenda" aria-labelledby="cal-ag-h" aria-live="polite"><header class="ov-h"><h2 id="cal-ag-h">${agH}</h2><span class="muted">${!S.calEdit && sel.length ? `${sel.length} 件` : ''}</span></header>${agenda}</section>
     </div>
-    <p class="foot-note">「自訂事項」是在這裡新增的，大家都看得到${canEdit() ? '，點清單裡的事項可以修改或刪除' : '（有人事資料編輯權限的人可以新增、修改）'}；面試、報到來自看板上的人和「已約面試」；工作手冊、例行工作的事項來自${M.local ? '「工作手冊」的週期和最後完成日' : '「HR工作清冊」寫的到期日和週期'}（點了會打開那一項；這一期的例行工作打勾後標「已完成」，提醒會提前出現在總覽和工作手冊）；LINE 通知是「例行工作 → LINE 定時通知」設定的發送時間；國定假日來自班表的「每月設定」。${M.meta ? '' : '工作清冊還沒連結，所以看不到工作手冊的事項。'}</p>`;
+    <div class="foot-note">${hint('cal', '點事項會打開那一項；上面的分類可以點，關掉不想看的。', `「自訂事項」是在這裡新增的，大家都看得到${canEdit() ? '，點清單裡的事項可以修改或刪除' : '（有人事資料編輯權限的人可以新增、修改）'}；面試、報到來自看板上的人和「已約面試」；工作手冊、例行工作的事項來自${M.local ? '「工作手冊」的週期和最後完成日' : '「HR工作清冊」寫的到期日和週期'}（點了會打開那一項；這一期的例行工作打勾後標「已完成」，提醒會提前出現在總覽和工作手冊）；LINE 通知是「例行工作 → LINE 定時通知」設定的發送時間；國定假日來自班表的「每月設定」。${M.meta ? '' : '工作清冊還沒連結，所以看不到工作手冊的事項。'}`)}</div>`;
   if (focusSel) { const f = root.querySelector(focusSel); if (f) { f.focus(); if (caret) try { f.setSelectionRange(caret[0], caret[1]); } catch {} } }
 }
 function toggleCheck(freq, itemId, on){
@@ -2911,6 +2930,16 @@ async function loadUsers(){
   catch (e) { U.error = e.message; }
   U.loading = false; renderUsers();
 }
+/* 管理頁排版（2026-12-03）：寬螢幕兩欄；每一段標題可以收合，標題旁寫狀態；104 自動送出預設收起來（很長） */
+const ADM_SEC = {};   // 段落 key → true＝收起來（使用者點過的）；沒點過用預設
+function admSec(key, html, st, o){
+  o = o || {};
+  const closed = key in ADM_SEC ? ADM_SEC[key] : !!o.closed;
+  let h = html.replace('<section class="ov-card"', `<section class="ov-card adm-sec${closed ? ' adm-closed' : ''}" data-adm="${key}"`)
+    .replace(/<header class="ov-h"><h2 id="([^"]+)">([^<]*)<\/h2>/, (m, id, t) => `<header class="ov-h"><h2 id="${id}"><button type="button" class="adm-tg" data-adm-tg="${key}" aria-expanded="${!closed}">${t}</button></h2>${st ? `<span class="adm-st">${esc(st)}</span>` : ''}`);
+  if (o.hint) h = h.replace(/<p class="muted">([\s\S]*?)<\/p>/, (m, inner) => inner.replace(/<[^>]+>/g, '').length > 60 ? `<div class="adm-hint">${hint('adm-' + key, '', inner)}</div>` : m);
+  return h;
+}
 function renderUsers(){
   const root = $('#users-view');
   if (!isAdmin()) { root.innerHTML = '<div class="adm"><p class="rt-empty">只有管理員可以看這一頁。</p></div>'; return; }
@@ -2931,17 +2960,29 @@ function renderUsers(){
     }).join('');
     people = admins + rows + (U.list.length ? '' : '<p class="rt-empty">還沒有加入任何同事。按「＋ 新增人員」，輸入同事的 Gmail 並勾選權限。</p>') + (U.loading ? '<p class="rt-empty">更新中…</p>' : '');
   }
-  root.innerHTML = `<div class="adm">
-    <h1>管理</h1>
-    <section class="ov-card"><header class="ov-h"><h2>人員與權限</h2><span class="sp"></span><button class="btn primary" type="button" data-u="add">＋ 新增人員</button></header>
+  const whenS = ms => new Date(ms).toLocaleString('zh-TW', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'});
+  const peopleSec = `<section class="ov-card"><header class="ov-h"><h2 id="us-h">人員與權限</h2><span class="sp"></span><button class="btn primary" type="button" data-u="add">＋ 新增人員</button></header>
       <p class="muted">用 Gmail 加入同事。名單內的人都能查看人事資料與打勾例行工作；其他動作依勾選的權限。</p>
       ${people}
-    </section>
-    ${recruitSectionHTML()}
-    ${manualSectionHTML()}
-    ${obAdminHTML()}
-    ${jobsSectionHTML()}
-    ${formSectionHTML()}
+    </section>`;
+  const rcSt = !FS.loaded ? '' : RC.rs && RC.rs.lastMail ? `上次收到履歷 ${whenS(RC.rs.lastMail)}` : '還沒收到履歷';
+  const mcSt = MC.local ? '已搬到看板編輯' : MC.configured ? '已連結試算表' : FS.loaded ? '尚未連結' : '';
+  const obSt = '104 小幫手：' + (!RN.configured ? '還沒設定' : !RN.lastSeen ? '還沒連線過' : rnOnline() ? '執行中' : '沒有在執行');
+  const flSt = !FS.loaded ? '' : FS.configured ? '已連結' : '尚未連結';
+  root.innerHTML = `<div class="adm">
+    <h1>管理</h1>
+    <div class="adm-cols">
+      <div class="adm-col">
+        ${admSec('us', peopleSec, U.list ? `${U.admins.length + U.list.length} 人（含管理員）` : '')}
+        ${admSec('jb', jobsSectionHTML(), `${S.jobs.length} 個職缺`)}
+        ${admSec('ob', obAdminHTML(), obSt, {closed:true})}
+      </div>
+      <div class="adm-col">
+        ${admSec('rc', recruitSectionHTML(), rcSt, {hint:true})}
+        ${admSec('fl', formSectionHTML(), flSt, {hint:true})}
+        ${admSec('mc', manualSectionHTML(), mcSt, {hint:true})}
+      </div>
+    </div>
   </div>`;
 }
 
@@ -4020,6 +4061,14 @@ rv.addEventListener('click', e => {
 });
 
 $('#users-view').addEventListener('click', e => {
+  const tg = e.target.closest('[data-adm-tg]');
+  if (tg) {   // 段落收合／展開
+    const k = tg.dataset.admTg, sec = tg.closest('.adm-sec');
+    ADM_SEC[k] = !(sec && sec.classList.contains('adm-closed'));
+    renderUsers();
+    const n = document.querySelector(`[data-adm-tg="${k}"]`); if (n) n.focus();
+    return;
+  }
   const b = e.target.closest('[data-u]'); if (!b) return;
   const act = b.dataset.u, u = (U.list || []).find(x => x.email === b.dataset.email);
   if (act === 'reload') { U.error = ''; loadUsers(); }
