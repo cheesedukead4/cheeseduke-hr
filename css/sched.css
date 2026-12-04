@@ -206,6 +206,10 @@ details.sc-card[open] > .sc-sum{margin-bottom:10px}
 .sc-adds legend{padding:0;margin-bottom:4px;font-weight:700}
 .sc-addl{display:flex;flex-wrap:wrap;gap:4px 14px;max-height:180px;overflow:auto}
 .sc-addl .sc-sub{margin-left:2px}
+.sc-addi{display:inline-flex;align-items:center;gap:6px}
+.sc-addi .btn.sm{min-height:28px;padding:2px 8px;font-size:12.5px}
+.sc-skipl{margin-top:8px}
+.sc-skipl .btn.sm{margin-left:6px}
 .sc-chgd{margin:0 0 8px}
 .sc-chgd > summary{cursor:pointer;font-weight:700}
 .sc-chg{margin:4px 0 0;padding-left:20px;max-height:220px;overflow:auto}
