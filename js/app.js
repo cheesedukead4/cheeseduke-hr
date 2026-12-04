@@ -4,7 +4,7 @@
  * 頁面（網址 #overview #cal #recruit #pipeline #routine #manual #sched #users）：總覽、行事曆、招募、新進人員・勞健保、例行工作、工作手冊、班表、管理（只有管理員）。
  *   「行事曆」把面試、報到、工作手冊的到期／週期事項、每週例行會議、LINE 定時通知、班表設定的國定假日排在月曆上（只是彙整，不另外存資料）。
  *   頁面之間的連動（2026-12-03 整理）：例行工作這一期打勾（rtCheckMap／rtInPeriod）→ 總覽、工作手冊的到期提醒不再出現，行事曆標「已完成」；
- *   總覽、行事曆、工作手冊點例行工作的項目 → 例行工作頁跳到那一項（S.rtFocus：rt:項目 id、an 出缺勤異常、nf LINE 定時通知）；
+ *   總覽、行事曆、工作手冊點例行工作的項目 → 例行工作頁跳到那一項（S.rtFocus：rt:項目 id、an 出缺勤異常、ot 加班補休時數、nf LINE 定時通知）；
  *   工作手冊「設 LINE 提醒」→ 例行工作頁的 LINE 定時通知帶入那一項（notify.mn 記得是哪一項，工作手冊顯示「LINE 提醒」）。
  *   「班表」頁在 sched-board.js（window.HRSched），格子與工時檢查在 sched-core.js（部門填寫頁 sched.html 共用）。
  * 流程（白板）：Gmail 撈履歷 → AI 篩選 → 邀約（選時 → 人事表）→ 面試（錄／不錄）→ 確認入職（要／不要）→ Offer → 報到 → 證件 → APOLLO → 勞健保。
@@ -2452,6 +2452,208 @@ function anHTML(){
     ${res ? `<p class="muted">${esc(md(AN.from))}～${esc(md(AN.to))} ${res.noForm ? '還沒補單的' : ''}異常共 ${res.rows.length} 筆、${res.people} 人${res.truncated || res.total > res.rows.length ? `（Apollo 有 ${res.total} 筆，只列前 ${res.rows.length} 筆）` : ''}。</p>` : ''}
     ${list}${send}</section>`;
 }
+/* ---------- 加班補休時數（例行工作頁；每週二。2026-12-04 從「每週加班補休時數自動統計工作台」Apps Script 搬進看板）----------
+ * 計算在 ot-hours.js（HROt）。來源：小幫手 1.10.0 { cdApollo:1, id, t:'otHours' } → r = { ok, file:{ name, b64 }, leave }（Apollo「報表中心 → 假別時數」補休報表 xlsx），
+ * 或人資自己選 Apollo 下載的 Excel（#ot-file）。算好就存成今天的週報（資料類別 ot，id＝統計日 YYYY-MM-DD，同一天再讀會蓋掉；最多留 104 週）。
+ * 給主管：下載圖片自己傳，或把文字發到 LINE 主管群組（notifySend）；或給主管唯讀連結 ot.html#t=代碼（雲端後端 otInfo，不用登入、只能看），
+ * 代碼存在同一類資料的 { id:'_link', t, on }（不是日期，otList 不會列出）；換新連結＝新代碼，舊的馬上失效。 */
+const OT = {busy:false, prog:'', err:'', steps:[], heads:null, sel:'', label:'', target:'', text:'', textFor:'', sent:'', del:'', ask:''};
+const OT_KEEP = 104;
+function otList(){
+  return ST.list('ot').filter(r => r && typeof r.id === 'string' && isDate(r.id) && Array.isArray(r.rows) && Array.isArray(r.tot) && r.tot.length === 4 && /^\d{4}-\d{2}$/.test(r.month || '') && /^\d{4}-\d{2}$/.test(r.prev || ''))
+    .map(r => Object.assign({}, r, {label:String(r.label || r.id).slice(0, 40), src:String(r.src || ''), by:String(r.by || ''), notes:(Array.isArray(r.notes) ? r.notes : []).map(String).slice(0, 10),
+      rows:r.rows.filter(x => Array.isArray(x) && x.length >= 7).map(x => [String(x[0]).slice(0, 20), String(x[1]).slice(0, 20), String(x[2]).slice(0, 30)].concat(x.slice(3, 7).map(n => Number(n) || 0)))}))
+    .sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+}
+const otLink = () => { const l = ST.get('ot', '_link'); return l && l.on !== false && /^[0-9a-f]{32}$/.test(l.t || '') ? l : null; };
+const otLinkUrl = t => new URL('ot.html#t=' + t, location.href.replace(/#.*$/, '')).href;
+/** 發 LINE 的文字：有主管連結就附在最後 */
+function otText(rec){ const l = otLink(); return HROt.lineText(rec) + (l ? `\n\n完整的表（可以看以前的週報）：${otLinkUrl(l.t)}` : ''); }
+/** 產生／換新／停用主管連結；LINE 文字沒改過的話跟著換 */
+function otSetLink(on){
+  const rec = otCur(), was = rec ? otText(rec) : null;
+  ST.save('ot', on ? {id:'_link', t:onbToken(), on:true, at:Date.now(), by:myName()} : Object.assign({}, ST.get('ot', '_link') || {id:'_link'}, {on:false, at:Date.now(), by:myName()}));
+  if (rec && OT.text === was) OT.text = otText(rec);
+  OT.ask = '';
+  toast(on ? '已產生主管連結（舊的連結失效）' : '已停用主管連結，主管打不開了');
+  renderRoutine();
+}
+const otNow = () => { const d = new Date(); return `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+function otParseErr(p){
+  const msg = {nohead:'這個檔案找不到標題列（要有「姓名」和「時數」的那一列）。', nocol:`這個檔案少了「${(p.missing || []).join('」「')}」欄。`,
+    nodate:'這個檔案找不到每一筆補休的給予日期（要知道是哪個月加班的）。', notot:`這個檔案裡沒有補休${p.leaves && p.leaves.length ? `（有的是：${p.leaves.join('、')}）` : ''}。`, empty:'這個檔案沒有資料。'}[p.err] || '這個檔案看不懂。';
+  const steps = p.err === 'notot' ? ['到 Apollo「Attendance → 報表中心 → 假別時數」，假別選「補休」再下載。']
+    : ['確認是 Apollo「Attendance → 報表中心 → 假別時數」假別選「補休」下載的報表（「欄位」勾有效期限、可用時數、已用時數、結算狀態）。', '還是不行的話，把這個畫面截圖給負責看板的人（下面是檔案的標題列）。'];
+  return Object.assign(new Error(msg), {steps, heads:p.headers || null});
+}
+function otNotes(rep, p){
+  const ym = s => `${+s.slice(0, 4)}/${+s.slice(5, 7)}`, f = HROt.fmt, L = [];
+  if (rep.older.length) L.push(`${ym(HROt.prevMonth(rep.prev))} 和更早的補休還有剩：${rep.older.slice(0, 8).map(x => `${x.name} ${f(x.h)}`).join('、')}${rep.older.length > 8 ? ` 等 ${rep.older.length} 人` : ''}（小時，沒有算進表裡）`);
+  if (rep.unknown.length) L.push(`這些部門不在原本工作台的部門裡，排在最後：${rep.unknown.join('、')}`);
+  if (rep.settled) L.push(`${rep.settled} 筆補休 Apollo 已結算，剩餘算 0`);
+  if (rep.noDate) L.push(`${rep.noDate} 筆補休沒有給予日期，沒有算進表裡`);
+  if (rep.future) L.push(`${rep.future} 筆補休的給予日在 ${ym(rep.month)} 以後，沒有算進表裡`);
+  if (p.other) L.push(`檔案裡另有 ${p.other} 筆不是補休，沒有算`);
+  return L;
+}
+async function otRun(getBytes){
+  if (OT.busy) return;
+  OT.busy = true; OT.err = ''; OT.steps = []; OT.heads = null; OT.sent = ''; OT.del = ''; renderRoutine();
+  try {
+    const got = await getBytes();
+    OT.prog = '讀 Excel、計算…'; renderRoutine();
+    let aoa;
+    try { aoa = await HROt.readXlsx(got.buf, await loadJSZip()); }
+    catch { throw Object.assign(new Error('這個檔案讀不出來（不是 Apollo 下載的 .xlsx，或 Excel 元件載入失敗）。'), {steps:['到 Apollo「Attendance → 報表中心 → 假別時數」，假別選「補休」，按「下載報表」，再選那個檔案。', '確認網路正常後再試一次。']}); }
+    const p = HROt.parse(aoa);
+    if (p.err) throw otParseErr(p);
+    const asOf = today(), rep = HROt.compute(p.rows, asOf);
+    const rec = HROt.record(rep, {id:asOf, label:OT.label.trim().slice(0, 40) || otNow(), at:Date.now(), by:myName(), src:got.src, notes:otNotes(rep, p)});
+    ST.save('ot', rec);
+    const old = otList().slice(OT_KEEP).map(r => r.id);
+    if (old.length) ST.removeMany('ot', old);
+    OT.sel = rec.id; OT.text = otText(rec); OT.textFor = rec.id; OT.label = '';
+    const el = document.getElementById('ot-label'); if (el) el.value = '';
+    toast(`已算好，存成 ${md(asOf)} 的週報（${rec.rows.length} 人）`);
+  } catch (e) { OT.err = e.message; OT.steps = e.steps || []; OT.heads = e.heads || null; }
+  OT.busy = false; OT.prog = ''; renderRoutine();
+}
+function otFromApollo(){
+  return otRun(async () => {
+    OT.prog = '找小幫手…'; renderRoutine();
+    let p;
+    try { p = await apHelper({t:'ping'}, 2500); } catch { throw AP_NOEXT(); }
+    if (anVer(p.version) < anVer('1.10.0')) throw Object.assign(new Error(`小幫手是 ${p.version || '舊版'}，要 1.10.0 以上才能從 Apollo 讀補休時數。`),
+      {steps:['到 chrome://extensions 把小幫手換成新版（解壓縮覆蓋資料夾）再按「重新載入」，然後重新整理看板。', '換之前也可以：到 Apollo「報表中心 → 假別時數」下載補休的 Excel，按「選 Excel 檔」。']});
+    OT.prog = '小幫手在 Apollo 下載補休的假別時數報表…'; renderRoutine();
+    const r = await apHelper({t:'otHours'}, 180000, x => { OT.prog = x; renderRoutine(); }).catch(() => { throw new Error('小幫手 3 分鐘沒有回應，請再按一次。'); });
+    if (!r.ok) throw Object.assign(new Error(r.message || 'Apollo 沒有回應'), {steps:Array.isArray(r.steps) ? r.steps : []});
+    if (!r.file || typeof r.file.b64 !== 'string' || !r.file.b64) throw new Error('小幫手沒有帶回 Excel 檔，請再按一次。');
+    const bin = atob(r.file.b64), u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    return {buf:u8, src:`Apollo（小幫手 ${p.version}）`};
+  });
+}
+function otFromFile(f){
+  if (!f) return;
+  if (!/\.xlsx$/i.test(f.name) || f.size > 8 * 1024 * 1024) { OT.err = '請選 Apollo 下載的 .xlsx 檔（8 MB 以內）。'; OT.steps = []; OT.heads = null; renderRoutine(); return; }
+  otRun(async () => ({buf:new Uint8Array(await f.arrayBuffer()), src:'檔案 ' + f.name.slice(0, 60)}));
+}
+function otSave(name, blob){
+  if (window.HRSched && HRSched.saveBlob) return HRSched.saveBlob(name, blob);
+  const a = document.createElement('a'), url = URL.createObjectURL(blob);
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+const otCur = () => otList().find(r => r.id === OT.sel) || null;
+async function otPng(){
+  const rec = otCur(); if (!rec) return;
+  try { if (document.fonts && document.fonts.ready) await document.fonts.ready; } catch {}
+  const cv = HROt.drawPng(rec, document), name = `每週加班補休時數統計_${rec.id.replace(/-/g, '')}.png`;
+  cv.toBlob(b => { if (b) { otSave(name, b); toast(`已下載 ${name}`); } }, 'image/png');
+}
+async function otExcel(){
+  const rec = otCur(); if (!rec || !window.HRSched || !HRSched.xlsx) return;
+  const t = HROt.table(rec).map(r => r.map(v => (typeof v === 'number' ? HROt.fmt(v) : String(v).replace(/\n/g, ''))));
+  t.push([], [`以上資料統計至 ${rec.label}`]);
+  const name = `每週加班補休時數統計_${rec.id.replace(/-/g, '')}.xlsx`;
+  try { otSave(name, await HRSched.xlsx('加班補休時數', t, [10, 10, 14, 16, 26, 18])); toast(`已下載 ${name}`); }
+  catch { OT.err = 'Excel 做不出來（Excel 元件載入失敗），請確認網路後再按一次。'; OT.steps = []; OT.heads = null; renderRoutine(); }
+}
+async function otSend(){
+  if (OT.busy || !OT.target || !OT.text.trim()) return;
+  OT.busy = true; OT.err = ''; OT.steps = []; OT.heads = null; OT.sent = ''; renderRoutine();
+  try {
+    const j = await AU.api('notifySend', {to:OT.target, title:'加班補休時數', text:OT.text});
+    NF.st = j.notify || NF.st;
+    OT.sent = `已發到${nfTargetName(OT.target)}。`;
+  } catch (e) { OT.err = e.message; }
+  OT.busy = false; renderRoutine();
+}
+function otClick(a){
+  const list = otList(), i = list.findIndex(r => r.id === OT.sel);
+  if (a === 'fetch') otFromApollo();
+  else if (a === 'file') { const f = document.getElementById('ot-file'); if (f && !OT.busy) f.click(); }
+  else if (a === 'older' && i >= 0 && i < list.length - 1) { OT.sel = list[i + 1].id; OT.del = ''; renderRoutine(); }
+  else if (a === 'newer' && i > 0) { OT.sel = list[i - 1].id; OT.del = ''; renderRoutine(); }
+  else if (a === 'png') otPng();
+  else if (a === 'xlsx') otExcel();
+  else if (a === 'send') otSend();
+  else if (a === 'retext') { const rec = otCur(); if (rec) { OT.text = otText(rec); OT.textFor = rec.id; renderRoutine(); } }
+  else if (a === 'link-new') { if (otLink()) { OT.ask = 'new'; renderRoutine(); } else otSetLink(true); }
+  else if (a === 'link-off') { OT.ask = 'off'; renderRoutine(); }
+  else if (a === 'link-yes') otSetLink(OT.ask === 'new');
+  else if (a === 'link-no') { OT.ask = ''; renderRoutine(); }
+  else if (a === 'link-copy') {
+    const inp = document.getElementById('ot-url');
+    if (inp) Promise.resolve(navigator.clipboard && navigator.clipboard.writeText(inp.value)).then(() => toast('已複製主管連結')).catch(() => { inp.select(); toast('請按 Ctrl+C 複製'); });
+  }
+  else if (a === 'del') { OT.del = OT.sel; renderRoutine(); }
+  else if (a === 'del-no') { OT.del = ''; renderRoutine(); }
+  else if (a === 'del-yes' && OT.del) {
+    const old = ST.get('ot', OT.del); OT.del = '';
+    if (old) { ST.remove('ot', old.id); OT.sel = ''; toast(`已刪除 ${old.label || old.id} 的週報`, () => { ST.save('ot', old); OT.sel = old.id; renderRoutine(); }, 10000); }
+    renderRoutine();
+  }
+}
+function otTableHTML(rec){
+  const t = HROt.table(rec), n = t.length, f = HROt.fmt, tot = t[n - 1];
+  let body = '';
+  for (let i = 1; i < n - 1; i++) {
+    const r = t[i], first = i === 1 || t[i - 1][0] !== r[0];
+    let span = 1;
+    if (first) while (i + span < n - 1 && t[i + span][0] === r[0]) span++;
+    body += `<tr>${first ? `<th scope="rowgroup" rowspan="${span}" class="ot-dept">${esc(r[0])}</th>` : ''}<td>${esc(r[1])}</td>${[2, 3, 4, 5].map(c => `<td class="num${c === 4 ? ' ot-pay' : ''}${c === 5 ? ' ot-sum' : ''}">${f(r[c])}</td>`).join('')}</tr>`;
+  }
+  return `<div class="ot-wrap"><table class="ot-table"><caption class="vh">${esc(rec.label)} 加班補休時數</caption>
+    <thead><tr>${t[0].map((h, c) => `<th scope="col"${c === 4 ? ' class="ot-pay"' : ''}>${esc(h).replace(/\n/g, '<br>')}</th>`).join('')}</tr></thead>
+    <tbody>${body}</tbody>
+    <tfoot><tr><th scope="row" colspan="2">總計</th>${[2, 3, 4, 5].map(c => `<td class="num${c === 4 ? ' ot-pay' : ''}">${f(tot[c])}</td>`).join('')}</tr></tfoot></table></div>
+    <p class="ot-stamp">以上資料統計至 ${esc(rec.label)}</p>`;
+}
+function otHTML(){
+  if (!canRoutine() || !window.HROt) return '';
+  const list = otList();
+  if (!OT.sel || !list.some(r => r.id === OT.sel)) OT.sel = list.length ? list[0].id : '';
+  const i = list.findIndex(r => r.id === OT.sel), rec = i >= 0 ? list[i] : null;
+  const tg = nfTargets(), dmK = new Set(((NF.st && NF.st.groups) || []).filter(g => g.type === 'user').map(g => g.k));
+  if (!OT.target || !tg.some(([k]) => k === OT.target)) OT.target = (tg.find(([k]) => k !== 'sched' && !dmK.has(k)) || tg.find(([k]) => k !== 'sched') || tg[0] || [''])[0];
+  if (rec && OT.textFor !== rec.id) { OT.text = otText(rec); OT.textFor = rec.id; OT.sent = ''; }
+  const del = rec && OT.del === rec.id;
+  const shown = rec ? `
+    <div class="ot-hist"><div class="f"><label for="ot-sel">週報紀錄（共 ${list.length} 週）</label><select id="ot-sel">${list.map((r, k) => `<option value="${esc(r.id)}"${r.id === rec.id ? ' selected' : ''}>${k === 0 ? '【最新】' : ''}${esc(r.label)}</option>`).join('')}</select></div>
+      <button class="btn sm ghost" type="button" data-ot="older"${i >= list.length - 1 ? ' disabled' : ''}>◀ 上一週</button><button class="btn sm ghost" type="button" data-ot="newer"${i <= 0 ? ' disabled' : ''}>下一週 ▶</button></div>
+    <p class="muted">${esc(md(rec.id))} 讀的${rec.src ? `・${esc(rec.src)}` : ''}${rec.by ? `・${esc(rec.by)}` : ''}・${rec.rows.length} 人</p>
+    ${rec.notes.length ? `<ul class="ot-notes">${rec.notes.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    ${otTableHTML(rec)}
+    <div class="cal-fa"><button class="btn sm" type="button" data-ot="png">下載圖片（.png）</button><button class="btn sm" type="button" data-ot="xlsx">下載 Excel</button><span class="sp"></span>
+      ${del ? `<span class="muted">刪掉 ${esc(rec.label)} 這週的紀錄？</span><button class="btn sm danger-solid" type="button" data-ot="del-yes">確定刪除</button><button class="btn sm ghost" type="button" data-ot="del-no">取消</button>`
+        : '<button class="btn sm ghost danger" type="button" data-ot="del">刪除這週的紀錄</button>'}</div>
+    <div class="an-send">
+      <div class="f"><label for="ot-target">發到哪個群組</label><select id="ot-target">${tg.length ? tg.map(([k, n]) => `<option value="${esc(k)}"${OT.target === k ? ' selected' : ''}>${esc(n)}</option>`).join('') : '<option value="">還沒有群組</option>'}</select></div>
+      <div class="f"><label for="ot-text">要發的內容（可以改）</label><textarea id="ot-text" rows="8" maxlength="4900">${esc(OT.text)}</textarea></div>
+      <div class="cal-fa"><button class="btn sm primary" type="button" data-ot="send"${OT.busy || !tg.length || !OT.target ? ' disabled' : ''}>發給主管群組</button><button class="btn sm ghost" type="button" data-ot="retext">內容恢復成這週的表</button>${OT.sent ? `<span class="nf-ok" role="status">${esc(OT.sent)}</span>` : ''}</div>
+      <p class="muted">LINE 機器人不能傳圖片：要給主管看圖，按「下載圖片」再自己傳到群組${otLink() ? '；文字最後附了主管連結' : ''}。</p>
+      ${tg.some(([k]) => k !== 'sched') ? '' : '<p class="muted">還沒有主管群組：把 LINE 機器人加進主管群組，在下面「LINE 定時通知」按「＋ 加群組／私訊」綁定。</p>'}
+    </div>` : `<p class="muted">還沒有週報紀錄。${S.loaded ? '' : '（讀取中…）'}</p>`;
+  return `<section class="ov-card an-card ot-card" aria-labelledby="ot-h"><header class="ov-h"><h2 id="ot-h">加班補休時數（Apollo）</h2></header>
+    <p class="muted">每週二：按「從 Apollo 讀補休時數」，小幫手會在你已登入的 Apollo 下載「報表中心 → 假別時數」的補休報表（只讀），看板算出每個人這個月、上個月的加班和剩餘時數，存成今天的週報（同一天再讀會蓋掉）。沒裝小幫手的電腦：自己在 Apollo 下載補休的 Excel，按「選 Excel 檔」。</p>
+    <div class="an-bar"><div class="f ot-lb"><label for="ot-label">統計時間（可不填，預設現在）</label><input class="inp" id="ot-label" maxlength="40" placeholder="例：2026.12.08 14:15" value="${esc(OT.label)}"></div>
+      <button class="btn primary" type="button" data-ot="fetch"${OT.busy ? ' disabled' : ''}>從 Apollo 讀補休時數</button><button class="btn" type="button" data-ot="file"${OT.busy ? ' disabled' : ''}>選 Excel 檔</button>${OT.busy && OT.prog ? `<span class="muted" role="status">${esc(OT.prog)}</span>` : ''}</div>
+    ${OT.err ? `<div class="cal-err" role="alert"><p>${esc(OT.err)}</p>${OT.steps.length ? `<ol>${OT.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}${OT.heads && OT.heads.length ? `<p class="ot-heads">標題列：${OT.heads.filter(Boolean).map(h => `「${esc(h)}」`).join('')}</p>` : ''}</div>` : ''}
+    ${shown}${otLinkHTML()}</section>`;
+}
+function otLinkHTML(){
+  const l = otLink(), ask = OT.ask && l ? OT.ask : '';
+  const conf = ask ? `<div class="cal-fa"><span class="muted">${ask === 'new' ? '換新連結後，舊的連結馬上打不開，要把新連結再給主管一次。確定？' : '停用後主管打不開這個連結（之後可以再產生新的）。確定？'}</span>
+      <button class="btn sm danger-solid" type="button" data-ot="link-yes">${ask === 'new' ? '確定換新' : '確定停用'}</button><button class="btn sm ghost" type="button" data-ot="link-no">取消</button></div>` : '';
+  return `<div class="ot-link"><h3 class="ot-lh">主管唯讀連結</h3>
+    <p class="muted">主管用手機或電腦打開就能看最新的週報、往前翻、下載圖片，<b>不用登入、不能改</b>（看不到員工編號和上面的提醒）。連結等於鑰匙，只給主管；外流了就按「換新連結」。</p>
+    ${l ? `<div class="sl-link"><input id="ot-url" readonly value="${esc(otLinkUrl(l.t))}" aria-label="主管唯讀連結"><button class="btn sm" type="button" data-ot="link-copy">複製</button><a class="btn sm" href="${esc(otLinkUrl(l.t))}" target="_blank" rel="noopener">開啟</a></div>
+      ${ask ? conf : `<div class="cal-fa"><button class="btn sm ghost" type="button" data-ot="link-new">換新連結</button><button class="btn sm ghost danger" type="button" data-ot="link-off">停用連結</button></div>`}`
+      : `<div class="cal-fa"><button class="btn sm" type="button" data-ot="link-new">產生主管連結</button></div>`}
+  </div>`;
+}
 /* ---------- 總覽「Apollo 出勤・簽核」（2026-12-03）：小幫手讀本月還沒補單的異常＋全公司還沒簽完的表單 → 人資看過按一下私訊提醒執行長 ---------- */
 // 表單：小幫手 1.7.0 起 { cdApollo:1, id, t:'forms' } → r = { ok, total, byKind:[{ kind, n }], byApprover:[{ name, n }], oldest, rows, truncated }。
 // 上次讀到的數字（只有統計，不含明細）存在這個瀏覽器（localStorage cd_ap_sum），下次打開總覽還看得到。
@@ -2680,7 +2882,7 @@ function renderRoutine(){
   const vals = {};
   root.querySelectorAll('.inp').forEach(i => { if (i.id) vals[i.id] = i.value; });
   root.innerHTML = `<div class="rt-intro">${hint('rt', '做完打勾；打勾後，總覽和工作手冊的提醒就不再出現。', `勾選紀錄依期間自動重新開始：每日於午夜、每週於週一、每月於 1 日、每年於 1 月 1 日（每年的項目只在要處理的月份出現）。每個人都可以打勾，會記下時間和打勾的人。${M.local ? '項目來自「工作手冊」（要改週期、最後完成日請到工作手冊），按「步驟」看說明與程序；也可以在這裡另外新增。' : '項目來自「HR工作清冊」試算表，按「步驟」看說明與程序；也可以在 App 裡另外新增。'}`)}</div>
-    <div class="rt-grid">${FREQS.map(rtColHTML).join('')}</div>${anHTML()}${nfHTML()}`;
+    <div class="rt-grid">${FREQS.map(rtColHTML).join('')}</div>${anHTML()}${otHTML()}${nfHTML()}`;
   for (const [id, v] of Object.entries(vals)) { const el = document.getElementById(id); if (el && root.contains(el)) el.value = v; }
   if (aid) {
     const el = document.getElementById(aid);
@@ -2688,7 +2890,7 @@ function renderRoutine(){
   }
   if (S.rtFocus && S.view === 'routine') {   // 從總覽、行事曆、工作手冊點過來：跳到那一項
     const f = S.rtFocus; S.rtFocus = '';
-    const el = f === 'an' ? root.querySelector('.an-card') : f === 'nf' ? root.querySelector('.nf-card') : f.startsWith('rt:') ? root.querySelector(`[data-rt-id="${CSS.escape(f.slice(3))}"]`) : null;
+    const el = f === 'an' ? root.querySelector('.an-card') : f === 'ot' ? root.querySelector('.ot-card') : f === 'nf' ? root.querySelector('.nf-card') : f.startsWith('rt:') ? root.querySelector(`[data-rt-id="${CSS.escape(f.slice(3))}"]`) : null;
     if (el) { el.scrollIntoView({block:'center'}); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2400); }
   }
 }
@@ -4182,6 +4384,8 @@ rv.addEventListener('submit', e => { if (e.target.id === 'nf-form') { e.preventD
 rv.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'an-text') { AN.text = t.value; return; }
+  if (t.id === 'ot-text') { OT.text = t.value; OT.sent = ''; return; }
+  if (t.id === 'ot-label') { OT.label = t.value; return; }
   if (t.id === 'an-from' || t.id === 'an-to') { AN[t.id.slice(3)] = t.value; return; }
   if (t.id === 'an-noform') { AN.noForm = t.checked; return; }
   if (t.id === 'an-only') { AN.only = t.checked; renderRoutine(); const el = document.getElementById('an-only'); if (el) el.focus(); return; }
@@ -4196,10 +4400,15 @@ rv.addEventListener('change', e => {
     return;
   }
   if (t.id === 'an-target') { AN.target = t.value; return; }
+  if (t.id === 'ot-target') { OT.target = t.value; OT.sent = ''; return; }
+  if (t.id === 'ot-sel') { OT.sel = t.value; OT.del = ''; renderRoutine(); const el = document.getElementById('ot-sel'); if (el) el.focus(); return; }
   nfField(t);
 });
+$('#ot-file').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; otFromFile(f); });   // 加班補休時數「選 Excel 檔」（input 放在 index.html，例行工作頁重畫時才不會不見）
 rv.addEventListener('keydown', e => { if (e.key === 'Escape' && NF.edit && e.target.closest('#nf-form')) { e.preventDefault(); nfStop(); } });
 rv.addEventListener('click', e => {
+  const ot = e.target.closest('[data-ot]');
+  if (ot) { if (!ot.disabled) otClick(ot.dataset.ot); return; }
   const an = e.target.closest('[data-an]');
   if (an) {
     const a = an.dataset.an;

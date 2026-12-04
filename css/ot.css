@@ -1,0 +1,26 @@
+/* 起士公爵｜每週加班補休時數主管唯讀頁（ot.html）— 套 apply.css 的品牌色，表格和看板「例行工作 → 加班補休時數」同一個樣子 */
+:root{ --line-2:#C9B78C; --pay-bg:var(--cd-gold-light); --pay-ink:var(--cd-text); }
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){ --line-2:#3E6249; --pay-bg:#3A3220; --pay-ink:var(--cd-gold-light); } }
+.otv-wide{max-width:980px}
+.vh{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.otv-bar{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:flex-end;margin:18px 0 12px}
+.otv-f{display:flex;flex-direction:column;gap:4px;min-width:min(100%,260px)}
+.otv-f label{font-size:13.5px;color:var(--ink-2);font-weight:500}
+.otv-f select{height:42px;border:1px solid var(--control);border-radius:10px;background:var(--surface);padding:0 10px;font-size:15px}
+.otv-b{height:42px;border:1px solid var(--control);border-radius:10px;background:var(--surface);color:var(--accent);font-weight:700;font-size:15px;padding:0 14px;cursor:pointer}
+.otv-b:disabled{opacity:.45;cursor:not-allowed}
+.otv-sp{flex:1 1 auto}
+.otv-msg{margin:0 0 10px;font-size:14px;color:var(--ink-2)}
+.otv-msg.bad{color:var(--danger)}
+.ot-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:10px}
+.ot-table{border-collapse:collapse;font-size:15px;min-width:640px;width:100%;background:var(--surface);color:var(--ink)}
+.ot-table th,.ot-table td{border:1px solid var(--line-2);padding:6px 10px;text-align:center;white-space:nowrap}
+.ot-table thead th{background:var(--band);color:var(--band-ink);font-weight:700;font-size:13.5px;line-height:1.35;white-space:normal}
+.ot-table .ot-pay,.ot-table thead th.ot-pay{background:var(--pay-bg);color:var(--pay-ink)}
+.ot-table .num{font-variant-numeric:tabular-nums}
+.ot-table .ot-sum{font-weight:700}
+.ot-table .ot-dept{font-weight:500}
+.ot-table tfoot th,.ot-table tfoot td{font-weight:700;background:var(--col)}
+.ot-table tfoot td.ot-pay{background:var(--pay-bg)}
+.ot-stamp{margin:10px 0 0;font-weight:700;color:var(--accent);font-size:15px}
+.otv-note{margin:4px 0 0;font-size:13.5px;color:var(--ink-2)}
