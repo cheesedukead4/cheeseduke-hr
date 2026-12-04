@@ -959,7 +959,7 @@ function onAct(act, el){
     case 'ap-close': if (B.ap && B.ap.st !== 'busy') { B.ap = null; render(); } break;
     case 'lv-read': lvRead(); break;
     case 'lv-apply': lvApply(); break;
-    case 'lv-all': case 'lv-none': if (B.lv && B.lv.plan) { B.lv.sel = new Set(act === 'lv-all' ? B.lv.plan.items.filter(x => x.warn !== 'off').map(x => x.key) : []); apxRefresh(); } break;
+    case 'lv-all': case 'lv-none': if (B.lv && B.lv.plan) { B.lv.sel = new Set(act === 'lv-all' ? B.lv.plan.items.filter(x => !x.warn).map(x => x.key) : []); apxRefresh(); } break;
     case 'lv-x': if (B.lv && B.lv.st !== 'busy') { B.lv = null; apxRefresh(); } break;
     case 'pc-read': pcRead(); break;
     case 'pc-csv': pcCsv(); break;
@@ -1256,7 +1256,7 @@ function lvHTML(){
   return box('', `${head}<p role="status"><b>要改 ${p.items.length} 天</b>：${info}。${L.truncated ? '<b>假單太多，小幫手只讀到一部分。</b>' : ''}</p>
     <p class="sc-sub">勾選的才會改看板班表；黃底的請先確認（預設沒勾）。整天請假改成「請假」，只請幾個小時的保留原本的班、記請假時數。改了之後記得再送一次 Apollo 班表。</p>
     <div class="sc-ap-tw sc-lv-tw"><table class="sc-ap-t"><thead><tr><th scope="col">套用</th><th scope="col">日期</th><th scope="col">部門</th><th scope="col">姓名</th><th scope="col">Apollo 假單</th><th scope="col">看板現在</th><th scope="col">套用後</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <div class="sc-ap-btns"><button class="btn primary" type="button" data-sc="lv-apply"${L.sel.size ? '' : ' disabled'}>套用勾選的（${L.sel.size} 天）</button><button class="btn" type="button" data-sc="lv-all">全選</button><button class="btn" type="button" data-sc="lv-none">全不選</button></div>`);
+    <div class="sc-ap-btns"><button class="btn primary" type="button" data-sc="lv-apply"${L.sel.size ? '' : ' disabled'}>套用勾選的（${L.sel.size} 天）</button><button class="btn" type="button" data-sc="lv-all">全選（黃底不勾）</button><button class="btn" type="button" data-sc="lv-none">全不選</button></div>`);
 }
 /** 打卡對照：看板班表 vs Apollo 上下班打卡，差 1 小時以上、沒打卡、沒排班卻打卡的列出來 */
 function pcCompare(m, rows, from, to){
@@ -1274,13 +1274,19 @@ function pcCompare(m, rows, from, to){
     if (tout && (!o.out || isFinite(b) && !(b <= o.b))) { o.out = tout; o.b = b; }
     punch.set(k, o);
   }
-  const issues = [], people = new Set(); let checked = 0;
+  const issues = [], people = new Set(), unsched = []; let checked = 0;
+  const dates = []; for (let date = from; date <= to; date = SC.addDays(date, 1)) dates.push(date);
   const list = staffAll().filter(s => needSched(s) || monthRecs(m).some(r => r.sid === s.id));
   for (const s of list) {
     const rec = ST.get('sched', `${m}|${s.id}`), dept = (rec && rec.dept) || s.dept || NO_DEPT;
     if (sk.has(dept) || s.nosched) continue;
     const days = daysOf(m, s.id);
-    for (let date = from; date <= to; date = SC.addDays(date, 1)) {
+    if (!dates.some(date => days[date.slice(8)])) {   // 這段期間班表整個還沒排：不一天一天列，合併成一行
+      const n = dates.filter(date => { const p = punch.get(s.id + '|' + date); return p && (p.in || p.out); }).length;
+      if (n) { unsched.push({s, dept, n}); people.add(s.id); }
+      continue;
+    }
+    for (const date of dates) {
       const d = days[date.slice(8)] || null, p = punch.get(s.id + '|' + date) || null, has = p && (p.in || p.out);
       const add = why => issues.push({date, dept, s, d, p, why});
       if (has) people.add(s.id);
@@ -1296,7 +1302,8 @@ function pcCompare(m, rows, from, to){
     }
   }
   issues.sort((a, b) => a.dept.localeCompare(b.dept, 'zh-Hant') || byNo(a.s, b.s) || (a.date < b.date ? -1 : 1));
-  return {issues, checked, people:people.size, nostaff:[...nostaff.values()]};
+  unsched.sort((a, b) => a.dept.localeCompare(b.dept, 'zh-Hant') || byNo(a.s, b.s));
+  return {issues, checked, people:people.size, nostaff:[...nostaff.values()], unsched};
 }
 async function pcRead(){
   if (!can() || apxBusy()) return;
@@ -1313,9 +1320,10 @@ async function pcRead(){
 const pTxt = p => p ? `${p.in || '—'}–${p.out || '—'}` : '—';
 function pcCsv(){
   const P = B.pc; if (!P || P.st !== 'ok') return;
-  const rows = [['日期', '部門', '員工編號', '姓名', '班表', '上班卡', '下班卡', '說明']].concat(P.issues.map(x => [x.date, x.dept, x.s.no || '', x.s.name, dayShort(x.d), x.p ? x.p.in : '', x.p ? x.p.out : '', x.why]));
+  const rows = [['日期', '部門', '員工編號', '姓名', '班表', '上班卡', '下班卡', '說明']].concat(P.issues.map(x => [x.date, x.dept, x.s.no || '', x.s.name, dayShort(x.d), x.p ? x.p.in : '', x.p ? x.p.out : '', x.why]))
+    .concat((P.unsched || []).map(x => [`${P.from}～${P.to}`, x.dept, x.s.no || '', x.s.name, '未排', '', '', `這段期間班表還沒排，有打卡 ${x.n} 天`]));
   download(`打卡對照_${P.from}_${P.to}.csv`, csv(rows));
-  toast(`已匯出 ${P.issues.length} 筆打卡對照`);
+  toast(`已匯出 ${rows.length - 1} 筆打卡對照`);
 }
 function pcHTML(){
   const P = B.pc; if (!P) return '';
@@ -1326,10 +1334,12 @@ function pcHTML(){
   if (P.st === 'busy') return box('', `${head}<p role="status" aria-live="polite"><b>讀取中：</b>${esc(P.prog || '')}</p>`, false);
   if (P.st === 'err') return box('need', `${head}<p role="status"><b>${esc(P.message)}</b></p>${P.steps.length ? `<ol>${P.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}`);
   const info = `對照 ${P.checked} 個上班天、${P.people} 人有打卡紀錄${P.nostaff.length ? `；Apollo 有打卡、看板找不到的人：${P.nostaff.slice(0, 10).map(esc).join('、')}${P.nostaff.length > 10 ? '…' : ''}` : ''}${P.truncated ? '；<b>打卡太多，小幫手只讀到一部分</b>' : ''}`;
-  if (!P.issues.length) return box('ok', `${head}<p role="status"><b>✓ 打卡和班表都對得上</b>（差不到 1 小時）。</p><p class="sc-sub">${info}。</p>`);
+  const un = P.unsched || [];
+  const unLine = un.length ? `<p><b>這段期間班表還沒排、但有打卡的 ${un.length} 人</b>（等部門排好班再對照）：${un.slice(0, 40).map(x => `${esc(x.s.name)}（${esc(x.dept)}，${x.n} 天）`).join('、')}${un.length > 40 ? '…' : ''}</p>` : '';
+  if (!P.issues.length) return box(un.length && !P.checked ? '' : 'ok', `${head}<p role="status"><b>${P.checked ? '✓ 有排班的天，打卡和班表都對得上' : '這段期間看板還沒有排好的班，沒辦法對照打卡'}</b>${P.checked ? '（差不到 1 小時）' : ''}。</p>${unLine}<p class="sc-sub">${info}。</p>${un.length ? '<div class="sc-ap-btns"><button class="btn" type="button" data-sc="pc-csv">下載 CSV</button></div>' : ''}`);
   const shown = P.issues.slice(0, 400);
   const rows = shown.map(i => `<tr><td>${md(i.date)}</td><td>${esc(i.dept)}</td><td>${esc(i.s.name)}</td><td>${esc(dayShort(i.d))}</td><td>${esc(pTxt(i.p))}</td><td>${esc(i.why)}</td></tr>`).join('');
-  return box('need', `${head}<p role="status"><b>有 ${P.issues.length} 筆要看一下</b>：${info}。</p>
+  return box('need', `${head}<p role="status"><b>有 ${P.issues.length} 筆要看一下</b>：${info}。</p>${unLine}
     <p class="sc-sub">實際工時＝下班卡－上班卡（含休息），和班表的上下班時間差 1 小時以上才列；公差不比；請幾個小時假的會扣掉。打卡只用來對照，不會存。</p>
     <div class="sc-ap-tw"><table class="sc-ap-t"><thead><tr><th scope="col">日期</th><th scope="col">部門</th><th scope="col">姓名</th><th scope="col">班表</th><th scope="col">打卡</th><th scope="col">說明</th></tr></thead><tbody>${rows}</tbody></table></div>
     ${P.issues.length > shown.length ? `<p class="sc-sub">只列前 ${shown.length} 筆，全部請下載 CSV。</p>` : ''}
@@ -1549,7 +1559,11 @@ function download(name, text){
 }
 function exportList(){
   const names = B.dept ? [B.dept] : deptNames().concat(staffAll().some(s => needSched(s) && !s.dept) ? [NO_DEPT] : []);
-  return names.flatMap(n => staffOfDept(n, B.month).map(s => ({s, dept:n})));
+  const all = names.flatMap(n => staffOfDept(n, B.month).map(s => ({s, dept:n})));
+  // 員工資料的部門和班表記的部門不一樣時（例如員工「東橋」、班表「永康東橋」），兩個部門都會算到他：只留一次，以班表記的部門為準（不然 Apollo 會回「重覆日期」）
+  const pick = new Map();
+  for (const x of all) { const prev = pick.get(x.s.id), rec = ST.get('sched', `${B.month}|${x.s.id}`); if (!prev || (rec && rec.dept === x.dept && prev.dept !== rec.dept)) pick.set(x.s.id, x); }
+  return all.filter(x => pick.get(x.s.id) === x);
 }
 const hDec = t => t ? fmtH(Math.round((+t.slice(0, 2) + +t.slice(3, 5) / 60) * 100) / 100) : '';
 function exportDetail(){
