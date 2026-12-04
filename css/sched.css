@@ -373,3 +373,9 @@ details.sc-card[open] > .sc-sum{margin-bottom:10px}
 @media (min-width:640px){ .lf-grid{grid-template-columns:repeat(3,1fr)} }
 .sc-ap-errs li{margin:2px 0}
 .sc-ap-more > summary{cursor:pointer;font-size:13px;color:var(--ink-2);margin:6px 0}
+/* 部門改名（2026-12-04）：「各部門班表」那一列下面打開的輸入列 */
+.sc-t tr.sc-ren td{white-space:normal;background:var(--accent-soft)}
+.sc-ren .inp{height:32px;width:14em;max-width:100%;font-size:13px}
+.sc-ren .sc-warn,.sc-ren .sc-sub{margin:4px 0}
+.sc-ren td > *{position:sticky;left:8px;max-width:min(680px, calc(100vw - 72px))}   /* 手機：表格左右捲動時輸入列留在畫面裡 */
+.sc-alias{margin:4px 0;padding-left:20px;font-size:13px}

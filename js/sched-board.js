@@ -25,7 +25,8 @@ const B = {
   dept:'', grid:null, gridKey:'', imp:null, shImp:null, q:'', confirm:'', confirmT:0, ctx:{}, expMsg:'', year:0,
   apSt:null, impSkip:new Set(), impOff:new Set(), stPaste:false,   // 員工名單：從 Apollo 讀的狀態、新增裡取消勾選的人、勾了標成離職的人（staff id）、「貼上」那塊有沒有打開
   shDept:'', shQ:'', shOnly:false, shAll:false,  // 班別設定：「選部門、勾班別」選的部門、搜尋、只看已勾
-  stQ:'', stDept:'', stEmpty:false, stEmptySet:null   // 班別時間：搜尋、部門、只看還沒填時間的（勾的那一刻的清單）
+  stQ:'', stDept:'', stEmpty:false, stEmptySet:null,   // 班別時間：搜尋、部門、只看還沒填時間的（勾的那一刻的清單）
+  ren:null   // 部門改名：{ from, to, err }
 };
 const toast = m => { if (B.ctx.toast) B.ctx.toast(m); };
 const can = () => !!AU && AU.can('sched');
@@ -52,6 +53,51 @@ const deptRec = name => deptRecs().find(d => d.name === name) || null;
 const statusRec = (m, d) => d ? ST.get('sched', `${m}|_d|${d.id}`) : null;
 const skipSet = () => new Set(Array.isArray(cfg().skip) ? cfg().skip : []);
 const needSched = s => s.on !== false && !s.nosched;
+/* ---------- 部門改名（2026-12-04）：整個部門一起改；新名稱已經有了＝合併 ---------- */
+const cleanDept = v => String(v == null ? '' : v).replace(/[\s　]+/g, ' ').trim().slice(0, 40);
+/** 匯入員工名單（從 Apollo 讀、貼上 Excel）時的部門對照 {Apollo 的舊名: 看板的新名} */
+const deptAlias = () => { const a = cfg().deptAlias; return a && typeof a === 'object' && !Array.isArray(a) ? a : {}; };
+/** 這個部門名稱有沒有在用（員工、部門紀錄、不需要班表的部門、任何月份的班表） */
+const deptUsed = name => ST.list('staff').some(s => s && s.dept === name) || deptRecs().some(d => d.name === name) || skipSet().has(name) || ST.list('sched').some(r => r && r.sid && r.dept === name);
+/** 新名稱有沒有問題：回錯誤訊息，沒問題回 '' */
+function renameErr(from, to){
+  if (!to) return '請輸入新的部門名稱。';
+  if (to === from) return '名稱沒有改。';
+  if (to === NO_DEPT) return `不能改成「${NO_DEPT}」。`;
+  if (/[,，、;；\s]/.test(to)) return '部門名稱不能有空白、逗號、頓號或分號（班別的「適用部門」用這些符號分開部門）。';
+  return '';
+}
+/** 整個部門改名：員工、各月班表、部門紀錄（填寫連結不變）、不需要班表、班別適用部門、送 Apollo 紀錄、匯入對照一起改。
+ *  新名稱已經有了＝合併：保留新名稱那個部門的填寫連結和送出／鎖定狀態，舊部門的連結失效。 */
+function renameDept(from, to){
+  const t = Date.now(), by = me(), merge = deptUsed(to), c = cfg();
+  const oldD = deptRec(from), newD = merge ? deptRec(to) : null;
+  const staff = ST.list('staff').filter(s => s && s.id && s.dept === from).map(s => Object.assign({}, s, {dept:to, updatedAt:t, updatedBy:by}));
+  const recs = [], drop = [];
+  for (const r of ST.list('sched')) {
+    if (!r || !r.id) continue;
+    if (oldD && newD && r.id.endsWith(`|_d|${oldD.id}`)) { drop.push(r.id); continue; }   // 合併：舊部門的送出／鎖定狀態不留
+    const ap = Array.isArray(r.ap) && r.ap.some(a => a && a.dept === from) ? r.ap.map(a => a && a.dept === from ? Object.assign({}, a, {dept:to}) : a) : null;
+    if (r.dept === from || ap) recs.push(Object.assign({}, r, r.dept === from ? {dept:to} : {}, ap ? {ap} : {}));
+  }
+  if (staff.length) ST.saveMany('staff', staff);
+  if (recs.length) ST.saveMany('sched', recs);
+  if (drop.length) ST.removeMany('sched', drop);
+  if (oldD) { if (newD) ST.remove('depts', oldD.id); else ST.save('depts', Object.assign({}, oldD, {name:to})); }
+  const uniq = list => { const out = []; for (const x of list) { const v = x === from ? to : x; if (!out.includes(v)) out.push(v); } return out; };
+  const fixSh = list => Array.isArray(list) ? list.map(x => x && typeof x === 'object' && deptList(x).includes(from) ? Object.assign({}, x, {d:uniq(deptList(x)).join(', ')}) : x) : list;
+  const sk = Array.isArray(c.skip) ? c.skip : [];
+  const al = Object.assign({}, deptAlias());
+  for (const k of Object.keys(al)) if (al[k] === from) al[k] = to;
+  al[from] = to; delete al[to];   // 改回原來的名稱：不要繞圈
+  const patch = {skip: merge ? sk.filter(x => x !== from) : uniq(sk), deptAlias:al};
+  if (Array.isArray(c.shifts)) patch.shifts = fixSh(c.shifts);
+  if (Array.isArray(c.shiftsHidden)) patch.shiftsHidden = fixSh(c.shiftsHidden);
+  saveCfg(patch);
+  for (const k of ['dept', 'shDept', 'stDept']) if (B[k] === from) B[k] = to;
+  B.grid = null; B.gridKey = '';
+  return {merge, staff:staff.length, recs:recs.filter(r => r.sid).length, lostLink:!!(oldD && newD && oldD.t)};
+}
 /** 要排班表的部門（「班表設定」勾了不需要班表的部門、全部員工都不需要班表的部門不列） */
 function deptNames(){
   const out = [], sk = skipSet();
@@ -216,18 +262,34 @@ function renderDepts(){
       : live ? `<button type="button" class="btn" data-sc="copy" data-d="${esc(name)}">複製連結</button>${confirmBtn('regen|' + id, '換新連結', '舊連結會失效，確定？')}${confirmBtn('off|' + id, '停用', '確定停用？')}`
       : `<button type="button" class="btn" data-sc="make" data-d="${esc(name)}">產生填寫連結</button>`;
     const lockBtn = !c || !s.staff.length ? '' : st && st.lock ? `<button type="button" class="btn" data-sc="unlock" data-d="${esc(name)}">解除鎖定</button>` : `<button type="button" class="btn" data-sc="lock" data-d="${esc(name)}" title="鎖定後部門連結只能看、不能改">鎖定</button>`;
+    const renBtn = c ? `<button type="button" class="btn" data-sc="ren" data-d="${esc(name)}" aria-expanded="${!!(B.ren && B.ren.from === name)}">改名</button>` : '';
     return `<tr${B.dept === name ? ' class="on"' : ''}>
       <th scope="row"><button type="button" class="link" data-sc="open" data-d="${esc(name)}">${esc(name)}</button></th>
       <td>${s.staff.length} 人</td><td>${s.staff.length ? `${s.full}/${s.staff.length} 人排滿` : '—'}</td>
       <td>${statusChip(name, B.month)}</td><td>${chk}</td>
       <td class="sc-acts">${link}</td>
-      <td class="sc-acts"><button type="button" class="btn${B.dept === name ? ' primary' : ''}" data-sc="open" data-d="${esc(name)}">${B.dept === name ? '班表在下面' : '開啟班表'}</button>${lockBtn}</td></tr>`;
+      <td class="sc-acts"><button type="button" class="btn${B.dept === name ? ' primary' : ''}" data-sc="open" data-d="${esc(name)}">${B.dept === name ? '班表在下面' : '開啟班表'}</button>${lockBtn}${renBtn}</td></tr>${c && B.ren && B.ren.from === name ? renRowHTML(name) : ''}`;
   }).join('');
   el.innerHTML = `<div class="ov-h"><h2>各部門班表</h2><span class="sc-sub">${+B.month.slice(5)} 月・部門送出後確認、鎖定、匯出</span></div>
     ${noDept ? `<p class="sc-warn">有 ${noDept} 位在職員工沒有部門，班表連結看不到他們；請在下面「員工名單」填上部門。</p>` : ''}
     <div class="sc-tw"><table class="sc-t"><thead><tr><th scope="col">部門</th><th scope="col">人數</th><th scope="col">排班進度</th><th scope="col">狀態</th><th scope="col">工時檢查</th><th scope="col">填寫連結</th><th scope="col"><span class="sr-only">動作</span></th></tr></thead><tbody>${rows}</tbody></table></div>
     ${sk.length || noNeed ? `<p class="foot-note">${sk.length ? `不需要班表的部門：${sk.map(esc).join('、')}（在「班表設定」改）。` : ''}${noNeed ? `另有 ${noNeed} 位員工設成不需要班表（在「員工名單」的「要排班」改）。` : ''}</p>` : ''}
     ${c ? hint('sc-depts', '', '部門主管用填寫連結填好後按「送出給人資」，你在這裡確認沒問題再鎖定、匯出。「複製連結」後用 LINE 或 Email 傳給部門主管；連結不用登入、只看得到自己部門。連結外流時按「換新連結」，舊的就不能用了。') : ''}`;
+}
+/** 「改名」打開的那一列：輸入新名稱；新名稱已經有了要再按一次確認（合併） */
+function renRowHTML(name){
+  const r = B.ren, to = cleanDept(r.to), merge = !renameErr(name, to) && deptUsed(to), on = B.confirm === 'ren-go';
+  const n = ST.list('staff').filter(s => s && s.dept === name).length, nm = new Set(ST.list('sched').filter(x => x && x.sid && x.dept === name).map(x => x.date)).size;
+  const d = deptRec(name), dt = merge ? deptRec(to) : null;
+  const what = `會一起改：這個部門的 ${n} 位員工（含離職）${nm ? `、${nm} 個月的班表` : ''}、班別的「適用部門」${d && d.t && !dt ? '；填寫連結不變，部門主管不用換連結' : ''}。之後「從 Apollo 讀員工名單」或貼上 Excel 時，「${name}」會自動換成新名稱。`;
+  const mg = merge ? `<p class="sc-warn" role="status">「${esc(to)}」已經有了：會把「${esc(name)}」的人和班表併到「${esc(to)}」。${dt ? `合併後用「${esc(to)}」的填寫連結和送出、鎖定狀態${d && d.t ? `，「${esc(name)}」原本的填寫連結會失效` : ''}。` : ''}</p>` : '';
+  return `<tr class="sc-ren"><td colspan="7"><div class="sc-row">
+      <label class="sc-f" for="sc-ren-in">「${esc(name)}」改成</label>
+      <input class="inp" id="sc-ren-in" type="text" maxlength="40" value="${esc(r.to)}" aria-describedby="sc-ren-what"${r.err ? ' aria-invalid="true"' : ''}>
+      <button type="button" class="btn${on ? ' danger' : ' primary'}" id="sc-ren-go" data-sc="ren-go">${on ? '確定合併' : merge ? '合併' : '改名'}</button>
+      <button type="button" class="btn" data-sc="ren-x">取消</button></div>
+    ${r.err ? `<p class="sc-warn" role="alert">${esc(r.err)}</p>` : ''}${mg}
+    <p class="sc-sub" id="sc-ren-what">${esc(what)}</p></td></tr>`;
 }
 function renderGrid(){
   const sec = document.getElementById('sc-gridsec');
@@ -508,7 +570,7 @@ function staffDiff(s, n){
   return out;
 }
 function impPlan(){
-  const all = staffAll(), rows = B.imp.rows, plan = {add:[], upd:[], chg:[], same:0, off:[], gone:0};
+  const al = deptAlias(), all = staffAll(), rows = B.imp.rows.map(r => r.dept && al[r.dept] ? Object.assign({}, r, {dept:al[r.dept]}) : r), plan = {add:[], upd:[], chg:[], same:0, off:[], gone:0};
   for (const r of rows) {
     const s = matchStaff(r, all, rows);
     if (!s) { if (r.on === false) plan.gone++; else plan.add.push(r); continue; }   // 已經離職、看板也沒有的人不加
@@ -628,7 +690,17 @@ function renderSet(){
       <label class="sc-f sc-big" for="sc-ap-H">國定假日</label><select class="inp" id="sc-ap-H"${c ? '' : ' disabled'}>${apOpts(apMap().H, ['H0001', 'M0002'])}</select>
       <label class="sc-f sc-big" for="sc-ap-L">請假（整天）</label><select class="inp" id="sc-ap-L"${c ? '' : ' disabled'}>${apOpts(apMap().L, ['H0001'])}</select>
     </div>
-    <p class="sc-sub">選「不匯出」的日子不會出現在匯入檔裡（請假請在 Apollo 另外請假）。</p>`;
+    <p class="sc-sub">選「不匯出」的日子不會出現在匯入檔裡（請假請在 Apollo 另外請假）。</p>
+    ${aliasHTML(c)}`;
+}
+/** 「各部門班表」改過名的部門：匯入員工名單時自動換名稱 */
+function aliasHTML(c){
+  const list = Object.entries(deptAlias()).filter(([a, b]) => a && b && a !== b);
+  if (!list.length) return '';
+  return `<h3 class="sc-h3">匯入員工名單時的部門對照</h3>
+    <p class="sc-sub">在「各部門班表」改過名的部門。從 Apollo 讀員工名單或貼上 Excel 時，左邊的名稱會自動換成右邊的：</p>
+    <ul class="sc-alias">${list.map(([a, b]) => `<li>${esc(a)} → ${esc(b)}</li>`).join('')}</ul>
+    ${c ? `<div class="sc-row">${confirmBtn('alias-clear', '清除對照', '確定清除？之後照 Apollo 的名稱')}</div>` : ''}`;
 }
 /* ---------- LINE 群組改班表（設定存在雲端後端：金鑰、Webhook 代碼、綁定的群組；這裡只顯示和操作）---------- */
 const LN = {data:null, busy:false, err:'', tokEdit:false, helpOpen:false};
@@ -738,6 +810,29 @@ function onAct(act, el){
     case 'y-go': B.month = el.dataset.ym; B.grid = null; B.gridKey = ''; render(); window.scrollTo({top:0, behavior:'smooth'}); break;
     case 'open': B.dept = B.dept === name ? '' : name; render(); if (B.dept) setTimeout(() => { const s = document.getElementById('sc-gridsec'); if (s) s.scrollIntoView({behavior:'smooth', block:'start'}); }, 30); break;
     case 'close': B.dept = ''; render(); break;
+    case 'ren': {
+      B.ren = B.ren && B.ren.from === name ? null : {from:name, to:name, err:''}; B.confirm = ''; render();
+      if (B.ren) setTimeout(() => { const i = document.getElementById('sc-ren-in'); if (i) { i.focus(); i.select(); } }, 30);
+      break;
+    }
+    case 'ren-x': { const f = B.ren && B.ren.from; B.ren = null; B.confirm = ''; render(); const b = f && [...document.querySelectorAll('#sc-depts [data-sc="ren"]')].find(x => x.dataset.d === f); if (b) b.focus(); break; }
+    case 'ren-go': {
+      if (!B.ren || !can()) return;
+      const i = document.getElementById('sc-ren-in'), from = B.ren.from, to = cleanDept(i ? i.value : B.ren.to);
+      B.ren.to = to; B.ren.err = renameErr(from, to);
+      if (B.ren.err) { render(); const j = document.getElementById('sc-ren-in'); if (j) j.focus(); return; }
+      if (deptUsed(to) && B.confirm !== act) { setConfirm(act); return; }   // 合併要再按一次（在輸入框再按 Enter 也可以）
+      B.confirm = ''; B.ren = null;
+      const r = renameDept(from, to);
+      toast(`${r.merge ? `已把「${from}」併到「${to}」` : `「${from}」已改成「${to}」`}：${r.staff} 位員工、${r.recs} 份班表${r.lostLink ? `；「${from}」原本的填寫連結已失效` : ''}`);
+      render();
+      const nb = [...document.querySelectorAll('#sc-depts th [data-sc="open"]')].find(x => x.dataset.d === to); if (nb) nb.focus();   // 鍵盤焦點回到改好的部門
+      break;
+    }
+    case 'alias-clear': {
+      if (B.confirm !== act) { setConfirm(act); return; }
+      B.confirm = ''; saveCfg({deptAlias:{}}); toast('已清除部門對照：之後匯入員工名單會照 Apollo 的部門名稱'); render(); break;
+    }
     case 'make': { const d = ensureDept(name); ST.save('depts', Object.assign({}, deptRec(name) || d, {t:newToken(), on:true, at:Date.now(), by:me()})); copyLink(name); render(); break; }
     case 'copy': copyLink(name); break;
     case 'regen': case 'off': {
@@ -882,7 +977,21 @@ function bind(root){
       ST.save('staff', Object.assign({}, s, {[f]:v, updatedAt:Date.now(), updatedBy:me()}));
     }
   });
+  root.addEventListener('keydown', e => {
+    if (e.target.id !== 'sc-ren-in') return;
+    if (e.key === 'Enter') { e.preventDefault(); onAct('ren-go', e.target); }
+    else if (e.key === 'Escape') { e.preventDefault(); onAct('ren-x', e.target); }
+  });
   root.addEventListener('input', e => {
+    if (e.target.id === 'sc-ren-in') {   // 打字時更新「改名／合併」的提示，保留游標
+      if (!B.ren) return;
+      const was = cleanDept(B.ren.to), had = !!B.ren.err;
+      B.ren.to = e.target.value; B.ren.err = '';
+      if (B.confirm === 'ren-go') B.confirm = '';
+      const now = cleanDept(B.ren.to), m = x => !renameErr(B.ren.from, x) && deptUsed(x);
+      if (had || m(was) !== m(now)) keep(document.getElementById('sc-depts'), renderDepts);
+      return;
+    }
     if (e.target.id === 'sc-q') { B.q = e.target.value.trim(); keep(document.getElementById('sc-staff'), renderStaff); }
     else if (e.target.id === 'sc-shq2') { B.shQ = e.target.value; keep(document.getElementById('sc-shift'), renderShifts); }
     else if (e.target.id === 'sc-stq') { B.stQ = e.target.value; keep(document.getElementById('sc-shift'), renderShifts); }
@@ -1203,6 +1312,6 @@ window.HRSched = {
   badge: () => { try { return deptNames().filter(n => { const st = statusRec(B.month, deptRec(n)); return st && st.st === 'sent' && !st.lock; }).length; } catch { return 0; } },
   day: dayFor,   // 例行工作頁「出缺勤異常」對照看板班表
   open: (m, dept) => { if (!SC.isMonth(m)) return; if (B.month !== m && B.ap && B.ap.st !== 'busy') B.ap = null; B.month = m; B.dept = dept || ''; B.grid = null; B.gridKey = ''; },
-  _test: {parseStaff, parseCSV, staffFromApollo}
+  _test: {parseStaff, parseCSV, staffFromApollo, renameDept, renameErr, deptAlias}
 };
 })();
