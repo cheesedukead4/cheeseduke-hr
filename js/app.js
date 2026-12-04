@@ -567,7 +567,7 @@ const AP_JOB_REQ = {co:'公司名稱', ind:'產業別', type:'職務類別', tit
 const AP_HR_REQ = {title:'職稱', empType:'身分類別', dept:'所屬單位（部門代碼）', boss:'直屬主管（工號）', region:'地區'};
 /* 部門代碼（來自人員組成表 2026-10-28）：所屬單位要填代碼 */
 const AP_DEPTS = [['A01', '管理部'], ['A03', '物管組'], ['A04', '生產組'], ['002', '客服'], ['005', '通路'], ['006', '電商'], ['016', '京站百貨'], ['020', '永康東橋'], ['024', '行銷部(新)'], ['036', '新光A11']];
-const AP = {msg:'', msgId:'', busy:false, missing:null};
+const AP = {msg:'', msgId:'', busy:false, missing:null, hire:null};   // hire：送到 Apollo（小幫手 1.9.0）的狀態，見 apHireHTML
 const apStart = h => (h.offer && isDate(h.offer.f.date) && h.offer.f.date) || (isDate(h.startDate) && h.startDate) || '';
 /** 還沒填的必填（新人的、人資的分開）：規則和雲端後端 apMissing_ 相同 */
 function apMiss(h){
@@ -625,7 +625,120 @@ function apolloHTML(h){
       ${ed ? '<button class="btn sm" type="button" data-act="ap-hr-save">儲存職位資料</button>' : ''}
       ${canPii() ? `<button class="btn sm primary" type="button" data-act="ap-export"${ready && !AP.busy ? '' : ' disabled'}>${AP.busy ? '匯出中…' : '匯出 Apollo 入職檔（含照片）'}</button>` : '<span class="muted">要有「查看證件」權限才能匯出</span>'}
       ${ready && others.length && !AP.busy ? `<button class="btn sm" type="button" data-act="ap-export-all">連同其他 ${others.length} 位一起匯出</button>` : ''}
-    </div></section>`;
+    </div>
+    ${canPii() && ready ? `<div class="fl-row"><button class="btn sm" type="button" data-act="ap-hire"${apHireBusy() || AP.busy ? ' disabled' : ''}>送到 Apollo（先檢查）</button>${others.length ? `<button class="btn sm" type="button" data-act="ap-hire-all"${apHireBusy() || AP.busy ? ' disabled' : ''}>連同其他 ${others.length} 位送 Apollo</button>` : ''}<span class="muted">要用裝了 104 小幫手 1.9.0 以上、登入 Apollo 的 Chrome；先讓 Apollo 檢查，你看過結果按「確認匯入」才會寫進 Apollo。</span></div>` : ''}
+    ${apHireHTML(h)}</section>`;
+}
+/* ---------- 新人入職直接送 Apollo（小幫手 1.9.0，試用）----------
+ * 看板 → 小幫手 { cdApollo:1, id, t:'hire', mode, file:{name, b64}, replace }：
+ *   check＝把上面「匯出」的同一份 Hire 批次匯入 xlsx 上傳到 Apollo 檢查，不匯入（Apollo 留一份暫存）→ { ok, stage:'hireChecked', summary:{pending, status, busy, counts, errors:[{name,row,why}]}, result:原始 JSON, message }
+ *   import＝人資看完檢查結果按「確認匯入」才送（小幫手會再讀一次，有錯、沒有暫存、還在檢查都不匯入）→ { ok, stage:'hireImported', message }
+ *   status＝再看一次檢查結果；cancel＝取消 Apollo 上的暫存。失敗 { ok:false, need: pending｜slow｜errors｜nothing｜uncertain｜login｜busy…, message, steps, summary }
+ * errors 是小幫手猜欄位整理的：原始 result 一定放在「詳細」給人資看；errors 有東西就不給「確認匯入」。照片 Apollo 批次匯入沒有欄位，照舊下載 zip 自己補。 */
+const AP_HIRE_VER = '1.9.0';
+const apHireBusy = () => !!(AP.hire && AP.hire.st === 'busy');
+/** 畫面上改了職位資料還沒按儲存：先存（匯出、送 Apollo 共用） */
+async function apPresave(id){
+  const h = S.hires.get(id);
+  if (!h || !canEdit() || !document.querySelector('[data-aph]')) return;
+  const hr = apHrRead(), old = h.apHr || {};
+  if (['title', 'empType', 'dept', 'boss', 'region', 'grade', 'level', 'compMail', 'workMobile', 'inDays', 'workY', 'proY', 'gradeY'].some(k => (hr[k] || '') !== (old[k] || ''))) { apHrSave(id); await ST.syncNow(); }
+}
+const apReady = x => AP_STAGES.includes(x.stage) && !apMiss(x).ap.length && !apMiss(x).hr.length;
+function apHireProg(t){ if (AP.hire) AP.hire.prog = t; const el = document.getElementById('ap-hire-prog'); if (el) el.textContent = t; }
+/** 小幫手的 hire 回應 → 畫面狀態 */
+function apHireSet(r, mode){
+  const H = AP.hire; if (!H) return;
+  const sm = r && r.summary && typeof r.summary === 'object' ? r.summary : null;
+  const base = {r, sm, result:r && typeof r.result === 'string' ? r.result.slice(0, 20000) : (H.result || ''), at:Date.now(), prog:''};
+  let st;
+  if (!r) st = 'err';
+  else if (r.ok && (r.stage === 'hireChecked' || r.stage === 'hireStatus')) st = sm && sm.pending === false ? 'none' : sm && sm.busy ? 'slow' : 'checked';
+  else if (r.ok && r.stage === 'hireImported') st = 'imported';
+  else if (r.ok && r.stage === 'hireCanceled') st = 'canceled';
+  else st = {pending:'pending', slow:'slow', errors:'checked', nothing:'none', uncertain:'uncertain'}[r.need] || 'err';
+  Object.assign(H, base, {st, mode});
+}
+async function apHireCheck(id, all, replace, ids0){
+  if (!canPii() || AP.busy || apHireBusy()) return;
+  const keep = AP.hire && AP.hire.file && replace ? AP.hire : null;   // 取代上次的上傳：用同一份檔案
+  const hid = keep ? keep.id : id;
+  AP.hire = Object.assign(keep || {id:hid, ids:[], file:null, zip:null}, {st:'busy', prog:'找小幫手…', r:null, sm:null, result:''});
+  AP.msg = ''; refreshDrawer();
+  try {
+    let p;
+    try { p = await apHelper({t:'ping'}, 2500, () => {}); } catch { throw AP_NOEXT(); }
+    if (anVer(p.version) < anVer(AP_HIRE_VER)) throw Object.assign(new Error(`小幫手是 ${p.version || '舊版'}，要 ${AP_HIRE_VER} 以上才能把新人送到 Apollo。`), {steps:['到 chrome://extensions 把小幫手換成新版（解壓縮覆蓋資料夾）再按「重新載入」，然後重新整理看板。', '還沒換之前，可以按「匯出 Apollo 入職檔」到 Apollo 手動匯入。']});
+    if (!AP.hire.file) {
+      await apPresave(hid);
+      const ids = ids0 && ids0.length ? ids0.slice(0, 10) : [hid].concat(all ? [...S.hires.values()].filter(x => x.id !== hid && !x.apExp && apReady(x)).map(x => x.id) : []).slice(0, 10);   // 重新上傳：同一批人（匯出過的會標 apExp）
+      apHireProg('產生 Apollo 入職檔（約 30 秒）…');
+      await ST.syncNow();
+      const j = await AU.api('hireExport', {ids});
+      if (!j.ok) {
+        const miss = j.missing;
+        throw new Error(miss ? `還不能送：${miss.map(x => `${x.name}（${x.miss.slice(0, 4).join('、')}${x.miss.length > 4 ? '…' : ''}）`).join('；')}` : (j.message || '產生 Apollo 入職檔失敗'));
+      }
+      const JSZip = await loadJSZip(), zip = await JSZip.loadAsync(j.data, {base64:true});
+      const f = Object.values(zip.files).find(x => !x.dir && /\.xlsx$/i.test(x.name) && !/\//.test(x.name)) || Object.values(zip.files).find(x => !x.dir && /\.xlsx$/i.test(x.name));
+      if (!f) throw new Error('入職檔裡找不到 Excel，請再試一次');
+      AP.hire.file = {name:f.name.split('/').pop(), b64:await f.async('base64')};
+      AP.hire.zip = {data:j.data, name:j.name, photos:Number(j.photos) || 0};
+      AP.hire.ids = ids; AP.hire.n = Number(j.n) || ids.length;
+      ST.syncNow();
+    }
+    apHireProg(replace ? '小幫手取消 Apollo 上次的上傳、重新上傳檢查…' : '小幫手上傳到 Apollo 檢查（不會匯入）…');
+    const r = await apHelper({t:'hire', mode:'check', file:AP.hire.file, replace:!!replace}, 4 * 60000, apHireProg).catch(() => ({ok:false, need:'slow', message:'小幫手 4 分鐘沒有回應。', steps:['按「再看一次檢查結果」看 Apollo 檢查好了沒有。']}));
+    apHireSet(r, 'check');
+  } catch (e) {
+    Object.assign(AP.hire, {st:'err', r:{ok:false, message:e.message || '沒有完成', steps:e.steps || []}, prog:''});
+  }
+  refreshDrawer();
+}
+async function apHireDo(mode){
+  const H = AP.hire;
+  if (!canPii() || !H || apHireBusy()) return;
+  if (mode === 'import' && !(H.st === 'checked' && apHireOk(H))) return;
+  const prog = {import:'小幫手再讀一次 Apollo 的檢查結果，沒有錯才匯入…', status:'小幫手在 Apollo 看檢查結果…', cancel:'小幫手取消 Apollo 上的暫存…'}[mode];
+  Object.assign(H, {st:'busy', prog}); refreshDrawer();
+  let r;
+  try { r = await apHelper({t:'hire', mode}, (mode === 'import' ? 5 : 3) * 60000, apHireProg); }
+  catch { r = mode === 'import' ? {ok:false, need:'uncertain', message:'小幫手 5 分鐘沒有回應，不確定有沒有匯入。', steps:['到 Apollo Foundation → Hire 的「未報到」看這幾位有沒有進去。', '沒有的話按「再看一次檢查結果」。']} : {ok:false, message:'小幫手沒有回應', steps:['看一下小幫手打開的 Apollo 分頁停在哪裡，再按一次。']}; }
+  apHireSet(r, mode);
+  if (H.st === 'imported') toast('已匯入 Apollo，人員在 Hire 的「未報到」');
+  refreshDrawer();
+}
+const apHireOk = H => !!H.sm && !(Array.isArray(H.sm.errors) && H.sm.errors.length) && !H.sm.busy && !(H.r && H.r.need === 'errors');
+const AP_CNT = [[/^total/i, '總筆數'], [/success|valid(?!.*in)|pass|ok/i, '可以匯入'], [/error|fail|invalid|wrong/i, '有錯'], [/warn/i, '警告'], [/new|insert|add/i, '新增'], [/update|modify/i, '更新'], [/dup|repeat/i, '重複']];
+function apCounts(c){
+  if (!c || typeof c !== 'object') return '';
+  return Object.entries(c).filter(([, v]) => typeof v === 'number' || /^\d+$/.test(String(v))).slice(0, 12).map(([k, v]) => { const m = AP_CNT.find(([re]) => re.test(k)); return `${m ? m[1] : esc(k)} ${Number(v)}`; }).join('、');
+}
+function apHireHTML(h){
+  const H = AP.hire;
+  if (!H || H.id !== h.id) return '';
+  const sm = H.sm || {}, r = H.r || {}, errs = Array.isArray(sm.errors) ? sm.errors : [], cnt = apCounts(sm.counts);
+  const x = H.st === 'busy' ? '' : `<button class="btn icon" type="button" data-act="ap-hire-x" aria-label="關閉送到 Apollo">✕</button>`;
+  const who = H.n ? `（${H.n} 位）` : '';
+  const raw = H.result ? `<details class="ap-raw"><summary>詳細：Apollo 原始檢查結果</summary><p class="muted">上面的整理是照猜的欄位做的；和這裡或 Apollo 畫面不一樣時，以 Apollo 為準。</p><pre>${esc(H.result)}</pre></details>` : '';
+  const steps = Array.isArray(r.steps) && r.steps.length ? `<ol>${r.steps.map(t => `<li>${esc(t)}</li>`).join('')}</ol>` : '';
+  const zip = H.zip ? `<button class="btn sm" type="button" data-act="ap-hire-zip">下載入職檔＋證件照片 zip（${H.zip.photos} 個證件檔）</button>` : '';
+  const box = (cls, inner) => `<div class="ap-hire${cls ? ' ' + cls : ''}" role="region" aria-label="送到 Apollo">${x}<h4 class="ap-h4">送到 Apollo${who}</h4>${inner}</div>`;
+  const btns = b => `<div class="fl-row">${b.filter(Boolean).join('')}</div>`;
+  const bt = (act, label, pri) => `<button class="btn sm${pri ? ' primary' : ''}" type="button" data-act="${act}">${label}</button>`;
+  switch (H.st) {
+    case 'busy': return box('', `<p role="status" aria-live="polite"><b>處理中：</b><span id="ap-hire-prog">${esc(H.prog || '')}</span></p><p class="muted">請不要關掉這個頁面和小幫手打開的 Apollo 分頁。</p>`);
+    case 'checked':
+      if (!apHireOk(H)) return box('need', `<p role="status"><b>Apollo 檢查出${errs.length ? ` ${errs.length} 個` : ''}錯誤，這次不能匯入。</b>${cnt ? `（${cnt}）` : ''}</p>${errs.length ? `<ul>${errs.slice(0, 50).map(e => `<li><b>${esc(e.name || '')}</b>${e.row ? `（第 ${esc(e.row)} 列）` : ''}：${esc(e.why || '')}</li>`).join('')}</ul>` : `<p>${esc(r.message || '')}</p>`}<p class="muted">到這位新人的入職資料改好、儲存後，按「改好了，重新上傳檢查」（會取代 Apollo 上這次的上傳）。</p>${raw}${btns([bt('ap-hire-recheck', '改好了，重新上傳檢查', true), bt('ap-hire-cancel', '取消這次上傳')])}`);
+      return box('', `<p role="status"><b>Apollo 檢查完成，沒有錯誤。</b>${cnt ? `（${cnt}）` : ''}</p>${r.message ? `<p class="muted">${esc(r.message)}</p>` : ''}<p>按「確認匯入 Apollo」才會寫進 Apollo（人員會出現在 Foundation → Hire 的「未報到」）。不要匯入的話按「取消這次上傳」。</p>${raw}${btns([bt('ap-hire-import', '確認匯入 Apollo', true), bt('ap-hire-cancel', '取消這次上傳')])}`);
+    case 'pending': return box('need', `<p role="status"><b>Apollo 上已經有一份還沒處理的批次匯入上傳。</b>${cnt ? `（${cnt}）` : ''}</p><p>可能是上次從看板送的，或有人直接在 Apollo 上傳的。按「取代上次的上傳」會先取消那一份，再上傳這次的檢查。</p>${raw}${btns([bt('ap-hire-replace', '取代上次的上傳', true), bt('ap-hire-x', '先不要')])}`);
+    case 'slow': return box('', `<p role="status"><b>Apollo 還在檢查</b>（超過 2 分鐘）。</p><p class="muted">過一下再按「再看一次檢查結果」。</p>${raw}${btns([bt('ap-hire-status', '再看一次檢查結果', true), bt('ap-hire-cancel', '取消這次上傳')])}`);
+    case 'none': return box('', `<p role="status"><b>Apollo 上沒有這次的上傳</b>（可能已經取消或匯入過了）。</p>${r.message ? `<p class="muted">${esc(r.message)}</p>` : ''}${btns([bt('ap-hire-recheck', '重新上傳檢查', true)])}`);
+    case 'imported': return box('ok', `<p role="status"><b>✓ ${esc(r.message || '已匯入 Apollo')}</b></p><p>人員在 Apollo Foundation → Hire 的「未報到」，請到 Apollo 確認後辦報到。Apollo 批次匯入沒有照片欄位：證件照片請下載 zip，到 Apollo 自己補。</p>${btns([zip])}`);
+    case 'canceled': return box('', `<p role="status"><b>已取消這次上傳</b>，Apollo 上的暫存刪掉了，沒有匯入。</p>`);
+    case 'uncertain': return box('need', `<p role="status"><b>${esc(r.message || '連線中斷，不確定有沒有匯入。')}</b></p>${steps || '<ol><li>到 Apollo Foundation → Hire 的「未報到」看這幾位有沒有進去。</li></ol>'}${btns([bt('ap-hire-status', '再看一次檢查結果')])}`);
+    default: return box('need', `<p role="status"><b>${esc(r.message || '沒有完成')}</b></p>${steps}${raw}${btns([bt(H.file ? 'ap-hire-recheck' : 'ap-hire', '再試一次')])}`);
+  }
 }
 function apHrRead(){
   const hr = {};
@@ -639,12 +752,17 @@ function apHrSave(id){
   saveHire(id, r => { r.apHr = Object.assign({}, hr, {at:Date.now(), by:myName()}); });
   pullFromStore(); AP.msg = '已儲存職位資料'; AP.err = false; AP.msgId = id; refreshDrawer();
 }
+function apHireZip(){
+  const z = AP.hire && AP.hire.zip; if (!z) return;
+  const bin = atob(z.data), arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  const url = URL.createObjectURL(new Blob([arr], {type:'application/zip'})), a = document.createElement('a');
+  a.href = url; a.download = z.name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
 async function apExport(id, all){
   const h = S.hires.get(id); if (!h || !canPii() || AP.busy) return;
-  if (canEdit() && document.querySelector('[data-aph]')) {   // 畫面上改了職位資料還沒按儲存：先存
-    const hr = apHrRead(), old = h.apHr || {};
-    if (['title', 'empType', 'dept', 'boss', 'region', 'grade', 'level', 'compMail', 'workMobile', 'inDays', 'workY', 'proY', 'gradeY'].some(k => (hr[k] || '') !== (old[k] || ''))) { apHrSave(id); await ST.syncNow(); }
-  }
+  await apPresave(id);
   const ids = [id].concat(all ? [...S.hires.values()].filter(x => x.id !== id && AP_STAGES.includes(x.stage) && !x.apExp && !apMiss(x).ap.length && !apMiss(x).hr.length).map(x => x.id) : []).slice(0, 10);
   AP.busy = true; AP.msg = '正在產生 Apollo 檔、打包證件照片（約 30 秒）…'; AP.err = false; AP.msgId = id; refreshDrawer();
   try {
@@ -4217,6 +4335,15 @@ $('#drawer').addEventListener('click', e => {
     case 'ins-export-all': insExport(id, true); break;
     case 'ap-export': apExport(id, false); break;
     case 'ap-export-all': apExport(id, true); break;
+    case 'ap-hire': AP.hire = null; apHireCheck(id, false, false); break;
+    case 'ap-hire-all': AP.hire = null; apHireCheck(id, true, false); break;
+    case 'ap-hire-replace': apHireCheck(id, false, true); break;
+    case 'ap-hire-recheck': if (AP.hire && !apHireBusy()) { const keepId = AP.hire.id, ids0 = AP.hire.ids || []; AP.hire.file = null; apHireCheck(keepId, ids0.length > 1, true, ids0); } break;
+    case 'ap-hire-import': apHireDo('import'); break;
+    case 'ap-hire-status': apHireDo('status'); break;
+    case 'ap-hire-cancel': apHireDo('cancel'); break;
+    case 'ap-hire-zip': apHireZip(); break;
+    case 'ap-hire-x': if (!apHireBusy()) { AP.hire = null; refreshDrawer(); } break;
     case 'onb-new': { const h1 = onbEnsure(id, true); if (h1) toast('已換新報到連結，舊連結不能再用'); refreshDrawer(); break; }
     case 'offer-test': offerQueue(id, 'test'); break;
     case 'offer-formal': if (OFFER_FORMAL) offerQueue(id, 'formal'); break;

@@ -2,7 +2,7 @@
  * 人事工作看板｜「班表」頁（#sched）：各部門班表總覽、部門填寫連結、員工名單（從 Apollo 匯出貼上）、鎖定、匯出
  * ---------------------------------------------------------------
  * 資料（HRStore）：
- *   staff   { id, no: Apollo 員工編號, name, dept: 部門名稱, title, kind: 正職/兼職…, on: 在職, nosched: 不需要班表, order, updatedAt, updatedBy }
+ *   staff   { id, no: Apollo 員工編號, name, dept: 部門名稱, title, kind: 正職/兼職…, start: 到職日 YYYY-MM-DD, on: 在職, nosched: 不需要班表, order, updatedAt, updatedBy }
  *   depts   { id, name: 部門名稱, t: 填寫連結代碼（32 碼）, on, at, by }；{ id: '_cfg', anchor: 四週變形起算日, shifts: 班別 [{ c, n, s, e, b, d }], skip: [不需要班表的部門] }
  *   sched   （sched_YYYYMM）員工 { id: 'YYYY-MM|員工id', date, sid, dept, days }、月設定 { id: 'YYYY-MM|_m', target, hol }、
  *           部門狀態 { id: 'YYYY-MM|_d|部門id', dept, st: draft|sent, sentAt, sentBy, lock, lockAt, lockBy }
@@ -26,7 +26,8 @@ const B = {
   apSt:null, impSkip:new Set(), impOff:new Set(), stPaste:false,   // 員工名單：從 Apollo 讀的狀態、新增裡取消勾選的人、勾了標成離職的人（staff id）、「貼上」那塊有沒有打開
   shDept:'', shQ:'', shOnly:false, shAll:false,  // 班別設定：「選部門、勾班別」選的部門、搜尋、只看已勾
   stQ:'', stDept:'', stEmpty:false, stEmptySet:null,   // 班別時間：搜尋、部門、只看還沒填時間的（勾的那一刻的清單）
-  ren:null   // 部門改名：{ from, to, err }
+  ren:null,   // 部門改名：{ from, to, err }
+  shChk:null, lv:null, pc:null   // 小幫手 1.9.0：適用班次（{at, res}，5 分鐘內再送不重讀）、假單帶進班表、打卡對照
 };
 const toast = m => { if (B.ctx.toast) B.ctx.toast(m); };
 const can = () => !!AU && AU.can('sched');
@@ -159,6 +160,7 @@ function render(){
       <section class="ov-card sc-card" id="sc-depts" aria-label="各部門班表"></section>
       <section class="ov-card sc-card" id="sc-gridsec" aria-label="部門班表" hidden></section>
       <section class="ov-card sc-card" id="sc-month" aria-label="每月設定"></section>
+      <details class="ov-card sc-card" id="sc-apx"><summary class="sc-sum"></summary><div id="sc-apx-body"></div></details>
       <details class="ov-card sc-card" id="sc-year"${yOpen ? ' open' : ''}><summary class="sc-sum"></summary><div id="sc-year-body"></div></details>
       <details class="ov-card sc-card" id="sc-shift"><summary class="sc-sum"></summary><div id="sc-shift-body"></div></details>
       <details class="ov-card sc-card" id="sc-staff"><summary class="sc-sum"></summary><div id="sc-staff-body"></div></details>
@@ -170,6 +172,7 @@ function render(){
   keep(document.getElementById('sc-depts'), renderDepts);
   renderGrid();
   keep(document.getElementById('sc-month'), renderMonth);
+  keep(document.getElementById('sc-apx'), renderApx);
   keep(document.getElementById('sc-year'), renderYear);
   keep(document.getElementById('sc-shift'), renderShifts);
   keep(document.getElementById('sc-staff'), renderStaff);
@@ -185,7 +188,7 @@ function renderTop(){
       <button class="btn icon" type="button" data-sc="next" aria-label="下個月">›</button>
     </div>
     <span class="sp"></span>
-    ${c ? `<button class="btn primary" type="button" data-sc="ap-open"${B.ap && B.ap.st === 'busy' ? ' disabled' : ''}>送到 Apollo</button><button class="btn" type="button" data-sc="exp-apollo">匯出 Apollo 匯入檔</button><button class="btn" type="button" data-sc="exp-detail">明細 CSV</button><button class="btn" type="button" data-sc="exp-matrix">總表 CSV</button>` : ''}
+    ${c ? `<button class="btn primary" type="button" data-sc="ap-open"${apBusy() ? ' disabled' : ''}>送到 Apollo</button><button class="btn" type="button" data-sc="exp-apollo">匯出 Apollo 匯入檔</button><button class="btn" type="button" data-sc="exp-detail">明細 CSV</button><button class="btn" type="button" data-sc="exp-matrix">總表 CSV</button>` : ''}
     ${c ? apLastHTML() : ''}
     ${c && B.ap ? apHTML() : ''}
     ${B.expMsg ? `<div class="sc-exp" role="status">${B.expMsg}<button type="button" class="btn icon" data-sc="exp-close" aria-label="關閉匯出結果">✕</button></div>` : ''}`;
@@ -483,10 +486,10 @@ function renderStaff(){
   const ap = cfg().staffAp, busy = B.apSt && B.apSt.st === 'busy';
   const imp = c ? `<div class="sc-imp">
       <div class="sc-row"><button type="button" class="btn primary" data-sc="ap-staff"${busy ? ' disabled' : ''}>${busy ? '讀取中…' : '從 Apollo 讀員工名單'}</button>${ap && ap.at ? `<span class="sc-sub">上次從 Apollo 更新：${when(ap.at)} ${esc(ap.by || '')}</span>` : ''}<span class="sp"></span><button type="button" class="btn" data-sc="add-staff">手動新增一位</button></div>
-      ${hint('sc-staff-ap', '只讀 Apollo；讀完先列出差異，按「匯入」才會改看板。', '小幫手到這台電腦已經登入的 Apollo 讀員工清單，不會改 Apollo。讀完先列出要新增、更新、標成離職的人，新增的人可以取消勾選，按「匯入」才會改看板。用員工編號對應：已經有的人更新姓名、部門；新進的人加入；Apollo 在職名單裡沒有的人（離職、留職停薪）一個一個列出來，勾了的人才會標成離職。Apollo 這份名單沒有職稱、身分，看板原本填的不會被改掉，新進的人要自己補身分。只存員工編號、姓名、部門，身分證、生日等不會存。要用裝了 104 小幫手（1.8.0 以上）的 Chrome。')}
+      ${hint('sc-staff-ap', '只讀 Apollo；讀完先列出差異，按「匯入」才會改看板。', '小幫手到這台電腦已經登入的 Apollo 讀員工清單，不會改 Apollo。讀完先列出要新增、更新、標成離職的人，新增的人可以取消勾選，按「匯入」才會改看板。用員工編號對應：已經有的人更新姓名、部門；新進的人加入；Apollo 在職名單裡沒有的人（離職、留職停薪）一個一個列出來，勾了的人才會標成離職。小幫手 1.9.0 起也會讀身分（Apollo 的身份類別：含「部分工時」→兼職、「工讀」→工讀、其他全職→正職）、到職日、職稱；Apollo 沒讀到的欄位不會蓋掉看板原本填的。只存員工編號、姓名、部門、職稱、身分、到職日，身分證、生日等不會存。要用裝了 104 小幫手（1.8.0 以上，1.9.0 才有身分、到職日、職稱）的 Chrome。')}
       ${apStaffHTML()}
       <details class="sc-stpd"${B.stPaste || (B.imp && B.imp.src !== 'apollo') ? ' open' : ''}><summary>小幫手不能用時：從 Apollo 匯出 Excel 貼上</summary>
-        <p class="sc-sub">從 Apollo 匯出員工清單（Excel），<b>整張表連標題列一起複製</b>貼到下面（或選 CSV 檔）。會找「員工編號、姓名、部門、職稱、員工類別、離職日」這幾欄，其他欄位（身分證、生日等）不會存。</p>
+        <p class="sc-sub">從 Apollo 匯出員工清單（Excel），<b>整張表連標題列一起複製</b>貼到下面（或選 CSV 檔）。會找「員工編號、姓名、部門、職稱、員工類別、到職日、離職日」這幾欄，其他欄位（身分證、生日等）不會存。</p>
         <textarea class="inp" id="sc-paste" data-keep="1" rows="4" placeholder="員工編號	姓名	部門	職稱	員工類別&#10;A0101	王小明	研發部	研發	正職"></textarea>
         <div class="sc-row"><button type="button" class="btn" data-sc="parse">讀取貼上的內容</button><label class="btn"><input type="file" id="sc-file" accept=".csv,.txt,text/csv,text/plain" hidden>選 CSV 檔</label></div>
       </details>
@@ -498,12 +501,13 @@ function renderStaff(){
       <td>${c ? `<input class="inp" data-sid="${esc(s.id)}" data-f="dept" value="${esc(s.dept || '')}" maxlength="40" list="sc-dl" aria-label="${esc(s.name)} 部門">` : esc(s.dept || '')}</td>
       <td>${c ? `<input class="inp" data-sid="${esc(s.id)}" data-f="title" value="${esc(s.title || '')}" maxlength="40" aria-label="${esc(s.name)} 職稱">` : esc(s.title || '')}</td>
       <td>${c ? `<input class="inp" data-sid="${esc(s.id)}" data-f="kind" value="${esc(s.kind || '')}" maxlength="20" list="sc-kl" aria-label="${esc(s.name)} 身分">` : esc(s.kind || '')}</td>
+      <td>${c ? `<input class="inp sc-start" type="date" data-sid="${esc(s.id)}" data-f="start" value="${esc(s.start || '')}" aria-label="${esc(s.name)} 到職日">` : esc(s.start || '')}</td>
       <td>${c ? `<label class="sc-on"><input type="checkbox" data-sid="${esc(s.id)}" data-f="on" aria-label="${esc(s.name)} 在職"${s.on !== false ? ' checked' : ''}>在職</label>` : s.on !== false ? '在職' : '離職'}</td>
       <td>${skipSet().has(s.dept) ? '<span class="sc-sub">部門不需要</span>' : c ? `<label class="sc-on"><input type="checkbox" data-sid="${esc(s.id)}" data-f="sched" aria-label="${esc(s.name)} 要排班"${s.nosched ? '' : ' checked'}>要排班</label>` : s.nosched ? '不需要' : '要'}</td>
       <td>${c ? confirmBtn('del|' + s.id, '刪除', '確定刪除？', 'sm') : ''}</td></tr>`).join('');
   document.getElementById('sc-staff-body').innerHTML = `${imp}
     ${all.length ? `<div class="sc-row"><input class="inp" id="sc-q" type="search" placeholder="搜尋編號、姓名、部門" aria-label="搜尋員工" value="${esc(B.q)}"></div>
-    <div class="sc-tw"><table class="sc-t sc-staff"><thead><tr><th scope="col">員工編號</th><th scope="col">姓名</th><th scope="col">部門</th><th scope="col">職稱</th><th scope="col">身分</th><th scope="col">在職</th><th scope="col">班表</th><th scope="col"><span class="sr-only">刪除</span></th></tr></thead><tbody>${rows || '<tr><td colspan="8">找不到符合的員工</td></tr>'}</tbody></table></div>
+    <div class="sc-tw"><table class="sc-t sc-staff"><thead><tr><th scope="col">員工編號</th><th scope="col">姓名</th><th scope="col">部門</th><th scope="col">職稱</th><th scope="col">身分</th><th scope="col">到職日</th><th scope="col">在職</th><th scope="col">班表</th><th scope="col"><span class="sr-only">刪除</span></th></tr></thead><tbody>${rows || '<tr><td colspan="9">找不到符合的員工</td></tr>'}</tbody></table></div>
     <datalist id="sc-dl">${depts.map(d => `<option value="${esc(d)}">`).join('')}</datalist><datalist id="sc-kl"><option value="正職"><option value="兼職"><option value="工讀"></datalist>
     <p class="foot-note">取消「要排班」的人不會出現在部門班表、不會匯出（例如不用排班的主管、辦公室同仁）；重新匯入名單不會改掉這個設定。身分寫「正職」（或空白）的人會和「正職應排」時數比對；兼職、工讀不比對。離職的人班表連結看不到，已經排的班表會留著。搜尋框打部門名稱可以只看那個部門。</p>` : ''}`;
 }
@@ -514,6 +518,7 @@ const COLS = [   // Apollo 匯出的標題 → 欄位（依序找，先找到的
   ['dept',  [/^部門名稱$/, /^部門$/, /^(所屬|任職)?部門(?!.*(代號|代碼|編號))/, /^單位名稱$/, /^單位$/]],
   ['title', [/^職稱(名稱)?$/, /職稱(?!.*(代號|代碼))/, /^職務$|^職位$/]],
   ['kind',  [/員工類別|員工身[分份]別?$|[雇僱聘]用類別|聘僱類別|員工型態|任用類別|身[分份]類別/]],
+  ['start', [/^到職日(期)?$/, /到職(日|日期)/]],
   ['end',   [/離職日/]]
 ];
 function parseCSV(text){
@@ -529,6 +534,8 @@ function parseCSV(text){
   rows[rows.length - 1].push(cur);
   return rows;
 }
+/** 2024/1/5、2024-01-05 → '2024-01-05'（看不懂回 ''） */
+const ymdOf = v => { const m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/.exec(String(v || '').trim()); return m ? `${m[1]}-${pad(m[2])}-${pad(m[3])}` : ''; };
 function parseStaff(text){
   text = String(text || '').replace(/^﻿/, '').replace(/\r\n?/g, '\n');
   const lines = text.split('\n');
@@ -544,9 +551,8 @@ function parseStaff(text){
     const g = f => map[f] == null ? '' : String(r[map[f]] == null ? '' : r[map[f]]).replace(/[\s　]+/g, ' ').trim();
     const name = g('name');
     if (!name) continue;
-    const endRaw = g('end').replace(/\//g, '-'), em = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(endRaw);
-    const end = em ? `${em[1]}-${pad(em[2])}-${pad(em[3])}` : '';
-    out.push({no:g('no').slice(0, 20), name:name.slice(0, 40), dept:g('dept').slice(0, 40), title:g('title').slice(0, 40), kind:g('kind').slice(0, 20), on: !(end && end <= today)});
+    const end = ymdOf(g('end'));
+    out.push({no:g('no').slice(0, 20), name:name.slice(0, 40), dept:g('dept').slice(0, 40), title:g('title').slice(0, 40), kind:g('kind').slice(0, 20), start:ymdOf(g('start')), on: !(end && end <= today)});
   }
   if (!out.length) return {err:'標題列下面沒有資料'};
   return {rows:out, cols:Object.keys(map).filter(f => f !== 'end' || map.end != null), head:Object.fromEntries(Object.entries(map).map(([f, i]) => [f, rows[hi][i]]))};
@@ -561,7 +567,7 @@ function matchStaff(r, all, rows){
   return null;
 }
 const impKey = r => r.no || `n:${r.name}|${r.dept || ''}`;
-const ST_F = [['no', '員工編號'], ['name', '姓名'], ['dept', '部門'], ['title', '職稱'], ['kind', '身分']];
+const ST_F = [['no', '員工編號'], ['name', '姓名'], ['dept', '部門'], ['title', '職稱'], ['kind', '身分'], ['start', '到職日']];
 /** 一個人哪裡改了：['部門 研發部 → 營業部', '離職', …] */
 function staffDiff(s, n){
   const v = (o, f) => String(o[f] || ''), out = [];
@@ -574,7 +580,7 @@ function impPlan(){
   for (const r of rows) {
     const s = matchStaff(r, all, rows);
     if (!s) { if (r.on === false) plan.gone++; else plan.add.push(r); continue; }   // 已經離職、看板也沒有的人不加
-    const next = Object.assign({}, s, {no:r.no || s.no || '', name:r.name, dept:r.dept || s.dept || '', title:r.title || s.title || '', kind:r.kind || s.kind || '', on:r.on});
+    const next = Object.assign({}, s, {no:r.no || s.no || '', name:r.name, dept:r.dept || s.dept || '', title:r.title || s.title || '', kind:r.kind || s.kind || '', start:r.start || s.start || '', on:r.on});   // 讀不到（空白）的欄位不蓋掉看板原本的
     const d = staffDiff(s, next);
     if (d.length) { plan.upd.push(next); plan.chg.push({no:next.no, name:next.name, d}); } else plan.same++;
   }
@@ -586,13 +592,13 @@ function impPlan(){
 function impPreview(){
   if (!B.imp) return '';
   if (B.imp.err) return `<p class="sc-warn" role="alert">${esc(B.imp.err)}</p>`;
-  const p = impPlan(), ap = B.imp.src === 'apollo', L = {no:'員工編號', name:'姓名', dept:'部門', title:'職稱', kind:'身分', end:'離職日'};
+  const p = impPlan(), ap = B.imp.src === 'apollo', L = {no:'員工編號', name:'姓名', dept:'部門', title:'職稱', kind:'身分', start:'到職日', end:'離職日'};
   const gone = p.gone ? `；已經離職、看板也沒有的 ${p.gone} 位不加入` : '';
   const head = ap
-    ? `從 Apollo 讀到${B.imp.activeOnly ? '在職' : ''} <b>${B.imp.rows.length}</b> 位${B.imp.nOff ? `（在職 ${B.imp.rows.length - B.imp.nOff}、已離職 ${B.imp.nOff}）` : ''}：新增 <b>${p.add.length}</b>、更新 <b>${p.upd.length}</b>、沒變 ${p.same}${gone}。${B.imp.truncated ? '<br><b>Apollo 的人太多，小幫手只讀到一部分</b>：這次不會把其他人標成離職。' : ''}`
+    ? `從 Apollo 讀到${B.imp.activeOnly ? '在職' : ''} <b>${B.imp.rows.length}</b> 位${B.imp.nOff ? `（在職 ${B.imp.rows.length - B.imp.nOff}、已離職 ${B.imp.nOff}）` : ''}：新增 <b>${p.add.length}</b>、更新 <b>${p.upd.length}</b>、沒變 ${p.same}${gone}。${B.imp.truncated ? '<br><b>Apollo 的人太多，小幫手只讀到一部分</b>：這次不會把其他人標成離職。' : ''}${apFieldsNote(B.imp)}`
     : `讀到 <b>${B.imp.rows.length}</b> 位：新增 <b>${p.add.length}</b>、更新 <b>${p.upd.length}</b>、沒變 ${p.same}${gone}。對到的欄位：${Object.entries(B.imp.head).map(([f, h]) => `${L[f]}←「${esc(h)}」`).join('、')}${B.imp.head.no ? '' : '<br><b>沒有員工編號欄</b>：之後匯出給 Apollo 需要員工編號，建議從 Apollo 匯出含員工編號的清單。'}`;
   const sk = B.impSkip;
-  const adds = p.add.length ? `<fieldset class="sc-adds"><legend>新增 ${p.add.length} 位（取消勾選的人不會加入）</legend><div class="sc-addl">${p.add.map(r => { const k = impKey(r); return `<label class="sc-on"><input type="checkbox" data-addk="${esc(k)}"${sk.has(k) ? '' : ' checked'}>${esc(r.name)}${r.dept ? `<span class="sc-sub">${esc(r.dept)}</span>` : ''}</label>`; }).join('')}</div>${ap && B.imp.noKind ? '<p class="sc-sub">Apollo 沒有給職稱、身分：匯入後到下面表格補上；兼職、工讀要改「身分」，不然會當正職比對應排時數。</p>' : ''}</fieldset>` : '';
+  const adds = p.add.length ? `<fieldset class="sc-adds"><legend>新增 ${p.add.length} 位（取消勾選的人不會加入）</legend><div class="sc-addl">${p.add.map(r => { const k = impKey(r); return `<label class="sc-on"><input type="checkbox" data-addk="${esc(k)}"${sk.has(k) ? '' : ' checked'}>${esc(r.name)}${r.dept ? `<span class="sc-sub">${esc(r.dept)}</span>` : ''}</label>`; }).join('')}</div>${ap && B.imp.noKind ? `<p class="sc-sub">Apollo 沒有給${B.imp.fields ? '' : '職稱、'}身分：匯入後到下面表格補上；兼職、工讀要改「身分」，不然會當正職比對應排時數。</p>` : ''}</fieldset>` : '';
   const chg = p.chg.length ? `<details class="sc-chgd"${p.chg.length <= 8 ? ' open' : ''}><summary>更新 ${p.chg.length} 位：改了什麼</summary><ul class="sc-chg">${p.chg.slice(0, 300).map(x => `<li><b>${esc(x.name)}</b>：${esc(x.d.join('、'))}</li>`).join('')}</ul></details>` : '';
   const offLb = ap ? (B.imp.activeOnly ? `Apollo 在職名單裡沒有的 ${p.off.length} 位` : `Apollo 裡找不到員工編號的 ${p.off.length} 位`) : `名單裡沒有的 ${p.off.length} 位在職員工`;
   const offNote = !ap ? '' : B.imp.activeOnly ? '多半是已經離職。留職停薪的人、看板員工編號跟 Apollo 不一樣的人也會列在這裡，這些不要勾（編號不一樣的話，改下面表格的員工編號）。' : '多半是今年以前就離職，或看板的員工編號跟 Apollo 不一樣；編號不一樣的話，改下面表格的員工編號就好，不要勾。';
@@ -604,25 +610,44 @@ function impPreview(){
     <div class="sc-row"><button type="button" class="btn primary" data-sc="import"${p.add.length + p.upd.length || p.off.length ? '' : ' disabled'}>匯入</button><button type="button" class="btn" data-sc="imp-cancel">取消</button></div></div>`;
 }
 /* ---------- 員工名單從 Apollo 讀（小幫手 1.8.0 起）----------
- * 看板 → 小幫手 { cdApollo:1, id, t:'staff' } → r＝{ ok, stage:'staff', rows:[{ no, name, dept, title, kind, start, end（離職日，在職＝''）, on }], total, truncated, activeOnly, message }；
- * 失敗 { ok:false, need, message, steps }。只讀 Apollo；讀到的轉成和「貼上」一樣的格式，用同一個預覽、同一個匯入。 */
-const STAFF_VER = '1.8.0';
+ * 看板 → 小幫手 { cdApollo:1, id, t:'staff', titles } → r＝{ ok, stage:'staff', rows:[{ no, name, dept, title, kind, start, end（離職日，在職＝''）, on }], total, truncated, activeOnly, fields, message }；
+ * 失敗 { ok:false, need, message, steps }。只讀 Apollo；讀到的轉成和「貼上」一樣的格式，用同一個預覽、同一個匯入。
+ * 1.9.0 起多了 kind（Apollo Hire 的身份類別文字，看板自己對照成 正職／兼職／工讀）、start（到職日）、title（職稱）；
+ *   fields＝這次有讀到的欄位，只用這些欄位；讀不到的人是空字串，不蓋掉看板原本的值。 */
+const STAFF_VER = '1.8.0', AP19 = '1.9.0';
+/** Apollo 的身份類別 → 看板的身分（對不到回 ''＝保留看板原本的） */
+function kindOf(t){
+  const v = String(t || '');
+  if (!v) return '';
+  if (/部分工時|兼職|兼任|時薪/.test(v)) return '兼職';
+  if (/工讀|實習|建教/.test(v)) return '工讀';
+  if (/全職|正職|專任|約聘|定期/.test(v)) return '正職';
+  return '';
+}
+/** 預覽裡說明 Apollo 這次給了哪些欄位 */
+function apFieldsNote(imp){
+  if (!imp || imp.src !== 'apollo' || !imp.fields) return '';
+  const L = {kind:'身分', start:'到職日', title:'職稱'}, got = ['kind', 'start', 'title'].filter(f => imp.fields.includes(f));
+  const miss = ['kind', 'start', 'title'].filter(f => !imp.fields.includes(f));
+  return `<br><span class="sc-sub">Apollo 這次有給：${got.length ? got.map(f => L[f]).join('、') : '（沒有身分、到職日、職稱）'}${miss.length ? `；沒讀到 ${miss.map(f => L[f]).join('、')}，看板原本填的不會改` : ''}。${got.includes('kind') ? `身分照 Apollo 的身份類別對照（含「部分工時」→兼職、「工讀」→工讀、全職→正職）${imp.kindMiss && imp.kindMiss.length ? `；對不到的「${imp.kindMiss.map(esc).join('」「')}」保留看板原本的` : ''}。` : ''}${imp.msg ? '<br>小幫手：' + esc(imp.msg) : ''}</span>`;
+}
 const verN = v => String(v || '0').split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [1e6, 1e3, 1][i], 0);
 function staffFromApollo(r){
   const today = todayStr(), cl = (v, n) => String(v == null ? '' : v).replace(/[\s　]+/g, ' ').trim().slice(0, n);
   const dt = v => { const m = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/.exec(String(v || '')); return m ? `${m[1]}-${pad(m[2])}-${pad(m[3])}` : ''; };
-  const by = new Map(), rest = [];
+  const by = new Map(), rest = [], fields = Array.isArray(r.fields) ? r.fields.map(String) : null, has = f => !fields || fields.includes(f), kindMiss = new Set();
   for (const x of (Array.isArray(r.rows) ? r.rows : []).slice(0, 3000)) {
     if (!x || typeof x !== 'object' || !cl(x.name, 40)) continue;
-    const end = dt(x.end);
-    const o = {no:cl(x.no, 20), name:cl(x.name, 40), dept:cl(x.dept, 40), title:cl(x.title, 40), kind:cl(x.kind, 20), on: end ? end > today : x.on !== false};
+    const end = dt(x.end), k0 = has('kind') ? cl(x.kind, 30) : '', kind = fields ? kindOf(k0) : cl(x.kind, 20);   // 1.9.0：Apollo 文字對照成看板的身分
+    if (fields && k0 && !kind) kindMiss.add(k0);
+    const o = {no:cl(x.no, 20), name:cl(x.name, 40), dept:cl(x.dept, 40), title:has('title') ? cl(x.title, 40) : '', kind, start:has('start') ? dt(x.start) : '', on: end ? end > today : x.on !== false};
     if (!o.no) { rest.push(o); continue; }
     const old = by.get(o.no);
     if (!old || (o.on && !old.on)) by.set(o.no, o);   // 同一個員工編號兩筆（離職又回來）：用在職的那筆
   }
   const rows = [...by.values(), ...rest];
   if (!rows.length) return {err:'Apollo 沒有回任何員工（可能是帳號看不到員工資料），看板沒有改。'};
-  return {rows, src:'apollo', at:Date.now(), nOff:rows.filter(x => !x.on).length, truncated:!!r.truncated, activeOnly:!!r.activeOnly, noKind:rows.every(x => !x.kind)};
+  return {rows, src:'apollo', at:Date.now(), nOff:rows.filter(x => !x.on).length, truncated:!!r.truncated, activeOnly:!!r.activeOnly, noKind:rows.every(x => !x.kind), fields, kindMiss:[...kindMiss].slice(0, 8), msg:fields ? cl(r.message, 200) : ''};
 }
 function apStaffHTML(){
   const a = B.apSt; if (!a) return '';
@@ -644,10 +669,11 @@ async function apolloStaff(){
   if (pong === undefined) return fail('這個瀏覽器沒有 104 小幫手（或小幫手沒有開）。', ['用裝了 104 小幫手的 Chrome 打開看板再按一次。', '剛裝好或剛更新小幫手的話，先重新整理這個看板頁面。', '小幫手不能用的話，打開下面「從 Apollo 匯出 Excel 貼上」。']);
   if (!pong || !pong.ok) return fail((pong && pong.message) || '小幫手沒有接受這個要求', ['重新整理看板頁面再按一次。']);
   if (verN(pong.version) < verN(STAFF_VER)) return fail(`小幫手是 ${pong.version || '舊版'}，要 ${STAFF_VER} 以上才能從 Apollo 讀員工名單。`, ['到 chrome://extensions 把小幫手換成新版（解壓縮覆蓋資料夾）再按「重新載入」，然後重新整理看板。', '還沒換之前，可以用下面「從 Apollo 匯出 Excel 貼上」。']);
-  B.apSt.prog = '小幫手在 Apollo 讀員工名單…'; staffRefresh();
-  const r = await extCall({id, t:'staff'}, 3 * 60000);
+  const full = verN(pong.version) >= verN(AP19), mins = full ? 6 : 3;   // 1.9.0 一個一個讀職稱，人多時比較久
+  B.apSt.prog = full ? '小幫手在 Apollo 讀員工名單、身分、到職日、職稱（人多時要幾分鐘）…' : '小幫手在 Apollo 讀員工名單…'; staffRefresh();
+  const r = await extCall({id, t:'staff', titles:true}, mins * 60000);
   if (!mine()) return;
-  if (r === undefined) return fail('小幫手 3 分鐘沒有回應。', ['看一下小幫手打開的 Apollo 分頁停在哪裡，再按一次。']);
+  if (r === undefined) return fail(`小幫手 ${mins} 分鐘沒有回應。`, ['看一下小幫手打開的 Apollo 分頁停在哪裡，再按一次。']);
   if (!r || !r.ok) return fail((r && r.message) || '小幫手的回應看不懂', r && Array.isArray(r.steps) ? r.steps : ['重新整理這個頁面再按一次。']);
   const imp = staffFromApollo(r);
   if (imp.err) return fail(imp.err, []);
@@ -926,10 +952,18 @@ function onAct(act, el){
       break;
     case 'exp-apollo': exportApollo(); break;
     case 'exp-close': B.expMsg = ''; render(); break;
-    case 'ap-open': if (!B.ap || B.ap.st !== 'busy') openApollo(); break;
+    case 'ap-open': if (!apBusy()) openApollo(); break;
+    case 'ap-shre': if (!apBusy()) openApollo(true); break;
     case 'ap-go': sendApollo('import'); break;
     case 'ap-check': sendApollo('check'); break;
     case 'ap-close': if (B.ap && B.ap.st !== 'busy') { B.ap = null; render(); } break;
+    case 'lv-read': lvRead(); break;
+    case 'lv-apply': lvApply(); break;
+    case 'lv-all': case 'lv-none': if (B.lv && B.lv.plan) { B.lv.sel = new Set(act === 'lv-all' ? B.lv.plan.items.filter(x => x.warn !== 'off').map(x => x.key) : []); apxRefresh(); } break;
+    case 'lv-x': if (B.lv && B.lv.st !== 'busy') { B.lv = null; apxRefresh(); } break;
+    case 'pc-read': pcRead(); break;
+    case 'pc-csv': pcCsv(); break;
+    case 'pc-x': if (B.pc && B.pc.st !== 'busy') { B.pc = null; apxRefresh(); } break;
     case 'exp-detail': exportDetail(); break;
     case 'exp-matrix': exportMatrix(); break;
   }
@@ -960,6 +994,7 @@ function bind(root){
     else if (t.dataset.shk) { setShiftDept([t.dataset.shk], t.checked); }
     else if (t.dataset.addk != null) { if (t.checked) B.impSkip.delete(t.dataset.addk); else B.impSkip.add(t.dataset.addk); }
     else if (t.dataset.offk != null) { if (t.checked) B.impOff.add(t.dataset.offk); else B.impOff.delete(t.dataset.offk); }
+    else if (t.dataset.lvk != null) { if (B.lv && B.lv.sel) { if (t.checked) B.lv.sel.add(t.dataset.lvk); else B.lv.sel.delete(t.dataset.lvk); const b = document.querySelector('#sc-apx [data-sc="lv-apply"]'); if (b) { b.textContent = `套用勾選的（${B.lv.sel.size} 天）`; b.disabled = !B.lv.sel.size; } } }
     else if (t.id === 'sc-shd') { B.shDept = t.value; render(); }
     else if (t.id === 'sc-shonly') { B.shOnly = t.checked; render(); }
     else if (t.id === 'sc-std') { B.stDept = t.value; render(); }
@@ -1078,41 +1113,289 @@ async function exportApollo(){
   render();
 }
 
+/* ---------- Apollo 假單帶進班表、打卡對照（小幫手 1.9.0，只讀 Apollo）----------
+ * 假單 { t:'leaves', from, to } → rows:[{ formId, no, name, dept, leave, start:'YYYY-MM-DD HH:mm', end, status, statusName, approved, applied }]（預設只有已核准）
+ *   跨日假單拆成每天；列出來讓人資勾選，按「套用勾選的」才改看板班表（不自動蓋）。
+ * 打卡 { t:'punches', from, to } → rows:[{ no, name, dept, date, in:'HH:mm', out, inAt, outAt }]；只拿來和班表比，不存。 */
+const apxBusy = () => (B.lv && B.lv.st === 'busy') || (B.pc && B.pc.st === 'busy');
+function apxRefresh(){ const el = document.getElementById('sc-apx'); if (el) keep(el, renderApx); }
+function apxOpen(){ const el = document.getElementById('sc-apx'); if (el) el.open = true; }
+/** 小幫手 1.9.0 的讀取：先確認有小幫手、版本夠，再送；失敗一律回 {ok:false, message, steps} */
+async function ap19Call(msg, mins, onProg){
+  const pong = await extCall({t:'ping'}, 2500);
+  if (pong === undefined) return {ok:false, message:'這個瀏覽器沒有 104 小幫手（或小幫手沒有開）。', steps:['用裝了 104 小幫手（1.9.0 以上）的 Chrome 打開看板再按一次。', '剛裝好或剛更新小幫手的話，先重新整理這個看板頁面。']};
+  if (!pong || !pong.ok) return {ok:false, message:(pong && pong.message) || '小幫手沒有接受這個要求', steps:(pong && pong.steps) || ['重新整理看板頁面再按一次。']};
+  if (verN(pong.version) < verN(AP19)) return {ok:false, message:`小幫手是 ${pong.version || '舊版'}，要 ${AP19} 以上才讀得到。`, steps:['到 chrome://extensions 把小幫手換成新版（解壓縮覆蓋資料夾）再按「重新載入」，然後重新整理看板。']};
+  const r = await extCall(msg, mins * 60000, onProg);
+  if (r === undefined) return {ok:false, message:`小幫手 ${mins} 分鐘沒有回應。`, steps:['看一下小幫手打開的 Apollo 分頁停在哪裡，再按一次。']};
+  return r && typeof r === 'object' ? r : {ok:false, message:'小幫手的回應看不懂', steps:['重新整理這個頁面再按一次。']};
+}
+/** Apollo 的員工 → 看板員工（員工編號；找不到再用姓名，同名不猜） */
+function staffMatcher(){
+  const all = staffAll(), byNoMap = new Map(), byName = new Map();
+  for (const s of all) { const n = String(s.no || '').trim(); if (n && !byNoMap.has(n)) byNoMap.set(n, s); if (!byName.has(s.name)) byName.set(s.name, []); byName.get(s.name).push(s); }
+  return (no, name) => { const n = String(no || '').trim(); if (n && byNoMap.has(n)) return byNoMap.get(n); const l = byName.get(String(name || '').trim()); return l && l.length === 1 ? l[0] : null; };
+}
+const tsOf = v => { const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})/.exec(String(v || '')); return m ? new Date(`${m[1]}T${m[2]}:${m[3]}:00`).getTime() : NaN; };
+const dayStartTs = date => new Date(`${date}T00:00:00`).getTime();
+const half = h => Math.round(h * 2) / 2;
+/** Apollo 的假別名稱 → 看板的假別（看板沒有的放「其他」，原名寫在備註） */
+function ltOf(t){
+  const v = String(t || '');
+  if (/陪產/.test(v)) return '陪產假';
+  if (/產/.test(v)) return '產假';
+  if (/特休|特別休/.test(v)) return '特休';
+  if (/補休/.test(v)) return '補休';
+  if (/公傷/.test(v)) return '其他';
+  if (/事假|家庭照顧/.test(v)) return '事假';
+  if (/病假|生理/.test(v)) return '病假';
+  if (/公假/.test(v)) return '公假';
+  if (/婚/.test(v)) return '婚假';
+  if (/喪/.test(v)) return '喪假';
+  return '其他';
+}
+/** 班表一天的簡短說明（表格用） */
+function dayShort(d){
+  if (!d) return '未排';
+  if (SC.timed(d.k)) {
+    const w = d.k === 'B' ? '公差' : (d.c || '上班'), tm = d.s && d.e ? ` ${SC.tShow(d.s)}–${SC.tShow(d.e)}` : '（時間未填）';
+    return `${w}${tm}${d.lv ? `，${d.lt || '補／特休'} ${fmtH(d.lv)} 小時` : ''}`;
+  }
+  return d.k === 'L' ? `${d.lt || '請假'}${d.lv ? ` ${fmtH(d.lv)} 小時` : ''}` : SC.KIND_LABEL[d.k] || d.k;
+}
+/** 假單 → 每人每天要怎麼改班表
+ *  items:[{ key, s, dept, date, dd, cur, next, forms:[假別 時間], warn:''|'off'|'part0', def }]，same＝看板已經一樣的天數 */
+function lvPlan(m, rows){
+  const match = staffMatcher(), sk = skipSet(), first = `${m}-01`, nd = SC.daysIn(m);
+  const per = new Map(), nostaff = new Map(), skipped = new Set();
+  let forms = 0;
+  for (const x of (Array.isArray(rows) ? rows : []).slice(0, 5000)) {
+    if (!x || typeof x !== 'object') continue;
+    const a = tsOf(x.start), b = tsOf(x.end);
+    if (!(a < b)) continue;
+    const s = match(x.no, x.name);
+    if (!s) { nostaff.set(String(x.no || x.name), `${String(x.name || '')}${x.no ? `（${x.no}）` : ''}`); continue; }
+    if (s.nosched || sk.has(s.dept)) { skipped.add(s.name); continue; }
+    forms++;
+    for (let i = 1; i <= nd; i++) {
+      const date = SC.dateOf(m, i), d0 = dayStartTs(date), d1 = dayStartTs(SC.addDays(date, 1));
+      const lo = Math.max(a, d0), hi = Math.min(b, d1);
+      if (hi <= lo) continue;
+      const k = s.id + '|' + date;
+      if (!per.has(k)) per.set(k, {s, date, dd:pad(i), segs:[]});
+      per.get(k).segs.push({lo, hi, leave:String(x.leave || '').slice(0, 20), t:`${String(x.leave || '假')} ${String(x.start).slice(11, 16)}–${String(x.end).slice(5, 16).replace(/^(\d\d)-(\d\d) /, (q, mo, da) => date.slice(5) === `${mo}-${da}` ? '' : `${+mo}/${+da} `)}`});
+    }
+  }
+  const items = []; let same = 0;
+  for (const [key, g] of per) {
+    const days = daysOf(m, g.s.id), cur = days[g.dd] || null, rec = ST.get('sched', `${m}|${g.s.id}`);
+    const leave = g.segs[0].leave, lt = ltOf(leave), segMin = g.segs.reduce((n, x) => n + (x.hi - x.lo) / 60000, 0);
+    const note = leave && leave !== lt ? `Apollo 假單：${leave}` : '';
+    let next, warn = '';
+    if (cur && SC.timed(cur.k) && cur.s && cur.e) {
+      const ws = tsOf(`${g.date} ${cur.s}`), span = SC.spanMins(cur), we = ws + span * 60000;
+      const ov = g.segs.reduce((n, x) => n + Math.max(0, Math.min(x.hi, we) - Math.max(x.lo, ws)) / 60000, 0), hrs = SC.hoursOf(cur);
+      if (ov >= span - 30) next = {k:'L', lt, lv:hrs || undefined, n:note || cur.n};
+      else if (ov > 0) next = Object.assign({}, cur, {lv:Math.min(hrs, half(ov / 60)) || 0.5, lt});
+      else { next = Object.assign({}, cur, {lv:Math.min(hrs || 8, half(segMin / 60)) || 0.5, lt}); warn = 'part0'; }
+    } else if (cur && (cur.k === 'R' || cur.k === 'X' || cur.k === 'H')) {
+      next = {k:'L', lt, lv:Math.min(8, half(segMin / 60 - (segMin > 270 ? 1 : 0))) || undefined, n:note || cur.n}; warn = 'off';
+    } else {
+      next = {k:'L', lt, lv:Math.min(8, half(segMin / 60 - (segMin > 270 ? 1 : 0))) || undefined, n:note || (cur && cur.n)};
+    }
+    next = SC.cleanDay(next);
+    if (!next) continue;
+    if (cur && JSON.stringify(SC.cleanDay(cur)) === JSON.stringify(next)) { same++; continue; }
+    if (cur && cur.k === 'L' && next.k === 'L' && cur.lt === next.lt && Math.abs((cur.lv || 0) - (next.lv || 0)) < 0.01) { same++; continue; }
+    items.push({key, s:g.s, dept:(rec && rec.dept) || g.s.dept || NO_DEPT, date:g.date, dd:g.dd, cur, next, forms:g.segs.map(x => x.t), warn, def:!warn});
+  }
+  items.sort((a, b) => a.dept.localeCompare(b.dept, 'zh-Hant') || byNo(a.s, b.s) || (a.date < b.date ? -1 : 1));
+  return {items, same, forms, nostaff:[...nostaff.values()], skipped:[...skipped]};
+}
+async function lvRead(){
+  if (!can() || apxBusy()) return;
+  const m = B.month, id = rid('lv'), from = `${m}-01`, to = SC.dateOf(m, SC.daysIn(m));
+  B.lv = {st:'busy', id, m, prog:'找小幫手…'}; apxOpen(); apxRefresh();
+  const mine = () => B.lv && B.lv.id === id;
+  const r = await ap19Call({id, t:'leaves', from, to}, 4, t => { if (mine()) { B.lv.prog = t; apxRefresh(); } });
+  if (!mine()) return;
+  if (!r.ok || r.stage !== 'leaves') { B.lv = {st:'err', m, message:r.message || '讀假單沒有成功', steps:Array.isArray(r.steps) ? r.steps : []}; apxRefresh(); return; }
+  const plan = lvPlan(m, r.rows);
+  B.lv = {st:'ok', m, at:Date.now(), plan, total:Number(r.total) || (r.rows || []).length, truncated:!!r.truncated, msg:String(r.message || '').slice(0, 200), sel:new Set(plan.items.filter(x => x.def).map(x => x.key))};
+  apxRefresh();
+}
+function lvApply(){
+  const L = B.lv;
+  if (!can() || !L || L.st !== 'ok' || !L.sel.size || L.m !== B.month) return;
+  const m = L.m, by = new Map(), t = Date.now(), who = me();
+  for (const x of L.plan.items) if (L.sel.has(x.key)) { if (!by.has(x.s.id)) by.set(x.s.id, []); by.get(x.s.id).push(x); }
+  const recs = []; let n = 0;
+  for (const [sid, xs] of by) {
+    const id = `${m}|${sid}`, cur = ST.get('sched', id), days = Object.assign({}, cur && cur.days);
+    for (const x of xs) { days[x.dd] = x.next; n++; }
+    recs.push(Object.assign({}, cur || {id, date:m, sid}, {dept:(cur && cur.dept) || xs[0].dept, days, updatedAt:t, updatedBy:who}));
+  }
+  ST.saveMany('sched', recs);
+  B.lv = {st:'done', m, n, people:by.size};
+  toast(`已把 ${n} 天假單帶進班表（${by.size} 人）`);
+  render();
+}
+function lvHTML(){
+  const L = B.lv; if (!L) return '';
+  const x = `<button type="button" class="btn icon" data-sc="lv-x" aria-label="關閉假單結果">✕</button>`;
+  const box = (cls, inner, closable = true) => `<div class="sc-ap sc-apx-box${cls ? ' ' + cls : ''}" role="region" aria-label="Apollo 假單">${inner}${closable ? x : ''}</div>`;
+  const head = `<h3 class="sc-ap-h">Apollo 核准的假單：${+L.m.slice(0, 4)} 年 ${+L.m.slice(5)} 月</h3>`;
+  if (L.m !== B.month) return box('', `${head}<p>這是 ${+L.m.slice(5)} 月的結果；要看 ${+B.month.slice(5)} 月請再按一次「讀假單」。</p>`);
+  if (L.st === 'busy') return box('', `${head}<p role="status" aria-live="polite"><b>讀取中：</b>${esc(L.prog || '')}</p>`, false);
+  if (L.st === 'err') return box('need', `${head}<p role="status"><b>${esc(L.message)}</b></p>${L.steps.length ? `<ol>${L.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}`);
+  if (L.st === 'done') return box('ok', `${head}<p role="status"><b>✓ 已把 ${L.n} 天假單帶進班表（${L.people} 人）。</b></p><p class="sc-sub">這個月的班表已經送過 Apollo 的話，記得再按一次上面的「送到 Apollo」。</p>`);
+  const p = L.plan, wl = {off:'這天班表是例假／休息日／國定假日，請確認', part0:'假單時間不在這天的上班時間裡，請確認'};
+  const rows = p.items.map(it => `<tr${it.warn ? ' class="sc-lv-warn"' : ''}><td><input type="checkbox" data-lvk="${esc(it.key)}"${L.sel.has(it.key) ? ' checked' : ''} aria-label="套用 ${esc(it.s.name)} ${md(it.date)}"></td><td>${md(it.date)}</td><td>${esc(it.dept)}</td><td>${esc(it.s.name)}</td><td>${it.forms.map(esc).join('<br>')}</td><td>${esc(dayShort(it.cur))}</td><td><b>${esc(dayShort(it.next))}</b>${it.warn ? `<br><span class="sc-lv-w">${wl[it.warn]}</span>` : ''}</td></tr>`).join('');
+  const info = [`Apollo 一共 ${L.total} 張核准的假單（看板的人 ${p.forms} 張）`, p.same ? `班表已經一樣 ${p.same} 天` : '', p.nostaff.length ? `看板找不到的人：${p.nostaff.slice(0, 10).map(esc).join('、')}${p.nostaff.length > 10 ? '…' : ''}` : '', p.skipped.length ? `不需要班表的人略過：${p.skipped.slice(0, 6).map(esc).join('、')}${p.skipped.length > 6 ? '…' : ''}` : ''].filter(Boolean).join('；');
+  if (!p.items.length) return box('ok', `${head}<p role="status"><b>${L.total ? '假單都已經在班表上了，不用改。' : '這個月 Apollo 沒有核准的假單。'}</b></p><p class="sc-sub">${info}。${L.truncated ? '<b>假單太多，小幫手只讀到一部分。</b>' : ''}</p>`);
+  return box('', `${head}<p role="status"><b>要改 ${p.items.length} 天</b>：${info}。${L.truncated ? '<b>假單太多，小幫手只讀到一部分。</b>' : ''}</p>
+    <p class="sc-sub">勾選的才會改看板班表；黃底的請先確認（預設沒勾）。整天請假改成「請假」，只請幾個小時的保留原本的班、記請假時數。改了之後記得再送一次 Apollo 班表。</p>
+    <div class="sc-ap-tw sc-lv-tw"><table class="sc-ap-t"><thead><tr><th scope="col">套用</th><th scope="col">日期</th><th scope="col">部門</th><th scope="col">姓名</th><th scope="col">Apollo 假單</th><th scope="col">看板現在</th><th scope="col">套用後</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="sc-ap-btns"><button class="btn primary" type="button" data-sc="lv-apply"${L.sel.size ? '' : ' disabled'}>套用勾選的（${L.sel.size} 天）</button><button class="btn" type="button" data-sc="lv-all">全選</button><button class="btn" type="button" data-sc="lv-none">全不選</button></div>`);
+}
+/** 打卡對照：看板班表 vs Apollo 上下班打卡，差 1 小時以上、沒打卡、沒排班卻打卡的列出來 */
+function pcCompare(m, rows, from, to){
+  const match = staffMatcher(), sk = skipSet(), punch = new Map(), nostaff = new Map();
+  for (const x of (Array.isArray(rows) ? rows : []).slice(0, 20000)) {
+    if (!x || typeof x !== 'object' || !SC.isDate(x.date) || x.date < from || x.date > to) continue;
+    const s = match(x.no, x.name);
+    if (!s) { nostaff.set(String(x.no || x.name), `${String(x.name || '')}${x.no ? `（${x.no}）` : ''}`); continue; }
+    const k = s.id + '|' + x.date, o = punch.get(k) || {in:'', out:'', a:NaN, b:NaN};
+    const tin = String(x.in || '').slice(0, 5), tout = String(x.out || '').slice(0, 5);
+    let a = Date.parse(x.inAt || ''), b = Date.parse(x.outAt || '');
+    if (!isFinite(a) && /^\d\d:\d\d$/.test(tin)) a = tsOf(`${x.date} ${tin}`);
+    if (!isFinite(b) && /^\d\d:\d\d$/.test(tout)) { b = tsOf(`${x.date} ${tout}`); if (isFinite(a) && b <= a) b += 86400000; }
+    if (tin && (!o.in || tin < o.in)) { o.in = tin; o.a = a; }
+    if (tout && (!o.out || isFinite(b) && !(b <= o.b))) { o.out = tout; o.b = b; }
+    punch.set(k, o);
+  }
+  const issues = [], people = new Set(); let checked = 0;
+  const list = staffAll().filter(s => needSched(s) || monthRecs(m).some(r => r.sid === s.id));
+  for (const s of list) {
+    const rec = ST.get('sched', `${m}|${s.id}`), dept = (rec && rec.dept) || s.dept || NO_DEPT;
+    if (sk.has(dept) || s.nosched) continue;
+    const days = daysOf(m, s.id);
+    for (let date = from; date <= to; date = SC.addDays(date, 1)) {
+      const d = days[date.slice(8)] || null, p = punch.get(s.id + '|' + date) || null, has = p && (p.in || p.out);
+      const add = why => issues.push({date, dept, s, d, p, why});
+      if (has) people.add(s.id);
+      if (d && d.k === 'w' && d.s && d.e) {
+        if (d.lv && d.lv >= SC.hoursOf(d)) { if (has) add('整天請假，有打卡'); continue; }
+        checked++;
+        if (!has) { add('有排班，沒有打卡'); continue; }
+        if (!p.in) { add('沒有上班卡'); continue; }
+        if (!p.out) { add('沒有下班卡'); continue; }
+        const act = (p.b - p.a) / 60000, plan = SC.spanMins(d) - (d.lv || 0) * 60;
+        if (isFinite(act) && act > 0 && Math.abs(act - plan) >= 60) add(`實際 ${fmtH(Math.round(act / 6) / 10)} 小時，比班表${act > plan ? '多' : '少'} ${fmtH(Math.round(Math.abs(act - plan) / 6) / 10)} 小時`);
+      } else if (has && !(d && SC.timed(d.k))) add(!d ? '班表沒排，有打卡' : `班表是${d.k === 'L' ? (d.lt || '請假') : SC.KIND_LABEL[d.k]}，有打卡`);
+    }
+  }
+  issues.sort((a, b) => a.dept.localeCompare(b.dept, 'zh-Hant') || byNo(a.s, b.s) || (a.date < b.date ? -1 : 1));
+  return {issues, checked, people:people.size, nostaff:[...nostaff.values()]};
+}
+async function pcRead(){
+  if (!can() || apxBusy()) return;
+  const m = B.month, id = rid('pc'), from = `${m}-01`, last = SC.dateOf(m, SC.daysIn(m)), y = SC.addDays(todayStr(), -1), to = last < y ? last : y;
+  if (to < from) { B.pc = {st:'err', m, message:`${+m.slice(5)} 月還沒開始，沒有打卡可以對照。`, steps:[]}; apxOpen(); apxRefresh(); return; }
+  B.pc = {st:'busy', id, m, prog:'找小幫手…'}; apxOpen(); apxRefresh();
+  const mine = () => B.pc && B.pc.id === id;
+  const r = await ap19Call({id, t:'punches', from, to}, 4, t => { if (mine()) { B.pc.prog = t; apxRefresh(); } });
+  if (!mine()) return;
+  if (!r.ok || r.stage !== 'punches') { B.pc = {st:'err', m, message:r.message || '讀打卡沒有成功', steps:Array.isArray(r.steps) ? r.steps : []}; apxRefresh(); return; }
+  B.pc = Object.assign({st:'ok', m, from, to, at:Date.now(), total:Number(r.total) || (r.rows || []).length, truncated:!!r.truncated}, pcCompare(m, r.rows, from, to));
+  apxRefresh();
+}
+const pTxt = p => p ? `${p.in || '—'}–${p.out || '—'}` : '—';
+function pcCsv(){
+  const P = B.pc; if (!P || P.st !== 'ok') return;
+  const rows = [['日期', '部門', '員工編號', '姓名', '班表', '上班卡', '下班卡', '說明']].concat(P.issues.map(x => [x.date, x.dept, x.s.no || '', x.s.name, dayShort(x.d), x.p ? x.p.in : '', x.p ? x.p.out : '', x.why]));
+  download(`打卡對照_${P.from}_${P.to}.csv`, csv(rows));
+  toast(`已匯出 ${P.issues.length} 筆打卡對照`);
+}
+function pcHTML(){
+  const P = B.pc; if (!P) return '';
+  const x = `<button type="button" class="btn icon" data-sc="pc-x" aria-label="關閉打卡對照">✕</button>`;
+  const box = (cls, inner, closable = true) => `<div class="sc-ap sc-apx-box${cls ? ' ' + cls : ''}" role="region" aria-label="打卡對照">${inner}${closable ? x : ''}</div>`;
+  const head = `<h3 class="sc-ap-h">打卡對照：${P.from ? `${md(P.from)}–${md(P.to)}` : `${+P.m.slice(5)} 月`}</h3>`;
+  if (P.m !== B.month) return box('', `${head}<p>這是 ${+P.m.slice(5)} 月的結果；要看 ${+B.month.slice(5)} 月請再按一次「對照打卡」。</p>`);
+  if (P.st === 'busy') return box('', `${head}<p role="status" aria-live="polite"><b>讀取中：</b>${esc(P.prog || '')}</p>`, false);
+  if (P.st === 'err') return box('need', `${head}<p role="status"><b>${esc(P.message)}</b></p>${P.steps.length ? `<ol>${P.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}`);
+  const info = `對照 ${P.checked} 個上班天、${P.people} 人有打卡紀錄${P.nostaff.length ? `；Apollo 有打卡、看板找不到的人：${P.nostaff.slice(0, 10).map(esc).join('、')}${P.nostaff.length > 10 ? '…' : ''}` : ''}${P.truncated ? '；<b>打卡太多，小幫手只讀到一部分</b>' : ''}`;
+  if (!P.issues.length) return box('ok', `${head}<p role="status"><b>✓ 打卡和班表都對得上</b>（差不到 1 小時）。</p><p class="sc-sub">${info}。</p>`);
+  const shown = P.issues.slice(0, 400);
+  const rows = shown.map(i => `<tr><td>${md(i.date)}</td><td>${esc(i.dept)}</td><td>${esc(i.s.name)}</td><td>${esc(dayShort(i.d))}</td><td>${esc(pTxt(i.p))}</td><td>${esc(i.why)}</td></tr>`).join('');
+  return box('need', `${head}<p role="status"><b>有 ${P.issues.length} 筆要看一下</b>：${info}。</p>
+    <p class="sc-sub">實際工時＝下班卡－上班卡（含休息），和班表的上下班時間差 1 小時以上才列；公差不比；請幾個小時假的會扣掉。打卡只用來對照，不會存。</p>
+    <div class="sc-ap-tw"><table class="sc-ap-t"><thead><tr><th scope="col">日期</th><th scope="col">部門</th><th scope="col">姓名</th><th scope="col">班表</th><th scope="col">打卡</th><th scope="col">說明</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${P.issues.length > shown.length ? `<p class="sc-sub">只列前 ${shown.length} 筆，全部請下載 CSV。</p>` : ''}
+    <div class="sc-ap-btns"><button class="btn" type="button" data-sc="pc-csv">下載 CSV</button></div>`);
+}
+function renderApx(){
+  const el = document.getElementById('sc-apx'), c = can(), mm = +B.month.slice(5), busy = apxBusy();
+  el.querySelector('summary').textContent = `Apollo 假單、打卡對照（${mm} 月）`;
+  document.getElementById('sc-apx-body').innerHTML = `${hint('sc-apx', '從 Apollo 讀這個月核准的假單、上下班打卡，和看板班表對照。', '要用裝了 104 小幫手 1.9.0 以上的 Chrome，並在同一個 Chrome 登入 Apollo；只讀 Apollo，不會改 Apollo。假單不會自動蓋掉班表：列出來讓你勾選，按「套用勾選的」才改看板班表，改了要再送一次 Apollo 班表。打卡只到昨天，列出沒打卡、和班表差 1 小時以上、沒排班卻有打卡的人，不存打卡紀錄。')}
+    ${c ? `<div class="sc-ap-btns"><button class="btn" type="button" data-sc="lv-read"${busy ? ' disabled' : ''}>讀 ${mm} 月核准的假單</button><button class="btn" type="button" data-sc="pc-read"${busy ? ' disabled' : ''}>對照 ${mm} 月打卡</button></div>` : '<p class="sc-sub">你沒有「班表管理」權限，不能從 Apollo 讀。</p>'}
+    ${c ? lvHTML() + pcHTML() : ''}`;
+}
+
 /* ---------- 送到 Apollo ----------
  * 看板 → 這個瀏覽器裡的小幫手（104小幫手擴充功能的 apolloBridge.js，window.postMessage）→ 小幫手在使用者已登入的 Apollo 分頁
  * 照 Apollo「班表匯入」做「產生資料」（只檢查）→「確認完成」（寫入）→ 結果回來。檔案就是上面的 apolloBlob，不另寫格式。
  * B.ap = { st: empty|ping|confirm|busy|done, d: apolloData(), ext: 小幫手回應, mode: check|import, id, prog, r: 結果, at }
  * 匯入成功記在月設定 `YYYY-MM|_m`.ap（最近 5 次 {at, by, dept, n, people}）。 */
-const AP = {wait:{}};
+const AP = {wait:{}, prog:{}};
 window.addEventListener('message', e => {
   if (e.source !== window || e.origin !== location.origin || !e.data || e.data.cdApolloExt !== 1) return;
   const d = e.data;
   if (d.t === 'progress') {
-    if (B.ap && B.ap.st === 'busy' && B.ap.id === d.id) { B.ap.prog = String(d.text || ''); apRefresh(); }
+    if (AP.prog[d.id]) AP.prog[d.id](String(d.text || ''));
+    else if (B.ap && B.ap.st === 'busy' && B.ap.id === d.id) { B.ap.prog = String(d.text || ''); apRefresh(); }
     else if (B.apSt && B.apSt.st === 'busy' && B.apSt.id === d.id) { B.apSt.prog = String(d.text || ''); staffRefresh(); }
     return;
   }
   const fn = AP.wait[d.id];
   if (fn) { delete AP.wait[d.id]; fn(d.r || null); }
 });
-function extCall(msg, ms){
+function extCall(msg, ms, onProg){
   return new Promise(res => {
     const id = msg.id || rid('ap');
-    const timer = setTimeout(() => { delete AP.wait[id]; res(undefined); }, ms);   // undefined＝沒有回應（沒裝小幫手、或小幫手卡住）
-    AP.wait[id] = r => { clearTimeout(timer); res(r); };
+    if (onProg) AP.prog[id] = onProg;
+    const timer = setTimeout(() => { delete AP.wait[id]; delete AP.prog[id]; res(undefined); }, ms);   // undefined＝沒有回應（沒裝小幫手、或小幫手卡住）
+    AP.wait[id] = r => { clearTimeout(timer); delete AP.prog[id]; res(r); };
     window.postMessage(Object.assign({cdApollo:1}, msg, {id}), location.origin);
   });
 }
 function apRefresh(){ const el = document.getElementById('sc-top'); if (el) keep(el, renderTop); }
 const b64Of = blob => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1] || ''); fr.onerror = () => rej(fr.error); fr.readAsDataURL(blob); });
-async function openApollo(){
+const apBusy = () => !!B.ap && (B.ap.st === 'busy' || B.ap.st === 'shchk');
+async function openApollo(force){
   const d = apolloData();
   B.expMsg = '';
   if (!d.rows.length) { B.ap = {st:'empty', d}; render(); return; }
   B.ap = {st:'ping', d}; render();
   const pong = await extCall({t:'ping'}, 1500);
   if (!B.ap || B.ap.d !== d) return;
-  B.ap = {st:'confirm', d, ext:pong && pong.ok ? pong : null, extErr:pong && !pong.ok ? pong : null};
+  const ext = pong && pong.ok ? pong : null;
+  B.ap = {st:'confirm', d, ext, extErr:pong && !pong.ok ? pong : null};
+  if (ext && verN(ext.version) >= verN(AP19) && d.rows.some(r => r[4])) {   // 小幫手 1.9.0：先對照 Apollo 每個人的適用班次
+    const c = B.shChk;
+    if (!force && c && Date.now() - c.at < 5 * 60000) B.ap.sh = shCheck(d, c.res, c.at);
+    else {
+      const id = rid('sh');
+      Object.assign(B.ap, {st:'shchk', shId:id, prog:'小幫手在 Apollo 讀每個人的適用班別（人多時要 10–30 秒）…'}); render();
+      const r = await extCall({id, t:'shifts'}, 3 * 60000, t => { if (B.ap && B.ap.shId === id) { B.ap.prog = t; apRefresh(); } });
+      if (r && r.ok && r.stage === 'shifts') B.shChk = {at:Date.now(), res:r};
+      if (!B.ap || B.ap.shId !== id) return;
+      B.ap.st = 'confirm';
+      B.ap.sh = r && r.ok && r.stage === 'shifts' ? shCheck(d, r, B.shChk.at)
+        : {err:r === undefined ? '小幫手 3 分鐘沒有回應。' : (r && r.message) || '小幫手的回應看不懂。', steps:r && Array.isArray(r.steps) ? r.steps : []};
+    }
+  }
   render();
   const b = document.querySelector('#sc-top [data-sc="ap-go"]') || document.querySelector('#sc-top .sc-ap');
   if (b) b.focus();
@@ -1141,6 +1424,43 @@ async function sendApollo(mode){
   render();
   const h = document.querySelector('#sc-top .sc-ap-h');
   if (h) h.focus();
+}
+/** 適用班次對照：班表每一筆的班次代碼要在 Apollo 這個人的 codes 裡（不在＝Apollo 會回「非人員適用班次」整批不匯入）
+ *  回 { at, bad:[{no,name,code,group,fix:[含這個班次的班別],days}], missing:[工號 Apollo 沒有], noCode:[Apollo 沒有的班次代碼], unsure:[read:false／known:false 的人] } */
+function shCheck(d, res, at){
+  const people = new Map((Array.isArray(res.people) ? res.people : []).map(p => [String(p && p.no || '').trim(), p]));
+  const all = new Set((Array.isArray(res.codes) ? res.codes : []).map(c => String(c && c.code || '').trim()).filter(Boolean));
+  const groups = Array.isArray(res.groups) ? res.groups : [];
+  const bad = new Map(), missing = new Map(), noCode = new Map(), unsure = new Map();
+  const add = (map, k, o, day) => { if (!map.has(k)) map.set(k, Object.assign({days:[]}, o)); map.get(k).days.push(day); };
+  for (const r of d.rows) {
+    const code = String(r[4] || '').trim(); if (!code) continue;
+    const no = String(r[0]).trim(), p = people.get(no), day = md(r[2]);
+    if (all.size && !all.has(code)) { add(noCode, code, {code}, day); continue; }
+    if (!p) { add(missing, no, {no, name:r[1]}, day); continue; }
+    if (p.read === false || p.known === false) { add(unsure, no, {no, name:r[1], why:p.read === false ? '小幫手讀不到這個人的資料' : `適用班別「${p.group || '空白'}」對不到 Apollo 的班別`}, day); continue; }
+    const codes = Array.isArray(p.codes) ? p.codes.map(x => String(x).trim()) : [];
+    if (!codes.includes(code)) add(bad, no + '|' + code, {no, name:r[1], code, group:String(p.group || ''), fix:groups.filter(g => g && Array.isArray(g.codes) && g.codes.map(String).includes(code)).map(g => String(g.name || g.code || '')).filter(Boolean)}, day);
+  }
+  return {at, bad:[...bad.values()], missing:[...missing.values()], noCode:[...noCode.values()], unsure:[...unsure.values()], msg:String(res.message || '').slice(0, 200)};
+}
+const daysTxt = days => `${days.length} 天（${days.slice(0, 8).join('、')}${days.length > 8 ? '…' : ''}）`;
+function shHTML(sh){
+  if (!sh) return '';
+  const re = `<button class="btn" type="button" data-sc="ap-shre">再檢查一次</button>`;
+  if (sh.err) return `<div class="sc-shchk need"><p><b>沒有先對照適用班次：</b>${esc(sh.err)}</p>${sh.steps && sh.steps.length ? `<ol>${sh.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}<p class="sc-sub">還是可以送出，Apollo 自己也會檢查。</p>${re}</div>`;
+  const ago = `（${when(sh.at)} 讀的 Apollo 資料）`;
+  const n = sh.bad.length + sh.missing.length + sh.noCode.length;
+  const unsure = sh.unsure.length ? `<details class="sc-ap-more"><summary>無法確認 ${sh.unsure.length} 人（不擋送出）</summary><ul>${sh.unsure.map(x => `<li><b>${esc(x.name)}</b>（${esc(x.no)}）：${esc(x.why)}・${daysTxt(x.days)}</li>`).join('')}</ul></details>` : '';
+  if (!n) return `<div class="sc-shchk"><p class="sc-shok">✓ 已對照 Apollo 適用班次：每個人排的班次都能用${ago}。</p>${unsure}</div>`;
+  const items = sh.bad.map(x => `<li><b>${esc(x.name)}</b>（${esc(x.no)}）：班次 <b>${esc(x.code)}</b> 是「非人員適用班次」・${daysTxt(x.days)}<br><span class="sc-sub">他現在的適用班別：${esc(x.group || '空白')}；含 ${esc(x.code)} 的班別：${x.fix.length ? x.fix.map(esc).join('、') : '（沒有班別含這個班次）'}</span></li>`)
+    .concat(sh.missing.map(x => `<li><b>${esc(x.name)}</b>（${esc(x.no)}）：Apollo 在職名單沒有這個工號（送出會出現「工號不存在」）・${daysTxt(x.days)}</li>`))
+    .concat(sh.noCode.map(x => `<li>班次代碼 <b>${esc(x.code)}</b> Apollo 沒有（送出會出現「班次代碼錯誤」）・${daysTxt(x.days)}</li>`));
+  const fix = [];
+  if (sh.bad.length) fix.push('非人員適用班次：到 Apollo 人員基本資料把適用班別加上含這個班次的班別；或在看板把這幾天改成他能用的班次。');
+  if (sh.missing.length) fix.push('工號不存在：看板「員工名單」的工號和 Apollo 不一樣，或這個人在 Apollo 已經離職。');
+  if (sh.noCode.length) fix.push('班次代碼錯誤：到「班別設定」確認代碼和 Apollo 的班次代碼一模一樣。');
+  return `<div class="sc-shchk need"><p><b>先對照 Apollo 適用班次，有 ${n} 個問題</b>${ago}：沒改的話 Apollo 會整批不匯入。</p><ul class="sc-ap-errs">${items.join('')}</ul><p><b>怎麼改：</b></p><ul>${fix.map(f => `<li>${esc(f)}</li>`).join('')}</ul>${unsure}<p class="sc-sub">在 Apollo 改好後按「再檢查一次」。</p>${re}</div>`;
 }
 function apCounts(rows){
   const lab = Object.fromEntries(SC.APOLLO_STATUS), n = {};
@@ -1194,6 +1514,7 @@ function apHTML(){
   if (a.st === 'empty') return box('', `${head}<p><b>沒有可以送到 Apollo 的班表。</b></p>${warnList(d.warn)}`);
   if (a.st === 'ping') return box('', `${head}<p role="status">正在找這個瀏覽器裡的小幫手…</p>`, false);
   const sum = `<p>要匯入 <b>${d.rows.length} 筆</b>（${d.people} 人）：${apCounts(d.rows)}。</p>`;
+  if (a.st === 'shchk') return box('', `${head}${sum}<p role="status" aria-live="polite"><b>先對照 Apollo 適用班次：</b>${esc(a.prog || '')}</p>`);
   const note = `<p class="sc-ap-note">Apollo 會以這份為準：同一個人同一天已經有的班會被蓋掉；檔案裡沒有的日子（例如照設定不匯出的請假）不會動。只要有一筆錯，Apollo 整批都不會匯入。</p>`;
   const goBtns = `<div class="sc-ap-btns"><button class="btn primary" type="button" data-sc="ap-go">確認送出，匯入 Apollo</button><button class="btn" type="button" data-sc="ap-check">只檢查，不匯入</button><button class="btn" type="button" data-sc="ap-close">取消</button></div>`;
   if (a.st === 'confirm') {
@@ -1203,7 +1524,7 @@ function apHTML(){
       return box('need', `${head}${sum}<p><b>${e && e.message ? esc(e.message) : '這個瀏覽器找不到小幫手，沒辦法直接送到 Apollo。'}</b></p><ol>${steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol><p class="sc-sub">也可以按「匯出 Apollo 匯入檔」，到 Apollo 的 Attendance →「班表匯入」手動匯入。</p>`);
     }
     const ext = a.ext, lg = ext.login === 'ok' ? `Apollo ${when(ext.loginAt)} 確認有登入` : ext.login === 'logged_out' ? 'Apollo 上次發現沒有登入（送出時會打開 Apollo 讓你登入）' : 'Apollo 登入狀態還不確定（沒登入時會打開 Apollo 讓你登入）';
-    return box('', `${head}${sum}${warnList(d.warn)}${note}<p class="sc-sub">小幫手 ${esc(ext.version || '')} 已連上・${lg}${ext.busy ? '・正在送另一份' : ''}。</p>${goBtns}`);
+    return box(a.sh && !a.sh.err && (a.sh.bad.length || a.sh.missing.length || a.sh.noCode.length) ? 'need' : '', `${head}${sum}${warnList(d.warn)}${shHTML(a.sh)}${note}<p class="sc-sub">小幫手 ${esc(ext.version || '')} 已連上・${lg}${ext.busy ? '・正在送另一份' : ''}${verN(ext.version) < verN(AP19) ? '・小幫手更新到 1.9.0 後，送出前會先對照每個人的適用班次' : ''}。</p>${goBtns}`);
   }
   if (a.st === 'busy') return box('', `${head}${sum}<p role="status" aria-live="polite"><b>${a.mode === 'check' ? '檢查中' : '送出中'}：</b>${esc(a.prog || '')}</p><p class="sc-sub">請不要關掉這個頁面和小幫手打開的 Apollo 分頁。</p>`, false);
   const r = a.r || {}, t = when(a.at);
@@ -1312,6 +1633,6 @@ window.HRSched = {
   badge: () => { try { return deptNames().filter(n => { const st = statusRec(B.month, deptRec(n)); return st && st.st === 'sent' && !st.lock; }).length; } catch { return 0; } },
   day: dayFor,   // 例行工作頁「出缺勤異常」對照看板班表
   open: (m, dept) => { if (!SC.isMonth(m)) return; if (B.month !== m && B.ap && B.ap.st !== 'busy') B.ap = null; B.month = m; B.dept = dept || ''; B.grid = null; B.gridKey = ''; },
-  _test: {parseStaff, parseCSV, staffFromApollo, renameDept, renameErr, deptAlias}
+  _test: {parseStaff, parseCSV, staffFromApollo, renameDept, renameErr, deptAlias, kindOf, ltOf, shCheck, lvPlan, pcCompare}
 };
 })();

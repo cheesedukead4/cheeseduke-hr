@@ -277,6 +277,19 @@ details.sc-card[open] > .sc-sum{margin-bottom:10px}
 .sc-ap-t{width:100%;border-collapse:collapse;font-size:13px}
 .sc-ap-t th,.sc-ap-t td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 .sc-ap-t thead th{position:sticky;top:0;background:var(--col)}
+/* 送 Apollo 前對照適用班次、Apollo 假單、打卡對照（v84） */
+.sc-shchk{margin:8px 0;padding:8px 12px;border-radius:8px;background:var(--surface);border:1px solid var(--line)}
+.sc-shchk.need{border-color:var(--warn)}
+.sc-shchk p{margin:4px 0}
+.sc-shok{font-weight:700;color:var(--ink)}
+.sc-apx-box{margin-top:12px}
+.sc-lv-tw{max-height:420px}
+.sc-lv-warn td{background:var(--warn-soft)}
+.sc-lv-w{font-size:12.5px;color:var(--warn);font-weight:500}
+.sc-ap-t input[type="checkbox"]{width:20px;height:20px;accent-color:var(--accent)}
+.sc-start{min-width:9.5em}
+.sc-apx-box .sc-ap-t{min-width:640px}
+.sc-apx-box .sc-ap-t td:nth-child(-n+3){white-space:nowrap}
 .sc-h3{margin:16px 0 4px;font-size:14px;font-weight:700}
 .sg-req{font-weight:400;font-size:12.5px;color:var(--ink-3)}
 .sg-shq{height:40px;margin-bottom:8px;font-family:var(--font);font-size:15px}
