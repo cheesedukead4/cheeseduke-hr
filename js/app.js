@@ -1225,7 +1225,7 @@ function refHTML(t){
  * 點了到那個頁面、打開那一段、按鈕閃一下；不會幫你按（寫進 Apollo、發 LINE 的按鈕都要自己按）。
  * 「發給主管群組」「下載 Excel」兩個工具都有：照同一行前面提到的位置，沒有的話照這一項步驟裡放的工具（RT_HOST）。 */
 const SPOTS = {
-  an:{v:'routine', f:'an'}, ot:{v:'routine', f:'ot'}, nf:{v:'routine', f:'nf'},
+  an:{v:'routine', f:'an', first:'[data-an="fetch"]'}, ot:{v:'routine', f:'ot', first:'[data-ot="fetch"]'}, nf:{v:'routine', f:'nf'},   // first：要找的按鈕還沒出現時改閃這個
   ap:{v:'overview', sel:'section[aria-labelledby="ap-h"]'},
   screen:{v:'recruit', tab:'x_screen', sel:'section[aria-labelledby="col-x_screen"]'}, interview:{v:'recruit', tab:'interview', sel:'section[aria-labelledby="col-interview"]'},
   chat:{v:'recruit', sel:'#chat-panel'}, slots:{v:'recruit', fn:() => openSlots()},
@@ -1262,7 +1262,7 @@ function mnStepsHTML(t, i){
     });
   }).join('<br>');
 }
-/** 點程序裡的連結：到那個頁面、打開那一段，按鈕閃一下 */
+/** 點程序裡的連結：到那個頁面、打開那一段，按鈕閃一下（按鈕還沒出現就閃那個工具第一步的按鈕） */
 function goSpot(k, btn){
   const s = SPOTS[k];
   if (!s || !spotOk(k)) return;
@@ -1273,7 +1273,8 @@ function goSpot(k, btn){
   const sel = btn || s.sel;
   if (!sel) return;
   setTimeout(() => {
-    const root = document.getElementById(s.v + '-view'), el = (root && root.querySelector(sel)) || document.querySelector(sel);
+    const root = document.getElementById(s.v + '-view'), q = x => x ? (root && root.querySelector(x)) || document.querySelector(x) : null;
+    const el = q(sel) || (btn ? q(s.first) : null);   // 例如還沒「從 Apollo 抓異常」就沒有「發給主管群組」：閃第一步的按鈕
     if (!el) return;
     const d = el.closest('details');
     if (d) d.open = true;
