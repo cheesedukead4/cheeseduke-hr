@@ -1220,11 +1220,73 @@ function refHTML(t){
     return `<div>${esc(l)}</div>`;
   }).join('');
 }
+/* ---------- 程序裡提到的看板位置、按鈕：變成可以點的連結（2026-12-06 使用者：已經在看板上做好的工作、可以按的按鈕，步驟裡要可以點，不要只有文字還要自己去找） ----------
+ * 照工作手冊「程序」的寫法找「」裡的字：「例行工作 → 出缺勤異常」這種位置、「從 Apollo 更新」這種按鈕名稱。
+ * 點了到那個頁面、打開那一段、按鈕閃一下；不會幫你按（寫進 Apollo、發 LINE 的按鈕都要自己按）。
+ * 「發給主管群組」「下載 Excel」兩個工具都有：照同一行前面提到的位置，沒有的話照這一項步驟裡放的工具（RT_HOST）。 */
+const SPOTS = {
+  an:{v:'routine', f:'an'}, ot:{v:'routine', f:'ot'}, nf:{v:'routine', f:'nf'},
+  ap:{v:'overview', sel:'section[aria-labelledby="ap-h"]'},
+  screen:{v:'recruit', tab:'x_screen', sel:'section[aria-labelledby="col-x_screen"]'}, interview:{v:'recruit', tab:'interview', sel:'section[aria-labelledby="col-interview"]'},
+  chat:{v:'recruit', sel:'#chat-panel'}, slots:{v:'recruit', fn:() => openSlots()},
+  sched:{v:'sched', sel:'#sc-depts'}, staff:{v:'sched', sel:'#sc-staff'}, apx:{v:'sched', sel:'#sc-apx'}
+};
+const SPOT_PLACE = [[/^例行工作 → 出缺勤異常/, 'an'], [/^例行工作 → 加班補休時數/, 'ot'], [/^例行工作 → LINE 定時通知/, 'nf'], [/^總覽 → Apollo 出勤・簽核/, 'ap'],
+  [/^(招募 → )?① 履歷篩選/, 'screen'], [/^(招募 → )?④ 面試$/, 'interview'], [/^招募 → 面試時段/, 'slots'], [/^招募 → 104 聊聊/, 'chat'],
+  [/^班表 → 員工名單/, 'staff'], [/^班表$/, 'sched'], [/^Apollo 假單、打卡對照/, 'apx']];
+const SPOT_BTN = [[/^從 Apollo 更新$/, 'ap', '[data-ap="fetch"]'], [/^發給執行長$/, 'ap', '[data-ap="send"]'], [/^還沒簽完的表單$/, 'ap', ''],
+  [/^從 Apollo 讀員工名單$/, 'staff', '[data-sc="ap-staff"]'], [/^(開啟班表|鎖定|送到 Apollo|匯出 Apollo 匯入檔)$/, 'sched', ''],
+  [/^(讀 \S+ 月核准的假單|對照 \S+ 月打卡|套用勾選的|下載 CSV)$/, 'apx', ''],
+  [/^(＋ 加群組／私訊|核對出勤表單)$/, 'nf', ''],
+  [/^從 Apollo 抓異常$/, 'an', '[data-an="fetch"]'], [/^只列還沒補單的$/, 'an', '#an-noform'],
+  [/^從 Apollo 讀補休時數$/, 'ot', '[data-ot="fetch"]'], [/^選 Excel 檔$/, 'ot', '[data-ot="file"]'], [/^下載圖片（\.png）$/, 'ot', '[data-ot="png"]'], [/^產生主管連結$/, 'ot', '']];
+const SPOT_CTX = {'發給主管群組':{an:'[data-an="send"]', ot:'[data-ot="send"]'}, '下載 Excel':{an:'[data-an="xlsx"]', ot:'[data-ot="xlsx"]'}};
+const spotOk = k => !!SPOTS[k] && (SPOTS[k].v !== 'routine' || canRoutine());
+/** 程序文字 → HTML（換行、「」裡認得的位置和按鈕變成連結） */
+function mnStepsHTML(t, i){
+  if (!RT_HOST.an && !RT_HOST.ot) RT_HOST = rtToolHost();   // 還沒畫過例行工作頁（直接開工作手冊）
+  const host = i ? (RT_HOST.an === i.id ? 'an' : RT_HOST.ot === i.id ? 'ot' : '') : '';
+  return String(t).split('\n').map(line => {
+    let ctx = host;
+    return esc(line).replace(/「([^「」]{1,40})」/g, (m, q) => {
+      let k = '', btn = '';
+      const pl = SPOT_PLACE.find(([re]) => re.test(q));
+      if (pl) { k = pl[1]; ctx = k; }
+      else {
+        const b = SPOT_BTN.find(([re]) => re.test(q));
+        if (b) { k = b[1]; btn = b[2]; }
+        else if (SPOT_CTX[q] && SPOT_CTX[q][ctx]) { k = ctx; btn = SPOT_CTX[q][ctx]; }
+      }
+      if (!k || !spotOk(k)) return m;
+      return `<button class="mn-go" type="button" data-spot="${k}"${btn ? ` data-spot-btn="${esc(btn)}"` : ''} title="到看板的這裡">${m}</button>`;
+    });
+  }).join('<br>');
+}
+/** 點程序裡的連結：到那個頁面、打開那一段，按鈕閃一下 */
+function goSpot(k, btn){
+  const s = SPOTS[k];
+  if (!s || !spotOk(k)) return;
+  if (s.tab && BOARD_OF[s.tab]) S.tabs[BOARD_OF[s.tab]] = s.tab;
+  S.rtFocus = s.f || '';
+  if (S.view === s.v && s.v === 'routine') renderRoutine(); else setView(s.v);
+  if (s.fn) s.fn();
+  const sel = btn || s.sel;
+  if (!sel) return;
+  setTimeout(() => {
+    const root = document.getElementById(s.v + '-view'), el = (root && root.querySelector(sel)) || document.querySelector(sel);
+    if (!el) return;
+    const d = el.closest('details');
+    if (d) d.open = true;
+    el.scrollIntoView({block:'center'});
+    el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+    setTimeout(() => el.classList.remove('flash'), 2400);
+  }, 80);
+}
 function mnDetailHTML(i){
   const multi = i.parts.length > 1;
   const parts = i.parts.map((p, n) => {
     const f = (label, html) => html ? `<div class="mn-f"><span>${label}</span><div>${html}</div></div>` : '';
-    const body = f('工作說明', p.desc && lineHTML(p.desc)) + f('程序', p.steps && lineHTML(p.steps)) + f('參考事項', p.ref && refHTML(p.ref))
+    const body = f('工作說明', p.desc && lineHTML(p.desc)) + f('程序', p.steps && mnStepsHTML(p.steps, i)) + f('參考事項', p.ref && refHTML(p.ref))
       + f('檔案', p.file && lineHTML(p.file)) + f('教學', (p.teachFile || p.teachVideo) && refHTML([p.teachFile, p.teachVideo].filter(Boolean).join('\n')));
     return body ? `<div class="mn-part">${multi ? `<b class="mn-pn">${n + 1}</b>` : ''}<div>${body}</div></div>` : '';
   }).join('');
@@ -2247,6 +2309,17 @@ function rtYearNext(){
   }
   return null;
 }
+/** 出缺勤異常、加班補休時數的工具放在例行工作哪一項的「步驟」裡（2026-12-06 使用者：建立在它們的步驟裡就好，不要開在頁面下面）。
+ *  照工作手冊項目的名稱找：有「出缺勤異常」→ 出缺勤異常；有「補休」「加班」→ 加班補休時數，沒有就找「出缺勤管理」（每週二，第 2 項是補休時數表格）。
+ *  找不到（項目改名、刪掉、還沒有工作手冊）才放在頁面下面，跟以前一樣。renderRoutine 每次畫之前算一次。 */
+let RT_HOST = {an:'', ot:''};
+function rtToolHost(){
+  if (!S.loaded || !canRoutine()) return {an:'', ot:''};
+  const all = FREQS.flatMap(f => rtItems(f.key)).filter(r => r.sheet && M.byId.get(r.id));
+  const find = re => (all.find(r => re.test(r.title)) || {}).id || '';
+  return {an:find(/出缺勤異常/), ot:find(/補休|加班/) || find(/出缺勤管理/)};
+}
+const rtTool = id => (RT_HOST.an === id ? anHTML() : '') + (RT_HOST.ot === id ? otHTML() : '');
 function rtItemHTML(r, st){
   const checked = !!(st && st.at);
   const ck = ckOf(r), cid = esc(`chk-${r.freq}-${ck}`), mi = r.sheet ? M.byId.get(r.id) : null, open = !!mi && S.rtMn.has(r.id);
@@ -2257,7 +2330,7 @@ function rtItemHTML(r, st){
   return `<li class="rt-item${checked ? ' checked' : ''}" data-rt-id="${esc(r.id)}"><input type="checkbox" id="${cid}" data-rt="check" data-id="${esc(ck)}" data-freq="${r.freq}"${checked ? ' checked' : ''}>
     <label for="${cid}"><span class="rt-t">${esc(r.title)}</span>${due ? `<span class="rt-due${urgent ? ' urgent' : ''}">${esc(due)}</span>` : ''}${note ? `<span class="rt-note">${esc(note)}</span>` : ''}${checked ? `<span class="rt-by">${fmtTime(st.at)}${st.by ? '・' + esc(st.by) : ''}</span>` : ''}</label>
     ${mi ? `<button class="rt-more" type="button" data-mn-open="${esc(r.id)}" aria-expanded="${open}">${open ? '收起' : '步驟'}</button>` : ''}
-    ${open ? `<div class="rt-detail">${mnDetailHTML(mi)}</div>` : ''}</li>`;
+    ${open ? `<div class="rt-detail">${mnDetailHTML(mi)}${(t => t ? `<div class="rt-tool">${t}</div>` : '')(rtTool(r.id))}</div>` : ''}</li>`;
 }
 function rtEditRow(r){
   const md2 = r.freq === 'monthly' || r.freq === 'yearly';
@@ -2290,7 +2363,8 @@ function rtColHTML(f){
   else list = `<ul class="rt-list">${items.map(r => rtItemHTML(r, done[ckOf(r)])).join('')}</ul>`;
   if (y && !editing && S.loaded) { const nx = rtYearNext(); if (nx) list += `<p class="rt-next">下一批：${nx.m} 月・${esc(nx.ts.slice(0, 4).join('、'))}${nx.ts.length > 4 ? ` 等 ${nx.ts.length} 項` : ''}</p>`; }
   const pct = items.length ? Math.round(n / items.length * 100) : 0;
-  return `<section class="rt-col" aria-labelledby="rt-${f.key}">
+  const wide = !editing && items.some(r => S.rtMn.has(r.id) && (r.id === RT_HOST.an || r.id === RT_HOST.ot));   // 打開了出缺勤異常／加班補休時數的步驟：四欄改成上下排（順序不變），工具才有整列的寬度
+  return `<section class="rt-col${wide ? ' wide' : ''}" aria-labelledby="rt-${f.key}">
     <header class="rt-h"><h2 id="rt-${f.key}">${f.title}</h2><span class="rt-period">${periodLabel(f.key)}</span><span class="rt-prog">${items.length ? `${n}/${items.length}` : ''}</span>${manage && S.loaded ? `<button class="btn sm ghost" type="button" data-rt="edit" data-freq="${f.key}">${editing ? '完成' : '編輯'}</button>` : ''}</header>
     ${items.length && !editing ? `<div class="rt-bar" aria-hidden="true"><i style="width:${pct}%"></i></div>` : ''}
     ${list}
@@ -2850,8 +2924,11 @@ function renderRoutine(){
   try { if (aid && typeof active.selectionStart === 'number') sel = [active.selectionStart, active.selectionEnd]; } catch {}
   const vals = {};
   root.querySelectorAll('.inp').forEach(i => { if (i.id) vals[i.id] = i.value; });
+  RT_HOST = rtToolHost();
+  if (S.rtFocus === 'an' && RT_HOST.an) S.rtMn.add(RT_HOST.an);   // 總覽「看異常明細」：打開那一項的步驟
+  if (S.rtFocus === 'ot' && RT_HOST.ot) S.rtMn.add(RT_HOST.ot);
   root.innerHTML = `<div class="rt-intro">${hint('rt', '做完打勾；打勾後，總覽和工作手冊的提醒就不再出現。', `勾選紀錄依期間自動重新開始：每日於午夜、每週於週一、每月於 1 日、每年於 1 月 1 日（每年的項目只在要處理的月份出現）。每個人都可以打勾，會記下時間和打勾的人。${M.local ? '項目來自「工作手冊」（要改週期、最後完成日請到工作手冊），按「步驟」看說明與程序；也可以在這裡另外新增。' : '項目來自「HR工作清冊」試算表，按「步驟」看說明與程序；也可以在 App 裡另外新增。'}`)}</div>
-    <div class="rt-grid">${FREQS.map(rtColHTML).join('')}</div>${anHTML()}${otHTML()}${nfHTML()}`;
+    ${(cols => `<div class="rt-grid${cols.includes('class="rt-col wide"') ? ' stack' : ''}">${cols}</div>`)(FREQS.map(rtColHTML).join(''))}${RT_HOST.an ? '' : anHTML()}${RT_HOST.ot ? '' : otHTML()}${nfHTML()}`;
   for (const [id, v] of Object.entries(vals)) { const el = document.getElementById(id); if (el && root.contains(el)) el.value = v; }
   if (aid) {
     const el = document.getElementById(aid);
@@ -2859,7 +2936,7 @@ function renderRoutine(){
   }
   if (S.rtFocus && S.view === 'routine') {   // 從總覽、行事曆、工作手冊點過來：跳到那一項
     const f = S.rtFocus; S.rtFocus = '';
-    const el = f === 'an' ? root.querySelector('.an-card') : f === 'ot' ? root.querySelector('.ot-card') : f === 'nf' ? root.querySelector('.nf-card') : f.startsWith('rt:') ? root.querySelector(`[data-rt-id="${CSS.escape(f.slice(3))}"]`) : null;
+    const el = f === 'an' ? root.querySelector('section[aria-labelledby="an-h"]') : f === 'ot' ? root.querySelector('.ot-card') : f === 'nf' ? root.querySelector('.nf-card') : f.startsWith('rt:') ? root.querySelector(`[data-rt-id="${CSS.escape(f.slice(3))}"]`) : null;
     if (el) { el.scrollIntoView({block:'center'}); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2400); }
   }
 }
@@ -4664,6 +4741,8 @@ $('#manual-view').addEventListener('click', e => {
   else if (act === 'del') lkDelete();
 });
 $('#manual-view').addEventListener('click', e => {
+  const sp = e.target.closest('[data-spot]');   // 程序裡的看板位置、按鈕名稱
+  if (sp) { goSpot(sp.dataset.spot, sp.dataset.spotBtn); return; }
   const rt = e.target.closest('[data-mn-rt]');   // 到例行工作打勾
   if (rt) { S.rtFocus = 'rt:' + rt.dataset.mnRt; setView('routine'); return; }
   const nb = e.target.closest('[data-mn-nf]');   // 設 LINE 提醒：到例行工作的 LINE 定時通知，帶入這一項
@@ -4685,7 +4764,7 @@ document.addEventListener('click', e => {
   const v = c.dataset.copy;
   Promise.resolve(navigator.clipboard && navigator.clipboard.writeText(v)).then(() => toast('已複製路徑')).catch(() => toast('無法自動複製，請手動選取'));
 });
-$('#routine-view').addEventListener('click', e => { const g = e.target.closest('[data-mn-go2]'); if (g) { S.mnFocus = g.dataset.mnGo2; S.mnOpen.add(S.mnFocus); setView('manual'); mnStartEdit(g.dataset.mnGo2); return; } const b = e.target.closest('[data-mn-open]'); if (!b) return; const id = b.dataset.mnOpen; if (S.rtMn.has(id)) S.rtMn.delete(id); else S.rtMn.add(id); renderRoutine(); });
+$('#routine-view').addEventListener('click', e => { const sp = e.target.closest('[data-spot]'); if (sp) { goSpot(sp.dataset.spot, sp.dataset.spotBtn); return; } const g = e.target.closest('[data-mn-go2]'); if (g) { S.mnFocus = g.dataset.mnGo2; S.mnOpen.add(S.mnFocus); setView('manual'); mnStartEdit(g.dataset.mnGo2); return; } const b = e.target.closest('[data-mn-open]'); if (!b) return; const id = b.dataset.mnOpen; if (S.rtMn.has(id)) S.rtMn.delete(id); else S.rtMn.add(id); renderRoutine(); });
 $('#d-job').addEventListener('change', e => {
   const id = S.openId, t = e.target;
   if (!id || S.creating || !canEdit() || !S.hires.has(id)) return;
