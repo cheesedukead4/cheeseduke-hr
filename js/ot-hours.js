@@ -249,7 +249,7 @@
   }
 
   /* ---------- 圖片（給主管看；版面同工作台：部門合併儲存格、薪資結算那欄上底色、最下面一行統計時間）---------- */
-  const C = { green: '#0F3F25', bg: '#F5EDD8', text: '#1E160E', goldLight: '#E8C97A', white: '#FFFFFF' };
+  const C = { green: '#0F3F25', bg: '#F5EDD8', text: '#1E160E', gold: '#C9A050', goldLight: '#E8C97A', white: '#FFFFFF' };
   const FONT = '"Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif';
   function drawPng(rec, doc){
     const rows = table(rec), W = [84, 96, 120, 128, 176, 140], mx = 20, my = 20, H0 = 52, H = 30, HT = 32, HN = 36, S = 2;
@@ -288,5 +288,66 @@
     return cv;
   }
 
-  root.HROt = { readXlsx, parse, compute, record, table, lineText, drawPng, deptShort, mapHeader, serialDate, prevMonth, fmt, DEPT_ORDER };
+  /* ---------- LINE 表格卡片（Flex Message）：「發給主管群組」用（2026-12-05 使用者選「群組裡直接顯示表格」；LINE 機器人不能傳檔案）----------
+   * 回傳要發的 LINE 訊息陣列（每則 { type:'flex', altText, contents }），雲端後端 notifySend 照發（只檢查形狀和大小）。
+   * 一張卡片放不下就分成好幾張左右滑（carousel，一則最多 12 張）；LINE 上限 bubble 30 KB、carousel 50 KB（UTF-8），這裡抓 22 KB／47 KB 留餘裕；
+   * 還放不下就分成好幾則，超過 FLEX_MAX 則丟錯（請人資改傳圖片）。跟表格一樣不放員工編號；o.url＝主管唯讀連結（最後一張卡片下面的按鈕）。 */
+  const FLEX_BUBBLE = 22000, FLEX_MSG = 47000, FLEX_MAX = 4, FLEX_CARDS = 12;   // 兩張 22 KB 的卡片剛好放進一則（50 KB）
+  const u8 = s => s.length + (s.match(/[^\x00-\x7f]/g) || []).length * 2;   // UTF-8 位元組（中文算 3 個，只會估多）
+  const js8 = o => u8(JSON.stringify(o));
+  function flex(rec, o){
+    o = o || {};
+    const m = mo(rec.month), pm = mo(rec.prev), url = typeof o.url === 'string' && /^https?:\/\/\S+$/.test(o.url) && o.url.length <= 1000 ? o.url : '';
+    const T = (text, x) => Object.assign({ type: 'text', text: String(text) || '－', size: 'sm', color: C.text }, x);
+    const B = { weight: 'bold' };
+    // 一個部門＝一個橫的 box，裡面五個直欄（姓名＋四欄），比一人一列省一半大小；文字都不換行，各欄的列會對齊。
+    // 第三欄＝上個月剩餘、這個月薪資結算，跟表格一樣特別標出來（公爵綠粗體）
+    const cell = (v, k, bold) => T(fmt(v), Object.assign({ align: 'end' }, bold || k === 2 ? B : {}, k === 2 ? { color: C.green } : {}));
+    const block = (ppl, bold) => ({ type: 'box', layout: 'horizontal', spacing: 'sm', contents: [{ type: 'box', layout: 'vertical', flex: 4, contents: ppl.map(p => T(p.name, bold ? B : {})) }]
+      .concat([0, 1, 2, 3].map(k => ({ type: 'box', layout: 'vertical', flex: 3, contents: ppl.map(p => cell(p.v[k], k, bold)) }))) });
+    const head = { type: 'box', layout: 'horizontal', spacing: 'sm', contents: [T('姓名', { flex: 4, size: 'xxs', color: C.green, weight: 'bold', gravity: 'bottom' })]
+      .concat([`${m}月\n加班`, `${m}月\n剩餘`, `${pm}月\n剩餘※`, '目前\n總剩餘'].map(h => T(h, { flex: 3, size: 'xxs', align: 'end', wrap: true, color: C.green, weight: 'bold', gravity: 'bottom' }))) };
+    const sep = () => ({ type: 'separator', margin: 'sm', color: C.goldLight });
+    const deptT = d => T(d, { weight: 'bold', color: C.green, margin: 'lg' });
+    const bubble = (items, i, n, last) => {
+      const b = { type: 'bubble', size: 'giga',
+        header: { type: 'box', layout: 'vertical', backgroundColor: C.green, paddingAll: '16px', contents: [
+          T('加班補休時數' + (n > 1 ? `（${i}/${n}）` : ''), { size: 'lg', weight: 'bold', color: C.bg }),
+          T(`統計至 ${rec.label}・單位：小時`, { color: C.gold, margin: 'sm', wrap: true })] },
+        body: { type: 'box', layout: 'vertical', backgroundColor: C.bg, spacing: 'xs', contents: [head, sep()].concat(items, last ? [sep(), block([{ name: '總計', v: rec.tot }], true)] : []) } };
+      if (last) b.footer = { type: 'box', layout: 'vertical', backgroundColor: C.bg, spacing: 'sm', contents: [T(`※ ${pm}月剩餘的加班時數在${m}月薪資結算。`, { size: 'xxs', wrap: true })]
+        .concat(url ? [{ type: 'button', style: 'primary', color: C.green, height: 'sm', action: { type: 'uri', label: '看完整的表、以前的週報', uri: url } }] : []) };
+      return b;
+    };
+    // 先把人分到每張卡片（每張都留標題、欄名、總計、按鈕的空間）；一個部門放不下就接到下一張，標「（續）」
+    const BASE = js8(bubble([], 99, 99, true)) + 100, pages = [];
+    let cur = [], size = BASE, open = null;
+    const ovh = d => js8(deptT(d + '（續）')) + js8(block([])) + 4;
+    const close = () => { if (open && open.ppl.length) cur.push(deptT(open.dept + (open.cont ? '（續）' : '')), block(open.ppl)); open = null; };
+    for (const r of rec.rows) {
+      const p = { name: r[2], v: r.slice(3, 7) }, ps = js8(T(p.name)) + [0, 1, 2, 3].reduce((a, k) => a + js8(cell(p.v[k], k)) + 1, 1);
+      if (!open || open.dept !== r[0]) { close(); open = { dept: r[0], ppl: [], cont: false }; size += ovh(r[0]); }
+      if (size + ps > FLEX_BUBBLE && (cur.length || open.ppl.length)) {
+        const d = open.dept, had = open.ppl.length > 0;
+        close(); pages.push(cur); cur = []; size = BASE + ovh(d); open = { dept: d, ppl: [], cont: had };
+      }
+      open.ppl.push(p); size += ps;
+    }
+    close(); pages.push(cur);
+    const cards = pages.map((p, i) => bubble(p, i + 1, pages.length, i === pages.length - 1));
+    // 再把卡片分到每則訊息
+    const msgs = [];
+    let grp = [], gs = 0;
+    for (const b of cards) {
+      const s = js8(b) + 1;
+      if (grp.length && (grp.length >= FLEX_CARDS || gs + s > FLEX_MSG)) { msgs.push(grp); grp = []; gs = 0; }
+      grp.push(b); gs += s;
+    }
+    msgs.push(grp);
+    if (msgs.length > FLEX_MAX) throw new Error(`人太多（${rec.rows.length} 人），LINE 表格放不下；請按「下載圖片」自己傳到群組。`);
+    return msgs.map((g, i) => ({ type: 'flex', altText: `加班補休時數 統計至 ${rec.label}` + (msgs.length > 1 ? `（${i + 1}/${msgs.length}）` : ''),
+      contents: g.length === 1 ? g[0] : { type: 'carousel', contents: g } }));
+  }
+
+  root.HROt = { readXlsx, parse, compute, record, table, lineText, flex, drawPng, deptShort, mapHeader, serialDate, prevMonth, fmt, DEPT_ORDER };
 })(typeof window !== 'undefined' ? window : globalThis);
