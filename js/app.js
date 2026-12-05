@@ -2453,7 +2453,7 @@ function anHTML(){
     ${list}${send}</section>`;
 }
 /* ---------- 加班補休時數（例行工作頁；每週二。2026-12-04 從「每週加班補休時數自動統計工作台」Apps Script 搬進看板）----------
- * 計算在 ot-hours.js（HROt）。來源：小幫手 1.10.0 { cdApollo:1, id, t:'otHours' } → r = { ok, file:{ name, b64 }, leave }（Apollo「報表中心 → 假別時數」補休報表 xlsx），
+ * 計算在 ot-hours.js（HROt）。來源：小幫手 1.10.1 { cdApollo:1, id, t:'otHours' }（1.10.0 打到 Apollo 主管端的報表，人資帳號都「查無資料」，所以要 1.10.1） → r = { ok, file:{ name, b64 }, leave }（Apollo「報表中心 → 假別時數」補休報表 xlsx），
  * 或人資自己選 Apollo 下載的 Excel（#ot-file）。算好就存成今天的週報（資料類別 ot，id＝統計日 YYYY-MM-DD，同一天再讀會蓋掉；最多留 104 週）。
  * 給主管：下載圖片自己傳，或把文字發到 LINE 主管群組（notifySend）；或給主管唯讀連結 ot.html#t=代碼（雲端後端 otInfo，不用登入、只能看），
  * 代碼存在同一類資料的 { id:'_link', t, on }（不是日期，otList 不會列出）；換新連結＝新代碼，舊的馬上失效。 */
@@ -2523,7 +2523,7 @@ function otFromApollo(){
     OT.prog = '找小幫手…'; renderRoutine();
     let p;
     try { p = await apHelper({t:'ping'}, 2500); } catch { throw AP_NOEXT(); }
-    if (anVer(p.version) < anVer('1.10.0')) throw Object.assign(new Error(`小幫手是 ${p.version || '舊版'}，要 1.10.0 以上才能從 Apollo 讀補休時數。`),
+    if (anVer(p.version) < anVer('1.10.1')) throw Object.assign(new Error(`小幫手是 ${p.version || '舊版'}，要 1.10.1 以上才能從 Apollo 讀補休時數${p.version === '1.10.0' ? '（1.10.0 會顯示「查無資料」）' : ''}。`),
       {steps:['到 chrome://extensions 把小幫手換成新版（解壓縮覆蓋資料夾）再按「重新載入」，然後重新整理看板。', '換之前也可以：到 Apollo「報表中心 → 假別時數」下載補休的 Excel，按「選 Excel 檔」。']});
     OT.prog = '小幫手在 Apollo 下載補休的假別時數報表…'; renderRoutine();
     const r = await apHelper({t:'otHours'}, 180000, x => { OT.prog = x; renderRoutine(); }).catch(() => { throw new Error('小幫手 3 分鐘沒有回應，請再按一次。'); });

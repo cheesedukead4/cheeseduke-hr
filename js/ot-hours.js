@@ -11,7 +11,8 @@
  *   M-1 月剩餘加班時數（M 月薪資結算）＝給予日在 M-1 月的「剩餘時數」合計
  *   目前總剩餘加班時數　　　　　＝後兩欄相加
  *   更早的剩餘時數不算進表裡，另外提醒；「結算狀態」是已結算的那筆，剩餘算 0。
- * 部門：Apollo 的部門名稱縮短（生產組→生產、新光A11→A11…），照工作台的順序排；不認得的部門排最後、用原名（不丟掉）。
+ * 部門：Apollo 的部門名稱縮短成工作台的組（2026-12-05 Apollo 的新名稱：生產研發部→生產、物流部／資材部→物管、品牌行銷部→行銷、財會部→管理、
+ *   東橋／永康店→永康、京站店→京站、新光A11→A11；舊名稱生產組、物管組、行銷部(新)也認得），照工作台的順序排；不認得的部門排最後、用原名（不丟掉）。
  * 純函式（不碰畫面、不碰資料層），開發工具/test-ot-hours.cjs 用 node 直接測。
  */
 (function (root) {
@@ -163,15 +164,18 @@
 
   /* ---------- 部門 ---------- */
   const DEPT_ORDER = ['生產', '物管', '行銷', '管理', '通路', '電商', '永康', '京站', 'A11'];
-  /** Apollo 部門名稱 → 工作台用的短名（不認得的：去掉「(新)」和結尾的 組／部／百貨） */
+  /** Apollo 部門名稱 → 工作台用的短名（不認得的：去掉「(新)」和結尾的 組／部／店／百貨） */
   function deptShort(d){
     const s = norm(d);
     if (!s) return '（未分部門）';
     if (/A11/i.test(s)) return 'A11';
     if (/東橋|永康/.test(s)) return '永康';
     if (/京站/.test(s)) return '京站';
-    if (/^生產(組|部)?$/.test(s)) return '生產';
-    const t = s.replace(/\(新\)/g, '').replace(/(組|部|百貨)$/, '');
+    if (/^生產/.test(s)) return '生產';
+    if (/物管|物流|資材/.test(s)) return '物管';
+    if (/行銷/.test(s)) return '行銷';
+    if (/^(管理|財會)/.test(s)) return '管理';
+    const t = s.replace(/\(新\)/g, '').replace(/(組|部|店|百貨)$/, '');
     return t || s;
   }
   const deptRank = s => { const i = DEPT_ORDER.indexOf(s); return i < 0 ? DEPT_ORDER.length : i; };
