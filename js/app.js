@@ -2301,7 +2301,9 @@ function rtColHTML(f){
 //   r 成功＝{ ok, rows:[{ no, name, dept, date, kind, detail, reason（Apollo 原文）, forms:[已申請表單] }], total, people, truncated }；
 //   失敗＝{ ok:false, need, message, steps }。Apollo 用「打卡紀錄維護 → 異常紀錄」（mCheckinRecords/excpetion，區間最多 180 天；noForm＝只要沒有申請表單的）。
 // 只列 Apollo 的資料（2026-12-05 使用者：出缺勤異常是抓 Apollo 的資料，不用跟看板班表對照；12-03 加的「對照看板班表」拿掉了）。
-const AN = {from:'', to:'', noForm:true, busy:false, prog:'', res:null, err:'', steps:[], text:'', target:'', sent:''};
+// 發給主管群組＝LINE 表格卡片（2026-12-06 使用者：要跟加班補休時數一樣的表；an-line.js HRAn.flex，notifySend 的 flex，雲端後端第 44 版起）。
+//   前面可以附一句 note；沒有異常、或雲端後端是舊版（回傳沒有 flex:true）時發 text＝anText() 的文字。
+const AN = {from:'', to:'', noForm:true, busy:false, prog:'', res:null, err:'', steps:[], note:'', target:'', sent:''};
 function apHelper(msg, ms, onProg){
   return new Promise((resolve, reject) => {
     const id = 'an' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -2337,7 +2339,6 @@ async function anFetch(){
     const r = await apHelper({t:'anomaly', from:AN.from, to:AN.to, noForm:AN.noForm}, 180000).catch(() => { throw new Error('小幫手 3 分鐘沒有回應，請再按一次。'); });
     if (!r.ok) throw Object.assign(new Error(r.message || 'Apollo 沒有回應'), {steps:Array.isArray(r.steps) ? r.steps : []});
     AN.res = anRes(r, anRows(r), AN.noForm);
-    AN.text = anText();
   } catch (e) { AN.err = e.message; AN.steps = e.steps || []; }
   AN.busy = false; AN.prog = ''; renderRoutine();
 }
@@ -2350,7 +2351,7 @@ function anGroups(){
   }
   return [...g.entries()];
 }
-/** 發給主管群組的文字（發之前可以改）；LINE 一則最多 4900 字 */
+/** 發給主管群組的文字（沒有異常、或雲端後端是舊版時發這個）；LINE 一則最多 4900 字 */
 function anText(){
   const head = `【出缺勤異常】${md(AN.from)}～${md(AN.to)}\n請各部門主管協助確認，需要補單的請提醒同仁補單：`;
   let out = head, n = 0, all = AN.res ? AN.res.rows.length : 0;
@@ -2374,12 +2375,20 @@ async function anExcel(){
   catch { AN.err = 'Excel 做不出來（Excel 元件載入失敗），請確認網路後再按一次。'; AN.steps = []; renderRoutine(); }
 }
 async function anSend(){
-  if (AN.busy || !AN.target || !AN.text.trim()) return;
+  const res = AN.res;
+  if (AN.busy || !AN.target || !res) return;
+  const note = AN.note.trim(), groups = anGroups();
+  let flex = [];
+  try { flex = window.HRAn ? HRAn.flex(groups, {from:AN.from, to:AN.to, noForm:res.noForm, people:res.people, total:res.total}) : []; }
+  catch (e) { AN.err = e.message; AN.steps = []; AN.sent = ''; renderRoutine(); return; }
   AN.busy = true; AN.err = ''; AN.sent = ''; renderRoutine();
   try {
-    const j = await AU.api('notifySend', {to:AN.target, title:'出缺勤異常', text:AN.text});
+    const text = (note ? note + '\n\n' : '') + anText();
+    const j = await AU.api('notifySend', flex.length ? {to:AN.target, title:'出缺勤異常', note, flex, text} : {to:AN.target, title:'出缺勤異常', text});
     NF.st = j.notify || NF.st;
-    AN.sent = `已發到${nfTargetName(AN.target)}。`;
+    AN.sent = !flex.length ? `已發到${nfTargetName(AN.target)}。`
+      : j.flex ? `已把表格發到${nfTargetName(AN.target)}。`
+      : `已發到${nfTargetName(AN.target)}，但雲端後端還是舊版，這次發的是文字；請更新雲端後端（第 44 版），之後才會發表格。`;
   } catch (e) { AN.err = e.message; AN.steps = []; }
   AN.busy = false; renderRoutine();
 }
@@ -2394,8 +2403,9 @@ function anHTML(){
   const list = res ? (res.rows.length ? anGroups().map(([dept, l]) => `<div class="an-dept"><h3>${esc(dept)}<span class="h-count">${l.length}</span></h3><ul>${l.map(rowHTML).join('')}</ul></div>`).join('') : `<p class="nf-ok">這段期間 Apollo 沒有${res.noForm ? '還沒補單的' : ''}出缺勤異常。</p>`) : '';
   const send = res ? `<div class="an-send">
       <div class="f"><label for="an-target">發到哪個群組</label><select id="an-target">${tg.length ? tg.map(([k, n]) => `<option value="${esc(k)}"${AN.target === k ? ' selected' : ''}>${esc(n)}</option>`).join('') : '<option value="">還沒有群組</option>'}</select></div>
-      <div class="f"><label for="an-text">要發的內容（可以改）</label><textarea id="an-text" rows="8" maxlength="4900">${esc(AN.text)}</textarea></div>
-      <div class="cal-fa"><button class="btn sm primary" type="button" data-an="send"${AN.busy || !tg.length ? ' disabled' : ''}>發給主管群組</button>${res.rows.length ? '<button class="btn sm" type="button" data-an="xlsx">下載 Excel</button>' : ''}${AN.sent ? `<span class="nf-ok" role="status">${esc(AN.sent)}</span>` : ''}</div>
+      <div class="f"><label for="an-note">先發一句話（可不填）</label><input id="an-note" type="text" maxlength="500" value="${esc(AN.note)}" placeholder="例如：各位主管好，這個月的出缺勤異常如下"></div>
+      <p class="muted">${res.rows.length ? `會發一張表格到 LINE（${res.rows.length} 筆、${res.people} 人，依部門列出姓名、日期、異常，沒有員工編號；多的會分成幾張左右滑）。` : '會發一則文字：這段期間沒有異常。'}</p>
+      <div class="cal-fa"><button class="btn sm primary" type="button" data-an="send"${AN.busy || !tg.length || !AN.target ? ' disabled' : ''}>發給主管群組</button>${res.rows.length ? '<button class="btn sm" type="button" data-an="xlsx">下載 Excel</button>' : ''}${AN.sent ? `<span class="nf-ok" role="status">${esc(AN.sent)}</span>` : ''}</div>
       ${res.rows.length ? '<p class="muted">LINE 機器人不能傳檔案：要給主管 Excel 明細的話，按「下載 Excel」再自己傳到群組。</p>' : ''}
       ${tg.some(([k]) => k !== 'sched') ? '' : '<p class="muted">還沒有主管群組：把 LINE 機器人加進主管群組，在下面「LINE 定時通知」按「＋ 加群組／私訊」綁定。</p>'}
     </div>` : '';
@@ -2640,7 +2650,6 @@ async function apRefresh(){
     const r = await apHelper({t:'anomaly', from, to, noForm:true}, 180000, prog).catch(() => { throw new Error('小幫手 3 分鐘沒有回應，請再按一次。'); });
     if (!r.ok) throw Object.assign(new Error(r.message || 'Apollo 沒有回應'), {steps:Array.isArray(r.steps) ? r.steps : []});
     Object.assign(AN, {from, to, noForm:true, res:anRes(r, anRows(r), true), err:'', steps:[], sent:''});   // 明細也放到例行工作頁的「出缺勤異常」
-    AN.text = anText();
     const sum = {at:Date.now(), from, to, an:{n:AN.res.rows.length, total:AN.res.total, people:AN.res.people, depts:anGroups().map(([d, l]) => [d, l.length])}, fm:null, fmNote:''};
     if (anVer(p.version) >= anVer('1.7.0')) {
       prog('小幫手在 Apollo 讀還沒簽完的表單…');
@@ -4343,7 +4352,7 @@ rv.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches(
 rv.addEventListener('submit', e => { if (e.target.id === 'nf-form') { e.preventDefault(); nfSave(); return; } const f = e.target.closest('form.rt-add'); if (!f) return; e.preventDefault(); addRoutine(f.dataset.freq); });
 rv.addEventListener('input', e => {
   const t = e.target;
-  if (t.id === 'an-text') { AN.text = t.value; return; }
+  if (t.id === 'an-note') { AN.note = t.value; AN.sent = ''; return; }
   if (t.id === 'ot-note') { OT.note = t.value; OT.sent = ''; return; }
   if (t.id === 'ot-label') { OT.label = t.value; return; }
   if (t.id === 'an-from' || t.id === 'an-to') { AN[t.id.slice(3)] = t.value; return; }
