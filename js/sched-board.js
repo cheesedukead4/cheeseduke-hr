@@ -100,10 +100,11 @@ function renameDept(from, to){
   return {merge, staff:staff.length, recs:recs.filter(r => r.sid).length, lostLink:!!(oldD && newD && oldD.t)};
 }
 /** 要排班表的部門（「班表設定」勾了不需要班表的部門、全部員工都不需要班表的部門不列） */
-function deptNames(){
+function deptNames(m){
+  m = m || B.month;
   const out = [], sk = skipSet();
   for (const s of staffAll()) if (needSched(s) && s.dept && !sk.has(s.dept) && !out.includes(s.dept)) out.push(s.dept);
-  for (const d of deptRecs()) if (!sk.has(d.name) && !out.includes(d.name) && monthRecs(B.month).some(r => r.dept === d.name && !(ST.get('staff', r.sid) || {}).nosched)) out.push(d.name);
+  for (const d of deptRecs()) if (!sk.has(d.name) && !out.includes(d.name) && monthRecs(m).some(r => r.dept === d.name && !(ST.get('staff', r.sid) || {}).nosched)) out.push(d.name);
   return out;
 }
 /** 所有部門（「不需要班表的部門」設定用） */
@@ -1643,6 +1644,14 @@ window.HRSched = {
   render,
   xlsx: xlsxBlob, saveBlob,   // 例行工作頁「出缺勤異常」的 Excel 也用這個
   badge: () => { try { return deptNames().filter(n => { const st = statusRec(B.month, deptRec(n)); return st && st.st === 'sent' && !st.lock; }).length; } catch { return 0; } },
+  /** Apollo 相關工作頁（2026-12-06 v98）看的狀態：那個月各部門送出／鎖定幾個、最近幾次送到 Apollo、上次從 Apollo 讀員工名單 */
+  apStatus: m => {
+    try {
+      const names = deptNames(m), st = names.map(n => statusRec(m, deptRec(n)) || {}), ap = monthCfg(m).ap, sa = cfg().staffAp;
+      return {m, total:names.length, sent:st.filter(x => x.st === 'sent').length, locked:st.filter(x => x.lock).length,
+        ap:(Array.isArray(ap) ? ap : []).filter(x => x && x.at).slice(-3), staff:sa && sa.at ? {at:sa.at, by:sa.by || '', n:sa.n || 0} : null, month:B.month};
+    } catch { return null; }
+  },
   open: (m, dept) => { if (!SC.isMonth(m)) return; if (B.month !== m && B.ap && B.ap.st !== 'busy') B.ap = null; B.month = m; B.dept = dept || ''; B.grid = null; B.gridKey = ''; },
   _test: {parseStaff, parseCSV, staffFromApollo, renameDept, renameErr, deptAlias, kindOf, ltOf, shCheck, lvPlan, pcCompare, skipHit, staffSkip}
 };
