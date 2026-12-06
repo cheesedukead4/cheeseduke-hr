@@ -269,7 +269,7 @@ a.btn{text-decoration:none;color:inherit}
   .top-in{align-items:stretch;gap:0}
   .brand{padding-bottom:6px}
   /* 手機導覽兩排排滿，不用左右滑（2026-12-03） */
-  .views{width:100%;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;overflow:visible}
+  .views{width:100%;display:grid;grid-template-columns:repeat(var(--vc,4),minmax(0,1fr));gap:0;overflow:visible}   /* --vc：renderViews 照頁面數設（9、10 個＝一排 5 個） */
   .view-btn{justify-content:center;padding:7px 2px 8px;font-size:13.5px;gap:4px;border-radius:6px 6px 0 0}
   .view-btn .vl{display:none}
   .view-btn .vs{display:inline}
@@ -559,10 +559,8 @@ html.auth-locked .app{display:none}
 .rt-more:hover{background:var(--col)}
 .rt-more:focus-visible{outline:2px solid var(--accent)}
 .rt-detail{grid-column:1/-1;background:var(--bg);border-radius:8px;padding:10px 12px;font-size:13px}
-/* 出缺勤異常、加班補休時數放在那一項的「步驟」裡（2026-12-06）：打開時四欄改成上下排，工具有整列的寬度 */
+/* 打開畫成水管圖的步驟（2026-12-06）：四欄改成上下排，水管圖有整列的寬度 */
 .rt-grid.stack{grid-template-columns:minmax(0,1fr)}
-.rt-tool{margin-top:10px;font-size:14px}
-.rt-tool .ov-card{margin:0}
 /* 程序裡的看板位置、按鈕名稱（2026-12-06）：點了到那裡 */
 .mn-go{all:unset;cursor:pointer;color:var(--accent);font-weight:500;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
 .mn-go::after{content:" ↗";font-size:.85em}
@@ -820,7 +818,15 @@ details.pipe-here1::after,section.pipe-here1::after,div.pipe-here1::after{left:1
 .nf-log ul{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:12.5px}
 @media (max-width:640px){ .nf-form{grid-template-columns:minmax(0,1fr)} }
 
-/* 例行工作頁「出缺勤異常（Apollo）」 */
+/* Apollo 相關工作頁（2026-12-06）：三個工具上下排；正在做的例行工作那一步放在那個工具上面（金色線框，字用綠／墨黑） */
+.apw{display:flex;flex-direction:column;gap:14px;margin-top:12px}
+.apw .ov-card{margin:0}
+.apw-nav{display:flex;flex-wrap:wrap;gap:6px 8px;margin-top:10px}
+.apw-step{background:var(--surface);border:2px solid var(--cd-gold);border-radius:10px;padding:10px 14px;display:flex;flex-direction:column;gap:6px}
+.apw-step p{margin:0}
+.apw-st-h{font-weight:700;color:var(--cd-green);font-size:14px}
+.apw-st-t{font-size:13.5px;color:var(--ink);line-height:1.6}
+/* 「出缺勤異常（Apollo）」 */
 .an-card{margin:12px 0 0}
 .an-bar{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:flex-end}
 .an-bar .f{width:160px}
@@ -832,7 +838,7 @@ details.pipe-here1::after,section.pipe-here1::after,div.pipe-here1::after{left:1
 .an-send{display:flex;flex-direction:column;gap:8px;border-top:1px dashed var(--line-2);padding-top:10px;margin-top:6px}
 .an-send .f{max-width:420px}
 .an-send .f:nth-child(2){max-width:none}
-/* 加班補休時數（例行工作頁；表格版面同原本的工作台：部門合併、薪資結算那欄上底色） */
+/* 加班補休時數（Apollo 相關工作頁；表格版面同原本的工作台：部門合併、薪資結算那欄上底色） */
 .ot-lb{width:220px!important}
 .ot-hist{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:flex-end}
 .ot-hist .f{min-width:240px}

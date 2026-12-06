@@ -1,6 +1,6 @@
 /*
  * 起士公爵｜每週加班補休時數（ot.html#t=代碼，主管唯讀，不用登入）
- * 人資在看板「例行工作 → 加班補休時數 → 主管唯讀連結」產生；代碼放在 # 後面，不會出現在伺服器紀錄。
+ * 人資在看板「Apollo 相關工作 → 加班補休時數 → 主管唯讀連結」產生；代碼放在 # 後面，不會出現在伺服器紀錄。
  * 讀資料 POST action=otInfo { t, id? } → { weeks:[{ id, label }], rec:{ id, label, month, prev, rows, tot } | null }（雲端後端不給員工編號、備註）。
  * 表格欄位、圖片和看板共用 ot-hours.js（HROt.table／drawPng）。
  */
