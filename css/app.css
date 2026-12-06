@@ -856,6 +856,31 @@ details.pipe-here1::after,section.pipe-here1::after,div.pipe-here1::after{left:1
 .an-dept h3{margin:10px 0 4px;font-size:14px}
 .an-dept ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:13px}
 .an-send{display:flex;flex-direction:column;gap:8px;border-top:1px dashed var(--line-2);padding-top:10px;margin-top:6px}
+/* 移工加班時數（v101） */
+.mw-res{display:flex;flex-direction:column;gap:10px;margin-top:8px}
+.mw-p{border:1px solid var(--line-2);border-radius:10px;padding:10px 12px;background:var(--surface)}
+.mw-p.over{border-color:var(--cd-gold-deep);box-shadow:inset 4px 0 0 var(--cd-gold-deep)}
+.mw-p p{margin:4px 0;font-size:14px}
+.mw-ph{font-size:15px}
+.mw-days summary{cursor:pointer;font-size:13.5px;margin-top:4px}
+.mw-tw{overflow-x:auto;margin-top:6px}
+.mw-tbl{border-collapse:collapse;font-size:13.5px;min-width:420px}
+.mw-tbl th,.mw-tbl td{border:1px solid var(--line-2);padding:4px 8px;text-align:left;vertical-align:top}
+.mw-tbl thead th{background:var(--band);color:var(--band-ink);font-weight:700}
+.mw-tbl tr.over td:first-child{box-shadow:inset 4px 0 0 var(--cd-gold-deep)}
+.mw-k{display:block;font-size:12px}
+@media (max-width:560px){.mw-tbl{min-width:0;width:100%;font-size:13px}.mw-tbl th,.mw-tbl td{padding:4px 5px}}
+.mw-others{margin-top:10px}
+.mw-others h3,.mw-who h3{margin:12px 0 4px;font-size:15px;color:var(--cd-green)}
+.mw-others ul{margin:0;padding-left:18px;font-size:14px}
+.mw-who{margin-top:12px;padding-top:10px;border-top:1px solid var(--cd-gold-light)}
+.mw-who p{margin:4px 0}
+.mw-pick{border:1px solid var(--line-2);border-radius:10px;padding:8px 12px;margin:6px 0 0}
+.mw-pick legend{font-weight:700;padding:0 4px}
+.mw-pg{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:5px 0;border-top:1px dashed var(--line-2)}
+.mw-pg:first-of-type{border-top:0}
+.mw-pd{flex-basis:100%;font-size:12.5px;color:var(--ink-2)}
+.mw-pi{display:inline-flex;align-items:center;gap:4px;font-size:14px;min-height:32px}
 .an-send .f{max-width:420px}
 .an-send .f:nth-child(2){max-width:none}
 /* 加班補休時數（Apollo 相關工作頁；表格版面同原本的工作台：部門合併、薪資結算那欄上底色） */

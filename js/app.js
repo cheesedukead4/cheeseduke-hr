@@ -1229,11 +1229,12 @@ function refHTML(t){
 const SPOTS = {
   an:{v:'apollo', f:'an', first:'[data-an="fetch"]', area:'section[aria-labelledby="an-h"]', res:'.an-res'}, ot:{v:'apollo', f:'ot', first:'[data-ot="fetch"]', area:'.ot-card', res:'.ot-wrap'}, nf:{v:'routine', f:'nf', area:'.nf-card'},   // first：要找的按鈕還沒出現時改閃這個；area／res：水管圖框起來的範圍（整個工具／抓回來的結果）
   ap:{v:'apollo', f:'ap', sel:'section[aria-labelledby="ap-h"]', first:'[data-ap="fetch"]'}, apw:{v:'apollo', sel:'.apw-nav'},
+  mw:{v:'apollo', f:'mw', first:'[data-mw="fetch"]', area:'section[aria-labelledby="mw-h"]', res:'.mw-res'},
   screen:{v:'recruit', tab:'x_screen', sel:'section[aria-labelledby="col-x_screen"]'}, interview:{v:'recruit', tab:'interview', sel:'section[aria-labelledby="col-interview"]'},
   chat:{v:'recruit', sel:'#chat-panel'}, slots:{v:'recruit', fn:() => openSlots()},
   sched:{v:'sched', sel:'#sc-depts'}, staff:{v:'sched', sel:'#sc-staff'}, apx:{v:'sched', sel:'#sc-apx'}
 };
-const SPOT_PLACE = [[/^(Apollo 相關工作|例行工作) → 出缺勤異常/, 'an'], [/^(Apollo 相關工作|例行工作) → 加班補休時數/, 'ot'], [/^例行工作 → LINE 定時通知/, 'nf'], [/^(Apollo 相關工作|總覽) → Apollo 出勤・簽核/, 'ap'], [/^Apollo 相關工作$/, 'apw'],
+const SPOT_PLACE = [[/^Apollo 相關工作 → 移工加班時數/, 'mw'], [/^(Apollo 相關工作|例行工作) → 出缺勤異常/, 'an'], [/^(Apollo 相關工作|例行工作) → 加班補休時數/, 'ot'], [/^例行工作 → LINE 定時通知/, 'nf'], [/^(Apollo 相關工作|總覽) → Apollo 出勤・簽核/, 'ap'], [/^Apollo 相關工作$/, 'apw'],
   [/^(招募 → )?① 履歷篩選/, 'screen'], [/^(招募 → )?④ 面試$/, 'interview'], [/^招募 → 面試時段/, 'slots'], [/^招募 → 104 聊聊/, 'chat'],
   [/^班表 → 員工名單/, 'staff'], [/^班表$/, 'sched'], [/^Apollo 假單、打卡對照/, 'apx']];
 const SPOT_BTN = [[/^從 Apollo 更新$/, 'ap', '[data-ap="fetch"]'], [/^發給執行長$/, 'ap', '[data-ap="send"]'], [/^還沒簽完的表單$/, 'ap', ''],
@@ -1241,13 +1242,15 @@ const SPOT_BTN = [[/^從 Apollo 更新$/, 'ap', '[data-ap="fetch"]'], [/^發給�
   [/^(讀 \S+ 月核准的假單|對照 \S+ 月打卡|套用勾選的|下載 CSV)$/, 'apx', ''],
   [/^(＋ 加群組／私訊|核對出勤表單)$/, 'nf', ''],
   [/^從 Apollo 抓異常$/, 'an', '[data-an="fetch"]'], [/^上個月$/, 'an', '[data-an="m1"]'], [/^只列還沒補單的$/, 'an', '#an-noform'],
+  [/^從 Apollo 讀加班時數$/, 'mw', '[data-mw="fetch"]'],
   [/^從 Apollo 讀補休時數$/, 'ot', '[data-ot="fetch"]'], [/^選 Excel 檔$/, 'ot', '[data-ot="file"]'], [/^下載圖片（\.png）$/, 'ot', '[data-ot="png"]'], [/^產生主管連結$/, 'ot', '']];
-const SPOT_CTX = {'發給主管群組':{an:'[data-an="send"]', ot:'[data-ot="send"]'}};
+const SPOT_CTX = {'發給主管群組':{an:'[data-an="send"]', ot:'[data-ot="send"]'}, '上個月':{an:'[data-an="m1"]', mw:'[data-mw="m1"]'}};   // 同一個按鈕名稱兩個工具都有：照前面提到的位置
 const spotOk = k => !!SPOTS[k] && (!['routine', 'apollo'].includes(SPOTS[k].v) || canRoutine());
 /** 「」裡的字 → {k:看板位置, btn:要閃的按鈕, place:是不是位置}；ctx＝同一行前面提到的位置，沒有的話是這一項步驟裡放的工具 */
 function spotOf(q, ctx){
   const pl = SPOT_PLACE.find(([re]) => re.test(q));
   if (pl) return {k:pl[1], btn:'', place:true};
+  if (SPOT_CTX[q] && SPOT_CTX[q][ctx]) return {k:ctx, btn:SPOT_CTX[q][ctx]};   // 例如「Apollo 相關工作 → 移工加班時數」後面的「上個月」
   const b = SPOT_BTN.find(([re]) => re.test(q));
   if (b) return {k:b[1], btn:b[2]};
   return SPOT_CTX[q] && SPOT_CTX[q][ctx] ? {k:ctx, btn:SPOT_CTX[q][ctx]} : null;
@@ -2703,6 +2706,141 @@ function anHTML(){
     ${res ? `<p class="muted">${esc(md(anRg().from))}～${esc(md(anRg().to))} ${res.noForm ? '還沒補單的' : ''}異常共 ${res.rows.length} 筆、${res.people} 人${res.truncated || res.total > res.rows.length ? `（Apollo 有 ${res.total} 筆，只列前 ${res.rows.length} 筆）` : ''}。${res.from && (res.from !== AN.from || res.to !== AN.to) ? '上面的日期改了：要看新的區間，再按一次「從 Apollo 抓異常」。' : ''}</p>` : ''}
     ${list}${send}</section>`;
 }
+/* ---------- 移工加班時數（Apollo 相關工作頁，2026-12-06 v101，使用者選「移工加班時數檢查」）----------
+ * 工作手冊「薪資作業 → 移工薪資」：移工加班系統時數不可以超過 46 小時；超過的截圖、在 Apollo 刪掉、手動寫在紙本（算達標獎金）；下班超過 17:30 可以申請餐費（要請款）。
+ * 小幫手 1.11.0 { cdApollo:1, id, t:'overtime', from, to } → r＝{ ok, rows:[{ no, name, dept, date, cat, pay, approving, approved, confirming, payment, actual }], total, truncated }
+ *   （Apollo「表單紀錄管理 → 加班統計」，一列＝一個人一天一種給付方式）；再用 1.9.0 { t:'punches', from, to } 看下班時間（打卡沒讀到也照樣列加班時數）。
+ * 只讀 Apollo，讀到的不存。誰是移工存在 ot 的 { id:'_mw', list:[{ no, name }], at, by }（ot 的週報清單、主管唯讀連結都只看日期 id，讀不到這筆）。
+ *   第一次（名單是空的）從讀到的人裡勾；看板先勾姓名是英文的人。
+ * 加班時數＝已核准＋簽核中＋待確認（系統裡有的都算，分開寫）；超過 46 小時寫出哪一天累計超過。下班時間晚於 17:30（或隔天才下班）的日子列出來（餐費）。
+ * 不是移工但也超過 46 小時的人另外列一段。 */
+const MW_CAP = 46, MW_MEAL = '17:30';
+const MW = {from:'', to:'', busy:false, prog:'', res:null, err:'', steps:[], edit:false, pick:null, msg:''};
+const mwH = n => Math.round((Number(n) || 0) * 100) / 100;
+const mwNum = v => { const n = Number(v); return Number.isFinite(n) && n >= 0 && n < 1000 ? mwH(n) : 0; };
+const mwKey = x => x.no ? x.no : 'n:' + x.name;
+function mwList(){
+  const r = ST.get('ot', '_mw');
+  return r && Array.isArray(r.list) ? r.list.filter(x => x && (x.no || x.name)).slice(0, 300).map(x => ({no:String(x.no || '').slice(0, 20), name:String(x.name || '').slice(0, 40)})) : [];
+}
+/** 小幫手回來的加班統計、打卡整理成固定格式 */
+const mwOtRows = r => (Array.isArray(r.rows) ? r.rows : []).filter(x => x && typeof x === 'object').slice(0, 6000).map(x => ({no:String(x.no || '').slice(0, 20), name:String(x.name || '').slice(0, 40), dept:String(x.dept || '').slice(0, 30),
+  date:isDate(x.date) ? x.date : '', cat:String(x.cat || '').slice(0, 20), pay:String(x.pay || '').slice(0, 20), ok:mwNum(x.approved), ing:mwNum(x.approving), cf:mwNum(x.confirming)})).filter(x => (x.no || x.name) && x.date);
+const mwPcRows = r => (Array.isArray(r.rows) ? r.rows : []).filter(x => x && typeof x === 'object').slice(0, 8000).map(x => ({no:String(x.no || '').slice(0, 20), name:String(x.name || '').slice(0, 40), dept:String(x.dept || '').slice(0, 30),
+  date:isDate(x.date) ? x.date : '', out:/^\d{2}:\d{2}$/.test(x.out || '') ? x.out : '', outDay:String(x.outAt || '').slice(0, 10)})).filter(x => (x.no || x.name) && x.date);
+/** 下班晚於 17:30（隔天才下班也算） */
+const mwLate = x => !!x.out && ((isDate(x.outDay) && x.outDay > x.date) || x.out > MW_MEAL);
+async function mwFetch(){
+  if (MW.busy) return;
+  if (!(isDate(MW.from) && isDate(MW.to) && MW.from <= MW.to)) { MW.err = '日期區間不對。'; MW.steps = []; renderApollo(); return; }
+  if (dayDiff(MW.from, MW.to) > 61) { MW.err = '一次最多查 62 天，請把區間縮短。'; MW.steps = []; renderApollo(); return; }
+  MW.busy = true; MW.err = ''; MW.steps = []; MW.prog = '找小幫手…'; MW.res = null; renderApollo();
+  const from = MW.from, to = MW.to, prog = x => { MW.prog = x; renderApollo(); };
+  try {
+    let p;
+    try { p = await apHelper({t:'ping'}, 2500); }
+    catch { throw AP_NOEXT(); }
+    if (anVer(p.version) < anVer('1.11.0')) throw Object.assign(new Error(`小幫手是 ${p.version || '舊版'}，要 1.11.0 以上才能讀 Apollo 的加班統計。`), {steps:['到 chrome://extensions 把小幫手換成新版（解壓縮覆蓋資料夾）再按「重新載入」，然後重新整理看板。']});
+    prog('小幫手在 Apollo 讀加班統計…');
+    const r = await apHelper({t:'overtime', from, to}, 180000, prog).catch(() => { throw new Error('小幫手 3 分鐘沒有回應，請再按一次。'); });
+    if (!r.ok) throw Object.assign(new Error(r.message || 'Apollo 沒有回應'), {steps:Array.isArray(r.steps) ? r.steps : []});
+    prog('小幫手在 Apollo 讀上下班打卡…');
+    const q = await apHelper({t:'punches', from, to}, 180000, prog).catch(() => ({ok:false, message:'小幫手 3 分鐘沒有回應'}));
+    MW.res = {ot:mwOtRows(r), pc:q.ok ? mwPcRows(q) : [], pcErr:q.ok ? '' : String(q.message || '打卡沒讀到').slice(0, 200), truncated:!!r.truncated || !!(q.ok && q.truncated), from, to, at:Date.now()};
+  } catch (e) { MW.err = e.message; MW.steps = e.steps || []; }
+  MW.busy = false; MW.prog = '';
+  if (MW.res && !MW.err) pipeAuto('[data-mw="fetch"]');
+  apwStale(); renderApollo();
+}
+/** 每個人：加班時數（已核准、簽核中、待確認）、每天的加班和累計、哪一天累計超過 46 小時、下班晚於 17:30 的日子 */
+function mwPeople(res){
+  const P = new Map();
+  const one = x => {
+    const k = mwKey(x);
+    let p = P.get(k);
+    if (!p) P.set(k, p = {no:x.no, name:x.name, dept:x.dept, ok:0, ing:0, cf:0, days:new Map(), outs:new Map()});
+    if (!p.dept && x.dept) p.dept = x.dept;
+    return p;
+  };
+  for (const x of res.ot) {
+    const p = one(x), d = p.days.get(x.date) || {h:0, pend:0, kinds:[]}, kd = [x.cat, x.pay].filter(Boolean).join('・');
+    p.ok += x.ok; p.ing += x.ing; p.cf += x.cf; d.h += x.ok + x.ing + x.cf; d.pend += x.ing + x.cf;
+    if (kd && !d.kinds.includes(kd)) d.kinds.push(kd);
+    p.days.set(x.date, d);
+  }
+  for (const x of res.pc) one(x).outs.set(x.date, x);
+  for (const p of P.values()) {
+    p.ok = mwH(p.ok); p.ing = mwH(p.ing); p.cf = mwH(p.cf); p.tot = mwH(p.ok + p.ing + p.cf);
+    let cum = 0;
+    p.cross = ''; p.crossCum = 0;
+    const dates = [...new Set([...p.days.keys(), ...[...p.outs.values()].filter(mwLate).map(x => x.date)])].sort();
+    p.dayList = dates.map(date => {
+      const d = p.days.get(date), o = p.outs.get(date);
+      if (d) cum = mwH(cum + d.h);
+      if (d && !p.cross && cum > MW_CAP) { p.cross = date; p.crossCum = cum; }
+      return {date, h:d ? mwH(d.h) : 0, pend:d ? mwH(d.pend) : 0, kinds:d ? d.kinds : [], cum, over:!!d && cum > MW_CAP, out:o ? o.out + (isDate(o.outDay) && o.outDay > date ? '（隔天）' : '') : '', late:!!o && mwLate(o)};
+    });
+    p.late = p.dayList.filter(d => d.late);
+  }
+  return P;
+}
+/** 名單裡的一個人對到讀到的資料（有員工編號用編號，沒有用姓名） */
+const mwFind = (P, m) => (m.no && P.get(m.no)) || [...P.values()].find(p => p.name && p.name === m.name) || null;
+const mwHrs = p => [['已核准', p.ok], ['簽核中', p.ing], ['待確認', p.cf]].filter(([, n]) => n).map(([t, n]) => `${t} ${n}`).join('、');
+function mwPersonHTML(m, p, pcErr){
+  if (!p) return `<div class="mw-p"><div class="mw-ph"><b>${esc(m.name || m.no)}</b>${m.no ? `<span class="muted"> ${esc(m.no)}</span>` : ''}</div><p class="muted">這段期間 Apollo 沒有加班紀錄，也沒有打卡。</p></div>`;
+  const over = p.tot > MW_CAP, late = p.late;
+  const tbl = p.dayList.length ? `<details class="mw-days"><summary>每天的加班和下班時間（${p.dayList.length} 天）</summary><div class="mw-tw"><table class="mw-tbl"><thead><tr><th scope="col">日期</th><th scope="col">加班（小時）</th><th scope="col">累計</th><th scope="col">下班</th></tr></thead><tbody>
+    ${p.dayList.map(d => `<tr${d.over ? ' class="over"' : ''}><td>${esc(md(d.date))}（${esc(WD7[new Date(d.date + 'T00:00:00').getDay()])}）</td><td>${d.h ? `${d.h}${d.pend ? `<span class="muted">（還沒核准 ${d.pend}）</span>` : ''}${d.kinds.length ? `<span class="muted mw-k">${esc(d.kinds.join('、'))}</span>` : ''}` : '<span class="muted">－</span>'}</td><td>${d.h ? `${d.cum}${d.over ? ' ' + chip('超過 46', 'warn') : ''}` : ''}</td><td>${d.out ? esc(d.out) + (d.late ? ' ' + chip('17:30 後', '') : '') : '<span class="muted">－</span>'}</td></tr>`).join('')}
+    </tbody></table></div></details>` : '';
+  return `<div class="mw-p${over ? ' over' : ''}"><div class="mw-ph"><b>${esc(p.name || m.name)}</b><span class="muted"> ${esc([p.no || m.no, p.dept].filter(Boolean).join('・'))}</span></div>
+    <p>加班 <b>${p.tot}</b> 小時${mwHrs(p) && (p.ing || p.cf) ? `（${esc(mwHrs(p))}）` : ''} ${over ? chip(`超過 46 小時・多 ${mwH(p.tot - MW_CAP)} 小時`, 'warn') : chip('沒超過 46 小時', 'ok')}</p>
+    ${p.cross ? `<p>${esc(md(p.cross))} 那天累計 ${p.crossCum} 小時，超過 46 小時：超過的部分在 Apollo 截圖、刪掉，手動寫在紙本（算達標獎金）。</p>` : ''}
+    <p>下班超過 17:30：${late.length ? `<b>${late.length} 天</b>（${esc(late.map(d => md(d.date)).join('、'))}），可以申請餐費` : pcErr ? '<span class="muted">打卡沒讀到</span>' : '沒有'}</p>${tbl}</div>`;
+}
+/** 勾選誰是移工：這次讀到的人＋名單上的人，依部門 */
+function mwPickHTML(list, P){
+  const L = new Map();
+  for (const p of (P ? P.values() : [])) L.set(mwKey(p), {no:p.no, name:p.name, dept:p.dept || '（未分部門）'});
+  for (const m of list) if (!L.has(mwKey(m)) && !(P && mwFind(P, m))) L.set(mwKey(m), {no:m.no, name:m.name, dept:'（這段期間沒有資料）'});
+  if (!L.size) return `<p class="muted">先按「從 Apollo 讀加班時數」：讀完會列出這段期間有加班或打卡的人，勾選哪些人是移工。</p>`;
+  if (!MW.pick) MW.pick = new Set(list.length ? [...L.values()].filter(x => list.some(m => (m.no && m.no === x.no) || (!m.no && m.name === x.name))).map(mwKey)   // 有人可以勾了才決定預設勾誰
+    : [...L.values()].filter(x => /[A-Za-z]{2,}/.test(x.name) && !/[\u4e00-\u9fff]/.test(x.name)).map(mwKey));
+  const g = new Map();
+  for (const x of [...L.values()].sort((a, b) => a.dept.localeCompare(b.dept, 'zh-Hant') || (a.no || a.name).localeCompare(b.no || b.name, 'en', {numeric:true}))) { if (!g.has(x.dept)) g.set(x.dept, []); g.get(x.dept).push(x); }
+  return `<fieldset class="mw-pick"><legend>勾選哪些人是移工（${MW.pick.size} 人）</legend>${list.length ? '' : '<p class="muted">看板先勾了姓名是英文的人，請確認一下。</p>'}
+    ${[...g.entries()].map(([d, l]) => `<div class="mw-pg"><span class="mw-pd">${esc(d)}</span>${l.map(x => `<label class="mw-pi"><input type="checkbox" data-mw-k="${esc(mwKey(x))}" data-no="${esc(x.no)}" data-name="${esc(x.name)}"${MW.pick.has(mwKey(x)) ? ' checked' : ''}> ${esc(x.name)}${x.no ? `<span class="muted"> ${esc(x.no)}</span>` : ''}</label>`).join('')}</div>`).join('')}
+    <div class="cal-fa"><button class="btn sm primary" type="button" data-mw="save">存移工名單</button>${list.length ? '<button class="btn sm ghost" type="button" data-mw="cancel">取消</button>' : ''}</div></fieldset>`;
+}
+function mwSave(){
+  const seen = new Set(), list = [...$('#apollo-view').querySelectorAll('[data-mw-k]')].filter(c => c.checked).map(c => ({no:c.dataset.no || '', name:c.dataset.name || ''})).filter(x => (x.no || x.name) && !seen.has(mwKey(x)) && seen.add(mwKey(x)));
+  ST.save('ot', {id:'_mw', list, at:Date.now(), by:myName()});
+  MW.edit = false; MW.pick = null; MW.msg = list.length ? `已存移工名單（${list.length} 人）。` : '移工名單是空的：勾選哪些人是移工再存。';
+  renderApollo();
+}
+function mwHTML(){
+  if (!canRoutine()) return '';
+  if (!MW.from) [MW.from, MW.to] = anRange(+today().slice(8) <= 10 ? 1 : 0);   // 1～10 號預設上個月（做薪資）
+  const qk = [0, 1].find(k => { const [f, t] = anRange(k); return MW.from === f && MW.to === t; });
+  const list = mwList(), res = MW.res, P = res ? mwPeople(res) : null, meta = ST.get('ot', '_mw');
+  const mine = P ? list.map(m => [m, mwFind(P, m)]) : [], mk = new Set(mine.filter(([, p]) => p).map(([, p]) => mwKey(p)));
+  const others = P ? [...P.values()].filter(p => !mk.has(mwKey(p)) && p.tot > MW_CAP).sort((a, b) => b.tot - a.tot) : [];
+  const nOver = mine.filter(([, p]) => p && p.tot > MW_CAP).length, nLate = mine.reduce((a, [, p]) => a + (p ? p.late.length : 0), 0);
+  const editing = !list.length || MW.edit;
+  const who = editing ? `<div class="mw-who"><h3>誰是移工</h3>${mwPickHTML(list, P)}</div>`
+    : `<div class="mw-who"><p><b>移工名單（${list.length} 人）</b>：${esc(list.map(m => m.name || m.no).join('、'))} <button class="btn sm ghost" type="button" data-mw="edit">改名單</button>${meta && meta.at ? `<span class="muted">（${esc(fmtTime(meta.at))}${meta.by ? ' ' + esc(meta.by) : ''} 改的）</span>` : ''}</p></div>`;
+  const body = res ? `<p class="muted">${esc(md(res.from))}～${esc(md(res.to))}：${list.length ? `移工 ${list.length} 人，超過 46 小時 ${nOver} 人，下班超過 17:30 共 ${nLate} 天。` : '還沒設定誰是移工（下面勾選）。'}${res.truncated ? 'Apollo 的筆數太多，只讀了前面一部分。' : ''}${res.from !== MW.from || res.to !== MW.to ? '上面的日期改了：要看新的區間，再按一次「從 Apollo 讀加班時數」。' : ''}</p>
+    ${res.pcErr ? `<p class="cal-err" role="alert">上下班打卡沒讀到（${esc(res.pcErr)}）：下班時間、餐費這次看不到，加班時數照樣列。</p>` : ''}
+    ${list.length ? `<div class="mw-res">${mine.map(([m, p]) => mwPersonHTML(m, p, res.pcErr)).join('')}</div>` : ''}
+    ${mine.some(([, p]) => p && (p.ing || p.cf)) ? '<p class="muted">加班時數包含還沒核准的（簽核中、待確認），系統裡有的都算。</p>' : ''}
+    <div class="mw-others">${others.length ? `<h3>其他同仁超過 46 小時（${others.length} 人）</h3><ul>${others.map(p => `<li><b>${esc(p.name)}</b><span class="muted"> ${esc([p.no, p.dept].filter(Boolean).join('・'))}</span>：${p.tot} 小時${p.ing || p.cf ? `（${esc(mwHrs(p))}）` : ''} ${chip(`多 ${mwH(p.tot - MW_CAP)} 小時`, 'warn')}</li>`).join('')}</ul>` : `<p class="muted">其他同仁${P.size ? '' : '這段期間'}沒有人超過 46 小時。</p>`}</div>` : '';
+  return `<section class="ov-card an-card mw-card" aria-labelledby="mw-h"><header class="ov-h"><h2 id="mw-h">移工加班時數（Apollo）</h2></header>
+    <p class="muted">每月做薪資前：按「上個月」→「從 Apollo 讀加班時數」。小幫手在你已登入的 Apollo 讀「加班統計」和上下班打卡（只讀），列出每位移工的加班時數、有沒有超過 46 小時、從哪一天開始超過，還有下班超過 17:30 的日子（可以申請餐費）。超過 46 小時的部分照舊在 Apollo 截圖、刪掉，手動寫在紙本。要用裝了 104 小幫手（1.11.0 以上）的 Chrome。</p>
+    <div class="an-bar"><div class="an-q" role="group" aria-label="快速選日期">${['本月', '上個月'].map((t, k) => `<button class="btn sm" type="button" data-mw="m${k}" aria-pressed="${qk === k}">${t}</button>`).join('')}</div><div class="f"><label for="mw-from">從</label><input id="mw-from" type="date" value="${esc(MW.from)}"></div><div class="f"><label for="mw-to">到</label><input id="mw-to" type="date" value="${esc(MW.to)}"></div>
+      <button class="btn primary" type="button" data-mw="fetch"${MW.busy ? ' disabled' : ''}>從 Apollo 讀加班時數</button>${MW.busy && MW.prog ? `<span class="muted" role="status">${esc(MW.prog)}</span>` : ''}</div>
+    ${MW.err ? `<div class="cal-err" role="alert"><p>${esc(MW.err)}</p>${MW.steps.length ? `<ol>${MW.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}</div>` : ''}
+    ${body}${who}${MW.msg ? `<p class="nf-ok" role="status">${esc(MW.msg)}</p>` : ''}</section>`;
+}
 /* ---------- 加班補休時數（Apollo 相關工作頁，2026-12-06 前在例行工作；每週二。2026-12-04 從「每週加班補休時數自動統計工作台」Apps Script 搬進看板）----------
  * 計算在 ot-hours.js（HROt）。來源：小幫手 1.10.1 { cdApollo:1, id, t:'otHours' }（1.10.0 打到 Apollo 主管端的報表，人資帳號都「查無資料」，所以要 1.10.1） → r = { ok, file:{ name, b64 }, leave }（Apollo「報表中心 → 假別時數」補休報表 xlsx），
  * 或人資自己選 Apollo 下載的 Excel（#ot-file）。算好就存成今天的週報（資料類別 ot，id＝統計日 YYYY-MM-DD，同一天再讀會蓋掉；最多留 104 週）。
@@ -3255,7 +3393,7 @@ function renderRoutine(){
  * 入口（apwMoreHTML）：班表「送到 Apollo」（這個月、下個月：部門送出／鎖定幾個、最近一次送到 Apollo，HRSched.apStatus）、員工名單、假單／打卡對照、
  *   新人入職（APOLLO 上傳／下載的人數）；功能還是在原本的頁面，點了過去（goSpot、data-go）。 */
 const APW = {ping:null, pp:null, all:null, pq:null};
-const APW_NEED = [['1.6.0', '出缺勤異常、Apollo 出勤・簽核'], ['1.7.0', '還沒簽完的表單'], ['1.10.1', '加班補休時數']];
+const APW_NEED = [['1.6.0', '出缺勤異常、Apollo 出勤・簽核'], ['1.7.0', '還沒簽完的表單'], ['1.10.1', '加班補休時數'], ['1.11.0', '移工加班時數']];
 const APOLLO_URL = 'https://apolloxe.mayohr.com/';
 function apwPing(){
   if (APW.pp) return APW.pp;
@@ -3281,7 +3419,7 @@ function apwPaint(){
   if (b && !b.disabled) b.focus();
 }
 const apwStale = () => { if (APW.ping) APW.ping.at = 0; };
-const apwBusy = () => !!(APW.all && APW.all.busy) || OA.busy || OT.busy || AN.busy;
+const apwBusy = () => !!(APW.all && APW.all.busy) || OA.busy || OT.busy || AN.busy || MW.busy;
 async function apwAll(){
   if (apwBusy()) return;
   APW.all = {busy:true, step:'找小幫手…'}; apwPaint();
@@ -3349,7 +3487,7 @@ function apwMoreHTML(){
  * 例行工作的步驟（水管圖）還是在例行工作頁：程序裡的「Apollo 相關工作 → …」、水管圖的框會帶到這一頁，工具做完照舊自動記（pipeAuto）。
  * 正在做例行工作的某一項（S.pipeOn）時，這一頁在現在這一步的工具上面放一條「正在做：…第幾步」（apwStep），
  *   可以直接按「這一步做完了」（data-pipe，跟水管圖同一個 pipeClick），不用回例行工作。 */
-const APW_TOOLS = [['ap', 'Apollo 出勤・簽核', 'section[aria-labelledby="ap-h"]'], ['ot', '加班補休時數', '.ot-card'], ['an', '出缺勤異常', 'section[aria-labelledby="an-h"]'], ['more', '其他 Apollo 功能', 'section[aria-labelledby="apw-more-h"]']];
+const APW_TOOLS = [['ap', 'Apollo 出勤・簽核', 'section[aria-labelledby="ap-h"]'], ['ot', '加班補休時數', '.ot-card'], ['an', '出缺勤異常', 'section[aria-labelledby="an-h"]'], ['mw', '移工加班時數', 'section[aria-labelledby="mw-h"]'], ['more', '其他 Apollo 功能', 'section[aria-labelledby="apw-more-h"]']];
 /** 正在做的那一項：{k:放在哪個工具上面（''＝頁面最上面）, html}；那一項沒有步驟在這一頁就不放 */
 function apwStep(){
   const f = S.pipeOn && S.loaded ? pipeFind(S.pipeOn.freq, S.pipeOn.ck) : null;
@@ -3389,9 +3527,9 @@ function renderApollo(){
   RT_HOST = rtToolHost();
   const st = apwStep(), bar = k => st && st.k === k ? st.html : '';
   root.innerHTML = `<div class="rt-intro">${hint('apw', '要讀 Apollo 的工作都在這裡。要用裝了 104 小幫手的 Chrome，同一個 Chrome 先登入 Apollo。',
-      'Apollo 出勤・簽核（每週二、每月 1 號提醒執行長簽核）、加班補休時數（每週二發給主管）、出缺勤異常（每月 29 號發給主管）。這裡只讀 Apollo，不會改 Apollo 的資料；發 LINE 都要自己按。最上面會先檢查小幫手和 Apollo 登入，「一次從 Apollo 讀完」一次讀補休時數、還沒簽完的表單和本月異常。例行工作的步驟還是在「例行工作」頁按「步驟」看；正在做的那一步會在這一頁的工具上面標出來，看完可以直接在這裡按「這一步做完了」。最下面是班表、新人入職這些也會用到 Apollo 的功能，點了到原本的頁面。')}</div>
+      'Apollo 出勤・簽核（每週二、每月 1 號提醒執行長簽核）、加班補休時數（每週二發給主管）、出缺勤異常（每月 29 號發給主管）、移工加班時數（每月做薪資前看有沒有超過 46 小時、餐費）。這裡只讀 Apollo，不會改 Apollo 的資料；發 LINE 都要自己按。最上面會先檢查小幫手和 Apollo 登入，「一次從 Apollo 讀完」一次讀補休時數、還沒簽完的表單和本月異常。例行工作的步驟還是在「例行工作」頁按「步驟」看；正在做的那一步會在這一頁的工具上面標出來，看完可以直接在這裡按「這一步做完了」。最下面是班表、新人入職這些也會用到 Apollo 的功能，點了到原本的頁面。')}</div>
     <nav class="apw-nav" aria-label="跳到">${APW_TOOLS.map(([k, t]) => `<button class="btn sm ghost" type="button" data-apw-go="${k}">${t}</button>`).join('')}</nav>
-    <div class="apw">${apwChkHTML()}${bar('')}${bar('ap')}${apHTML()}${bar('ot')}${otHTML()}${bar('an')}${anHTML()}${apwMoreHTML()}</div>`;
+    <div class="apw">${apwChkHTML()}${bar('')}${bar('ap')}${apHTML()}${bar('ot')}${otHTML()}${bar('an')}${anHTML()}${bar('mw')}${mwHTML()}${apwMoreHTML()}</div>`;
   for (const [id, v] of Object.entries(vals)) { const el = document.getElementById(id); if (el && root.contains(el)) el.value = v; }
   if (aid) {
     const el = document.getElementById(aid);
@@ -4852,6 +4990,17 @@ av.addEventListener('click', e => {
     }
     return;
   }
+  const mw = e.target.closest('[data-mw]');
+  if (mw) {
+    if (!mw.disabled) {
+      const k = mw.dataset.mw;
+      if (k === 'fetch') mwFetch(); else if (k === 'save') mwSave();
+      else if (k === 'edit') { MW.edit = true; MW.pick = null; MW.msg = ''; renderApollo(); }
+      else if (k === 'cancel') { MW.edit = false; MW.pick = null; renderApollo(); }
+      else if (k === 'm0' || k === 'm1') { [MW.from, MW.to] = anRange(+k[1]); MW.err = ''; renderApollo(); const b = $(`#apollo-view [data-mw="${k}"]`); if (b) b.focus(); }
+    }
+    return;
+  }
   const g = e.target.closest('[data-go]');
   if (g) { if (g.dataset.go === 'apollo') apwFocus(g.dataset.focus); else { const tb = g.dataset.tab; if (tb && BOARD_OF[tb]) S.tabs[BOARD_OF[tb]] = tb; S.rtFocus = g.dataset.focus || ''; setView(g.dataset.go); } }
 });
@@ -4864,6 +5013,7 @@ av.addEventListener('input', e => {
   else if (t.id === 'ot-label') OT.label = t.value;
   else if (t.id === 'an-from' || t.id === 'an-to') AN[t.id.slice(3)] = t.value;
   else if (t.id === 'an-noform') AN.noForm = t.checked;
+  else if (t.id === 'mw-from' || t.id === 'mw-to') MW[t.id.slice(3)] = t.value;
 });
 av.addEventListener('change', e => {
   const t = e.target;
@@ -4871,6 +5021,12 @@ av.addEventListener('change', e => {
   else if (t.id === 'an-target') AN.target = t.value;
   else if (t.id === 'ot-target') { OT.target = t.value; OT.sent = ''; }
   else if (t.id === 'ot-sel') { OT.sel = t.value; OT.del = ''; renderApollo(); const el = document.getElementById('ot-sel'); if (el) el.focus(); }
+  else if (t.dataset && t.dataset.mwK) {   // 勾誰是移工：記在 MW.pick（整頁重畫時不會不見）
+    if (!MW.pick) MW.pick = new Set();
+    if (t.checked) MW.pick.add(t.dataset.mwK); else MW.pick.delete(t.dataset.mwK);
+    const lg = t.closest('fieldset') && t.closest('fieldset').querySelector('legend');
+    if (lg) lg.textContent = `勾選哪些人是移工（${MW.pick.size} 人）`;
+  }
 });
 $('#cal-view').addEventListener('click', e => {
   const c = e.target.closest('[data-cal]');
