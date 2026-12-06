@@ -172,7 +172,7 @@ const S = {
   openId:null, creating:false, confirm:null, uploading:{}, pendingSlot:null, showId:false,
   rtEdit:{}, rtConfirm:null, imp:null,
   batch:false, sel:new Set(), batchConfirm:false, batchDate:'', jobs:[],
-  mnQ:'', mnOpen:new Set(), mnFocus:'', rtMn:new Set(), rtFocus:'', pipeJump:null, mnEdit:null, mnErr:'',   // 工作手冊：正在新增／修改的項目（{id, d: 草稿}）
+  mnQ:'', mnOpen:new Set(), mnFocus:'', rtMn:new Set(), rtFocus:'', pipeJump:null, pipeOn:null, mnEdit:null, mnErr:'',   // 工作手冊：正在新增／修改的項目（{id, d: 草稿}）
   lkEdit:null, lkErr:'',   // 工作手冊「常用連結」：正在新增／修改的連結（{id, title, url, note}）
   calMonth:'', calSel:'', calOff:new Set(), calEdit:null, calErr:'',   // 行事曆：顯示的月份、選的日期、關掉的類別、正在新增／修改的事項
   outbox:[], tpl:[], cfg:{company:'起士公爵', place:'', contactName:'', contactPhone:'', replyDays:3},
@@ -1223,9 +1223,9 @@ function refHTML(t){
 /* ---------- 程序裡提到的看板位置、按鈕：變成可以點的連結（2026-12-06 使用者：已經在看板上做好的工作、可以按的按鈕，步驟裡要可以點，不要只有文字還要自己去找） ----------
  * 照工作手冊「程序」的寫法找「」裡的字：「例行工作 → 出缺勤異常」這種位置、「從 Apollo 更新」這種按鈕名稱。
  * 點了到那個頁面、打開那一段、按鈕閃一下；不會幫你按（寫進 Apollo、發 LINE 的按鈕都要自己按）。
- * 「發給主管群組」「下載 Excel」兩個工具都有：照同一行前面提到的位置，沒有的話照這一項步驟裡放的工具（RT_HOST）。 */
+ * 「發給主管群組」兩個工具都有：照同一行前面提到的位置，沒有的話照這一項步驟裡放的工具（RT_HOST）。 */
 const SPOTS = {
-  an:{v:'routine', f:'an', first:'[data-an="fetch"]'}, ot:{v:'routine', f:'ot', first:'[data-ot="fetch"]'}, nf:{v:'routine', f:'nf'},   // first：要找的按鈕還沒出現時改閃這個
+  an:{v:'routine', f:'an', first:'[data-an="fetch"]', area:'section[aria-labelledby="an-h"]', res:'.an-res'}, ot:{v:'routine', f:'ot', first:'[data-ot="fetch"]', area:'.ot-card', res:'.ot-wrap'}, nf:{v:'routine', f:'nf', area:'.nf-card'},   // first：要找的按鈕還沒出現時改閃這個；area／res：水管圖框起來的範圍（整個工具／抓回來的結果）
   ap:{v:'overview', sel:'section[aria-labelledby="ap-h"]'},
   screen:{v:'recruit', tab:'x_screen', sel:'section[aria-labelledby="col-x_screen"]'}, interview:{v:'recruit', tab:'interview', sel:'section[aria-labelledby="col-interview"]'},
   chat:{v:'recruit', sel:'#chat-panel'}, slots:{v:'recruit', fn:() => openSlots()},
@@ -1240,7 +1240,7 @@ const SPOT_BTN = [[/^從 Apollo 更新$/, 'ap', '[data-ap="fetch"]'], [/^發給�
   [/^(＋ 加群組／私訊|核對出勤表單)$/, 'nf', ''],
   [/^從 Apollo 抓異常$/, 'an', '[data-an="fetch"]'], [/^只列還沒補單的$/, 'an', '#an-noform'],
   [/^從 Apollo 讀補休時數$/, 'ot', '[data-ot="fetch"]'], [/^選 Excel 檔$/, 'ot', '[data-ot="file"]'], [/^下載圖片（\.png）$/, 'ot', '[data-ot="png"]'], [/^產生主管連結$/, 'ot', '']];
-const SPOT_CTX = {'發給主管群組':{an:'[data-an="send"]', ot:'[data-ot="send"]'}, '下載 Excel':{an:'[data-an="xlsx"]', ot:'[data-ot="xlsx"]'}};
+const SPOT_CTX = {'發給主管群組':{an:'[data-an="send"]', ot:'[data-ot="send"]'}};
 const spotOk = k => !!SPOTS[k] && (SPOTS[k].v !== 'routine' || canRoutine());
 /** 「」裡的字 → {k:看板位置, btn:要閃的按鈕, place:是不是位置}；ctx＝同一行前面提到的位置，沒有的話是這一項步驟裡放的工具 */
 function spotOf(q, ctx){
@@ -1265,16 +1265,20 @@ function spotLine(line, host, pill){
     return `<button class="mn-go${pill ? ' pill' : ''}" type="button" data-spot="${s.k}"${s.btn ? ` data-spot-btn="${esc(s.btn)}"` : ''} title="到看板的這裡">${pill ? q : m}</button>`;
   });
 }
-/** 一行程序裡提到的看板按鈕（selector），水管圖自動記「做完了」用 */
-function spotActs(line, host){
+/** 一行程序裡認得的看板位置、按鈕（spotOf 的結果，照順序） */
+function spotsIn(line, host){
   let ctx = host; const out = [];
-  String(line).replace(/「([^「」]{1,40})」/g, (m, q) => { const s = spotOf(q, ctx); if (s && s.place) ctx = s.k; if (s && s.btn) out.push(s.btn); return m; });
+  String(line).replace(/「([^「」]{1,40})」/g, (m, q) => { const s = spotOf(q, ctx); if (s && s.place) ctx = s.k; if (s) out.push(s); return m; });
   return out;
 }
+/** 一行程序裡提到的看板按鈕（selector），水管圖自動記「做完了」用 */
+const spotActs = (line, host) => spotsIn(line, host).filter(s => s.btn).map(s => s.btn);
 /* ---------- 程序的水管圖（2026-12-06 使用者：每一個步驟的按鈕做成水管圖，這個步驟做完會往下一個步驟跳） ----------
  * 程序裡「1.」「2、」開頭的行是一步（沒有編號的行接在上一步後面，第一個編號前面的字當開頭說明）；兩步以上才畫成水管圖。
- * 例行工作的「步驟」裡：每一步有「這一步做完了」，按了記在這一期的打勾紀錄（checks 的 steps[項目][部分-第幾步]＝{at, by}，大家共用，下一期重新開始），
- *   畫面跳到下一步、閃一下；最後一步做完＝連這一項一起打勾。工作手冊頁只畫水管圖，不記進度。
+ * 例行工作的「步驟」裡：每一步有「這一步做完了」，按了記在這一期的打勾紀錄（checks 的 steps[項目][部分-第幾步]＝{at, by}，大家共用，下一期重新開始）；最後一步做完＝連這一項一起打勾。工作手冊頁只畫水管圖，不記進度。
+ * 正在做的那一項（S.pipeOn：打開步驟、按水管圖的按鈕、工具做完自動記的那一項）：現在這一步要按的地方用金色框起來（pipeMark，每次畫完都框；第一個標「項目・第幾步」），
+ *   做完一步就直接帶到下一步要按的地方（pipeGo：換頁、捲過去、閃一下）。工具做完自動記的：下一步在同一頁就捲過去，在別頁就在提示裡放「到第幾步」的按鈕。
+ *   （2026-12-06 使用者：這一步點完要直接帶到下一步要按的地方，或把下一步要做的地方框起來，不要靠人自己知道下一步要做什麼）
  * 看板上的工具做完也會自動記（pipeAuto）：「發給主管群組」「下載圖片」做完＝那一步做完；只有抓資料按鈕（「從 Apollo 抓異常」「從 Apollo 讀補休時數」「選 Excel 檔」「從 Apollo 更新」）的那一步，抓完就算做完。 */
 function mnStepList(t){
   const pre = [], steps = [];
@@ -1337,20 +1341,91 @@ function pipeClick(b){
   const ol = b.closest('[data-pipe-rt]'), f = ol && pipeFind(ol.dataset.freq, ol.dataset.ck);
   if (!f || !f.pv) return;
   const {r, pv} = f, a = b.dataset.pipe, k = b.dataset.k;
+  S.pipeOn = {freq:pv.freq, ck:pv.ck};
   if (a === 'undo') { pipeSave(pv.freq, pv.ck, [k], false); return; }
-  if (a === 'check') { S.pipeJump = {ck:pv.ck, k:'end'}; if (pipeSave(pv.freq, pv.ck, [], true, true)) toast(`已完成：${r.title}`); else S.pipeJump = null; return; }
+  if (a === 'check') { if (pipeSave(pv.freq, pv.ck, [], true, true)) { toast(`已完成：${r.title}`); S.pipeJump = {ck:pv.ck, k:'end'}; renderRoutine(); } return; }
   if (a !== 'done' || !pv.keys.includes(k)) return;
-  const rest = pv.keys.filter(x => !pv.st[x] && x !== k), at = pv.keys.indexOf(k);
+  const rest = pv.keys.filter(x => !pv.st[x] && x !== k);
   const check = !rest.length && b.dataset.last === '1';
-  S.pipeJump = {ck:pv.ck, k:rest.find(x => pv.keys.indexOf(x) > at) || rest[0] || 'end'};
-  if (!pipeSave(pv.freq, pv.ck, [k], true, check)) { S.pipeJump = null; return; }
-  if (check) toast(`已完成：${r.title}`);
+  if (!pipeSave(pv.freq, pv.ck, [k], true, check)) return;   // 存檔馬上更新 S.checks（ST 的 change 是同步的）
+  if (check) { toast(`已完成：${r.title}`); S.pipeJump = {ck:pv.ck, k:'end'}; renderRoutine(); return; }
+  pipeGo(true);
+}
+/** 某一步要按的地方（程序裡「」認得的位置、按鈕） */
+function pipeStepSpots(i, key){
+  const [n, j] = String(key).split('-').map(Number), p = i.parts[n];
+  const lines = p && p.steps ? mnStepList(p.steps).steps[j - 1] : null;
+  if (!lines) return [];
+  const host = mnHost(i);
+  return lines.flatMap(l => spotsIn(l, host)).filter(s => spotOk(s.k));
+}
+/** 這一步要按的地方在哪一頁（沒有認得的位置＝例行工作頁的水管圖） */
+function pipeView(i, key){
+  if (key === 'end') return 'routine';
+  const sp = pipeStepSpots(i, key), s = sp.find(x => x.btn) || sp[0];
+  return s ? SPOTS[s.k].v : 'routine';
+}
+/** 現在這一步要框起來的元素：[{el, k}]，第一個是要帶過去的地方。
+ *  按鈕 → 框按鈕（勾選框框它的 label）；只有勾選框（例如「只列還沒補單的」）→ 連抓回來的結果一起框（還沒抓＝框抓資料的按鈕）；
+ *  按鈕還沒出現（還沒抓資料）→ 框那個工具第一步的按鈕；只寫位置 → 框那一段；什麼都沒有 → 框水管圖上「這一步做完了」 */
+function pipeEls(i, pv){
+  const rt = document.getElementById('routine-view'), els = [];
+  const node = k => [...rt.querySelectorAll('ol[data-pipe-rt]')].filter(o => o.dataset.ck === pv.ck).map(o => o.querySelector(`[data-pipe-k="${CSS.escape(k)}"] .pipe-a .btn`)).find(Boolean);
+  if (pv.cur === 'end') { const b = node('end'); return b ? [{el:b, k:'routine'}] : []; }
+  const sp = pipeStepSpots(i, pv.cur), btns = sp.filter(s => s.btn);
+  const q = (s, sel) => { if (!sel) return null; const root = document.getElementById(SPOTS[s.k].v + '-view'); return root ? root.querySelector(sel) : null; };
+  const add = (el, s) => { if (!el) return; if (el.matches('input')) el = el.closest('label') || el; if (!els.some(x => x.el === el)) els.push({el, k:s.k}); };
+  if (btns.length && btns.every(s => s.btn.startsWith('#'))) btns.forEach(s => add(q(s, SPOTS[s.k].res) || q(s, SPOTS[s.k].first), s));   // 還沒抓資料就沒有結果：先框抓資料的按鈕
+  btns.forEach(s => add(q(s, s.btn), s));
+  if (!els.length) btns.forEach(s => add(q(s, SPOTS[s.k].first), s));
+  if (!els.length) sp.filter(s => s.place).forEach(s => add(q(s, SPOTS[s.k].area || SPOTS[s.k].sel), s));
+  if (!els.length) { const b = node(pv.cur); if (b) els.push({el:b, k:'routine'}); }
+  return els;
+}
+/** 把正在做的那一項現在這一步要按的地方框起來（每次畫完都叫；回傳框起來的元素） */
+function pipeMark(){
+  document.querySelectorAll('.pipe-here').forEach(e => { e.classList.remove('pipe-here', 'pipe-here1'); e.removeAttribute('data-pipe-n'); });
+  if (!S.pipeOn || !S.loaded) return [];
+  const f = pipeFind(S.pipeOn.freq, S.pipeOn.ck);
+  if (!f || !f.pv || f.pv.item) { S.pipeOn = null; return []; }
+  const els = pipeEls(f.i, f.pv), n = f.pv.cur === 'end' ? '完成，按這裡打勾' : `第 ${f.pv.keys.indexOf(f.pv.cur) + 1} 步`;
+  els.forEach((x, k) => { x.el.classList.add('pipe-here'); if (!k) { x.el.classList.add('pipe-here1'); x.el.setAttribute('data-pipe-n', `${f.r.title}・${n}`); } });
+  return els;
+}
+/** 帶到正在做的那一項現在這一步要按的地方：換到那一頁、打開、捲過去、閃一下（focus＝游標也放過去） */
+function pipeGo(focus){
+  const f = S.pipeOn && pipeFind(S.pipeOn.freq, S.pipeOn.ck);
+  if (!f || !f.pv || f.pv.item) return;
+  const v = pipeView(f.i, f.pv.cur);
+  if (v === 'routine') S.rtMn.add(f.r.id);
+  const sp = pipeStepSpots(f.i, f.pv.cur).find(x => x.btn) || pipeStepSpots(f.i, f.pv.cur)[0], s = sp && SPOTS[sp.k];
+  if (s && s.tab && BOARD_OF[s.tab]) S.tabs[BOARD_OF[s.tab]] = s.tab;
+  if (S.view !== v) setView(v); else if (v === 'routine') renderRoutine(); else render();
+  if (s && s.fn) s.fn();
+  setTimeout(() => {
+    const els = pipeMark(), el = els.length ? els[0].el : null;
+    if (!el) return;
+    const d = el.closest('details') || (el.matches('details') ? el : null);
+    if (d) d.open = true;
+    el.scrollIntoView({block:'center'});
+    el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+    setTimeout(() => el.classList.remove('flash'), 2400);
+    if (focus) { const b = el.matches('button, input, select, textarea') ? el : el.querySelector('button:not(:disabled), input, select'); if (b) b.focus({preventScroll:true}); }
+  }, 80);
+}
+/** 打開／收起例行工作某一項的步驟：打開＝正在做這一項（有水管圖、還沒打勾的話），收起＝不再框 */
+function pipeOpen(id, open){
+  const r = FREQS.flatMap(f => rtItems(f.key)).find(x => x.id === id), i = r && r.sheet ? M.byId.get(id) : null, pv = i && pipeCtx(i, r);
+  if (!pv) return;
+  if (open && !pv.item) S.pipeOn = {freq:pv.freq, ck:pv.ck};
+  else if (!open && S.pipeOn && S.pipeOn.freq === pv.freq && S.pipeOn.ck === pv.ck) S.pipeOn = null;
 }
 /** 看板上的工具做完了（sel＝那個按鈕）：例行工作這一期寫到這個按鈕的那一步自動記成做完 */
 const PIPE_MAIN = ['[data-an="send"]', '[data-ot="send"]', '[data-ot="png"]'];
 function pipeAuto(sel){
   if (!S.loaded) return;
   const msgs = [];
+  let nx = null;
   for (const f of FREQS) for (const r of rtItems(f.key)) {
     const i = r.sheet && M.byId.get(r.id), pv = i && pipeCtx(i, r);
     if (!pv || pv.item) continue;
@@ -1367,9 +1442,12 @@ function pipeAuto(sel){
     if (!ks.length || !pipeSave(f.key, pv.ck, ks, true)) continue;
     const left = pv.keys.filter(k => !pv.st[k] && !ks.includes(k));
     msgs.push(`「${r.title}」第 ${ks.map(k => pv.keys.indexOf(k) + 1).join('、')} 步做完了${left.length ? `，下一步：第 ${pv.keys.indexOf(left[0]) + 1} 步` : '，每一步都做完了，記得打勾'}`);
-    if (S.rtMn.has(r.id) && left.length) S.pipeJump = {ck:pv.ck, k:left[0], still:true};
+    S.pipeOn = {freq:f.key, ck:pv.ck};
+    nx = {i, key:left[0] || 'end', n:left.length ? `到第 ${pv.keys.indexOf(left[0]) + 1} 步 →` : '到「完成」打勾 →'};
   }
-  if (msgs.length) toast(msgs.join('；'));
+  if (!msgs.length) return;
+  if (nx && pipeView(nx.i, nx.key) === S.view) { toast(msgs.join('；'), null, 5000); setTimeout(() => pipeGo(false), 0); }   // 下一步在同一頁：等畫完再捲過去
+  else toast(msgs.join('；'), null, 12000, nx ? {label:nx.n, fn:() => pipeGo(true)} : null);
 }
 /** 點程序裡的連結：到那個頁面、打開那一段，按鈕閃一下（按鈕還沒出現就閃那個工具第一步的按鈕） */
 function goSpot(k, btn){
@@ -2366,6 +2444,7 @@ function renderOverview(){
       </div>
     </div>`;   // 例行工作不放總覽（2026-11-30 使用者要求），在「例行工作」頁打勾
   if (aid) { const el = document.getElementById(aid); if (el) { el.focus({preventScroll:true}); if (sel) try { el.setSelectionRange(sel[0], sel[1]); } catch {} } }
+  pipeMark();   // 例如出缺勤管理第 1 步：框「從 Apollo 更新」
 }
 
 /* ================= 例行工作 ================= */
@@ -2487,7 +2566,8 @@ function rtColHTML(f){
 //   失敗＝{ ok:false, need, message, steps }。Apollo 用「打卡紀錄維護 → 異常紀錄」（mCheckinRecords/excpetion，區間最多 180 天；noForm＝只要沒有申請表單的）。
 // 只列 Apollo 的資料（2026-12-05 使用者：出缺勤異常是抓 Apollo 的資料，不用跟看板班表對照；12-03 加的「對照看板班表」拿掉了）。
 // 發給主管群組＝LINE 表格卡片（2026-12-06 使用者：要跟加班補休時數一樣的表；an-line.js HRAn.flex，notifySend 的 flex，雲端後端第 44 版起）。
-//   前面可以附一句 note；沒有異常、或雲端後端是舊版（回傳沒有 flex:true）時發 text＝anText() 的文字。
+//   前面可以附一句 note；沒有異常也是一張卡片。雲端後端是舊版（回傳沒有 flex:true）時它只會發 text＝anText() 的文字。
+//   下載 Excel 拿掉了（2026-12-06 使用者：所有要給主管的都做成表傳到 LINE，不要下載 Excel）。
 const AN = {from:'', to:'', noForm:true, busy:false, prog:'', res:null, err:'', steps:[], note:'', target:'', sent:''};
 function apHelper(msg, ms, onProg){
   return new Promise((resolve, reject) => {
@@ -2538,28 +2618,16 @@ function anGroups(){
   }
   return [...g.entries()];
 }
-/** 發給主管群組的文字（沒有異常、或雲端後端是舊版時發這個）；LINE 一則最多 4900 字 */
+/** 發給主管群組的文字（雲端後端是舊版、不會發表格時發這個）；LINE 一則最多 4900 字 */
 function anText(){
   const head = `【出缺勤異常】${md(AN.from)}～${md(AN.to)}\n請各部門主管協助確認，需要補單的請提醒同仁補單：`;
   let out = head, n = 0, all = AN.res ? AN.res.rows.length : 0;
   for (const [dept, list] of anGroups()) {
     const block = `\n\n▍${dept}（${list.length} 筆）\n` + list.map(x => `・${x.name} ${md(x.date)} ${x.kind}${x.detail ? `（${x.detail}）` : ''}${x.forms.length ? `［已申請：${x.forms.join('、')}］` : ''}`).join('\n');
-    if ((out + block).length > 4700) { out += `\n\n…還有 ${all - n} 筆，請看 Excel 明細或 Apollo「打卡紀錄維護 → 異常紀錄」。`; break; }
+    if ((out + block).length > 4700) { out += `\n\n…還有 ${all - n} 筆，請看 Apollo「打卡紀錄維護 → 異常紀錄」。`; break; }
     out += block; n += list.length;
   }
   return all ? out : `【出缺勤異常】${md(AN.from)}～${md(AN.to)}\n這段期間 Apollo 沒有${AN.res && AN.res.noForm ? '還沒補單的' : ''}出缺勤異常。`;
-}
-/** 異常明細 Excel（依部門、姓名、日期排序；全部存成文字；最後一欄留給主管填） */
-const anFile = () => `出缺勤異常_${AN.from.replace(/-/g, '')}-${AN.to.replace(/-/g, '')}.xlsx`;
-async function anExcel(){
-  if (!AN.res || !AN.res.rows.length || !window.HRSched || !HRSched.xlsx) return;
-  const rows = [['部門', '員工編號', '姓名', '日期', '星期', '異常', '說明', '已申請表單', '主管回覆']];
-  for (const [dept, list] of anGroups()) for (const x of list) {
-    const d = x.date ? new Date(x.date + 'T00:00:00') : null;
-    rows.push([dept, x.no, x.name, x.date.replace(/-/g, '/'), d ? WD7[d.getDay()] : '', x.kind, x.detail, x.forms.join('、'), '']);
-  }
-  try { HRSched.saveBlob(anFile(), await HRSched.xlsx('出缺勤異常', rows, [14, 10, 10, 12, 6, 14, 28, 18, 24])); toast(`已下載 ${anFile()}`); }
-  catch { AN.err = 'Excel 做不出來（Excel 元件載入失敗），請確認網路後再按一次。'; AN.steps = []; renderRoutine(); }
 }
 async function anSend(){
   const res = AN.res;
@@ -2573,8 +2641,7 @@ async function anSend(){
     const text = (note ? note + '\n\n' : '') + anText();
     const j = await AU.api('notifySend', flex.length ? {to:AN.target, title:'出缺勤異常', note, flex, text} : {to:AN.target, title:'出缺勤異常', text});
     NF.st = j.notify || NF.st;
-    AN.sent = !flex.length ? `已發到${nfTargetName(AN.target)}。`
-      : j.flex ? `已把表格發到${nfTargetName(AN.target)}。`
+    AN.sent = j.flex ? `已把表格發到${nfTargetName(AN.target)}。`
       : `已發到${nfTargetName(AN.target)}，但雲端後端還是舊版，這次發的是文字；請更新雲端後端（第 44 版），之後才會發表格。`;
     pipeAuto('[data-an="send"]');
   } catch (e) { AN.err = e.message; AN.steps = []; }
@@ -2588,13 +2655,12 @@ function anHTML(){
   if (!AN.target || !tg.some(([k]) => k === AN.target)) AN.target = (tg.find(([k]) => k !== 'sched' && !dmK.has(k)) || tg.find(([k]) => k !== 'sched') || tg[0] || [''])[0];
   const res = AN.res;
   const rowHTML = x => `<li><b>${esc(x.name)}</b>${x.no ? `<span class="muted"> ${esc(x.no)}</span>` : ''} ${esc(md(x.date))} ${chip(x.kind, 'warn')}${x.detail ? ` <span class="muted">${esc(x.detail)}</span>` : ''}${x.forms.length ? ` ${chip('已申請：' + x.forms.join('、'), 'ok')}` : ''}</li>`;
-  const list = res ? (res.rows.length ? anGroups().map(([dept, l]) => `<div class="an-dept"><h3>${esc(dept)}<span class="h-count">${l.length}</span></h3><ul>${l.map(rowHTML).join('')}</ul></div>`).join('') : `<p class="nf-ok">這段期間 Apollo 沒有${res.noForm ? '還沒補單的' : ''}出缺勤異常。</p>`) : '';
+  const list = res ? `<div class="an-res">${res.rows.length ? anGroups().map(([dept, l]) => `<div class="an-dept"><h3>${esc(dept)}<span class="h-count">${l.length}</span></h3><ul>${l.map(rowHTML).join('')}</ul></div>`).join('') : `<p class="nf-ok">這段期間 Apollo 沒有${res.noForm ? '還沒補單的' : ''}出缺勤異常。</p>`}</div>` : '';
   const send = res ? `<div class="an-send">
       <div class="f"><label for="an-target">發到哪個群組</label><select id="an-target">${tg.length ? tg.map(([k, n]) => `<option value="${esc(k)}"${AN.target === k ? ' selected' : ''}>${esc(n)}</option>`).join('') : '<option value="">還沒有群組</option>'}</select></div>
       <div class="f"><label for="an-note">先發一句話（可不填）</label><input id="an-note" type="text" maxlength="500" value="${esc(AN.note)}" placeholder="例如：各位主管好，這個月的出缺勤異常如下"></div>
-      <p class="muted">${res.rows.length ? `會發一張表格到 LINE（${res.rows.length} 筆、${res.people} 人，依部門列出姓名、日期、異常，沒有員工編號；多的會分成幾張左右滑）。` : '會發一則文字：這段期間沒有異常。'}</p>
-      <div class="cal-fa"><button class="btn sm primary" type="button" data-an="send"${AN.busy || !tg.length || !AN.target ? ' disabled' : ''}>發給主管群組</button>${res.rows.length ? '<button class="btn sm" type="button" data-an="xlsx">下載 Excel</button>' : ''}${AN.sent ? `<span class="nf-ok" role="status">${esc(AN.sent)}</span>` : ''}</div>
-      ${res.rows.length ? '<p class="muted">LINE 機器人不能傳檔案：要給主管 Excel 明細的話，按「下載 Excel」再自己傳到群組。</p>' : ''}
+      <p class="muted">${res.rows.length ? `會發一張表格到 LINE（${res.rows.length} 筆、${res.people} 人，依部門列出姓名、日期、異常，沒有員工編號；多的會分成幾張左右滑）。` : '會發一張表格到 LINE：這段期間沒有異常。'}</p>
+      <div class="cal-fa"><button class="btn sm primary" type="button" data-an="send"${AN.busy || !tg.length || !AN.target ? ' disabled' : ''}>發給主管群組</button>${AN.sent ? `<span class="nf-ok" role="status">${esc(AN.sent)}</span>` : ''}</div>
       ${tg.some(([k]) => k !== 'sched') ? '' : '<p class="muted">還沒有主管群組：把 LINE 機器人加進主管群組，在下面「LINE 定時通知」按「＋ 加群組／私訊」綁定。</p>'}
     </div>` : '';
   return `<section class="ov-card an-card" aria-labelledby="an-h"><header class="ov-h"><h2 id="an-h">出缺勤異常（Apollo）</h2></header>
@@ -2609,7 +2675,7 @@ function anHTML(){
 /* ---------- 加班補休時數（例行工作頁；每週二。2026-12-04 從「每週加班補休時數自動統計工作台」Apps Script 搬進看板）----------
  * 計算在 ot-hours.js（HROt）。來源：小幫手 1.10.1 { cdApollo:1, id, t:'otHours' }（1.10.0 打到 Apollo 主管端的報表，人資帳號都「查無資料」，所以要 1.10.1） → r = { ok, file:{ name, b64 }, leave }（Apollo「報表中心 → 假別時數」補休報表 xlsx），
  * 或人資自己選 Apollo 下載的 Excel（#ot-file）。算好就存成今天的週報（資料類別 ot，id＝統計日 YYYY-MM-DD，同一天再讀會蓋掉；最多留 104 週）。
- * 給主管：下載圖片自己傳，或把表格卡片發到 LINE 主管群組（notifySend 的 flex＝HROt.flex，2026-12-05 起；LINE 機器人不能傳檔案。前面可以附一句 note；
+ * 給主管：把表格卡片發到 LINE 主管群組（notifySend 的 flex＝HROt.flex，2026-12-05 起；下載 Excel 2026-12-06 拿掉了，圖片還可以下載。前面可以附一句 note；
  *   雲端後端還是第 43 版以前的話只會發 text＝原本的文字，回傳沒有 flex:true，畫面會說）；或給主管唯讀連結 ot.html#t=代碼（雲端後端 otInfo，不用登入、只能看），
  * 代碼存在同一類資料的 { id:'_link', t, on }（不是日期，otList 不會列出）；換新連結＝新代碼，舊的馬上失效。 */
 const OT = {busy:false, prog:'', err:'', steps:[], heads:null, sel:'', label:'', target:'', note:'', forId:'', sent:'', del:'', ask:''};
@@ -2706,14 +2772,6 @@ async function otPng(){
   const cv = HROt.drawPng(rec, document), name = `每週加班補休時數統計_${rec.id.replace(/-/g, '')}.png`;
   cv.toBlob(b => { if (b) { otSave(name, b); toast(`已下載 ${name}`); pipeAuto('[data-ot="png"]'); } }, 'image/png');
 }
-async function otExcel(){
-  const rec = otCur(); if (!rec || !window.HRSched || !HRSched.xlsx) return;
-  const t = HROt.table(rec).map(r => r.map(v => (typeof v === 'number' ? HROt.fmt(v) : String(v).replace(/\n/g, ''))));
-  t.push([], [`以上資料統計至 ${rec.label}`]);
-  const name = `每週加班補休時數統計_${rec.id.replace(/-/g, '')}.xlsx`;
-  try { otSave(name, await HRSched.xlsx('加班補休時數', t, [10, 10, 14, 16, 26, 18])); toast(`已下載 ${name}`); }
-  catch { OT.err = 'Excel 做不出來（Excel 元件載入失敗），請確認網路後再按一次。'; OT.steps = []; OT.heads = null; renderRoutine(); }
-}
 /** 發給主管群組：表格卡片（HROt.flex），前面可以附一句話；雲端後端還是舊版的話它只認得 text，會發原本的文字 */
 async function otSend(){
   const rec = otCur();
@@ -2739,7 +2797,6 @@ function otClick(a){
   else if (a === 'older' && i >= 0 && i < list.length - 1) { OT.sel = list[i + 1].id; OT.del = ''; renderRoutine(); }
   else if (a === 'newer' && i > 0) { OT.sel = list[i - 1].id; OT.del = ''; renderRoutine(); }
   else if (a === 'png') otPng();
-  else if (a === 'xlsx') otExcel();
   else if (a === 'send') otSend();
   else if (a === 'link-new') { if (otLink()) { OT.ask = 'new'; renderRoutine(); } else otSetLink(true); }
   else if (a === 'link-off') { OT.ask = 'off'; renderRoutine(); }
@@ -2787,7 +2844,7 @@ function otHTML(){
     <p class="muted">${esc(md(rec.id))} 讀的${rec.src ? `・${esc(rec.src)}` : ''}${rec.by ? `・${esc(rec.by)}` : ''}・${rec.rows.length} 人</p>
     ${rec.notes.length ? `<ul class="ot-notes">${rec.notes.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
     ${otTableHTML(rec)}
-    <div class="cal-fa"><button class="btn sm" type="button" data-ot="png">下載圖片（.png）</button><button class="btn sm" type="button" data-ot="xlsx">下載 Excel</button><span class="sp"></span>
+    <div class="cal-fa"><button class="btn sm" type="button" data-ot="png">下載圖片（.png）</button><span class="sp"></span>
       ${del ? `<span class="muted">刪掉 ${esc(rec.label)} 這週的紀錄？</span><button class="btn sm danger-solid" type="button" data-ot="del-yes">確定刪除</button><button class="btn sm ghost" type="button" data-ot="del-no">取消</button>`
         : '<button class="btn sm ghost danger" type="button" data-ot="del">刪除這週的紀錄</button>'}</div>
     <div class="an-send">
@@ -2795,7 +2852,6 @@ function otHTML(){
       <div class="f"><label for="ot-note">先發一句話（可不填）</label><input id="ot-note" type="text" maxlength="500" value="${esc(OT.note)}" placeholder="例如：各位主管好，這週的加班補休時數如下"></div>
       <p class="muted">會發一張表格到 LINE（${rec.rows.length} 人，跟上面的表一樣，沒有員工編號；人多會分成幾張左右滑）${otLink() ? '，最下面有「看完整的表、以前的週報」按鈕（主管唯讀連結）' : ''}。</p>
       <div class="cal-fa"><button class="btn sm primary" type="button" data-ot="send"${OT.busy || !tg.length || !OT.target ? ' disabled' : ''}>發給主管群組</button>${OT.sent ? `<span class="nf-ok" role="status">${esc(OT.sent)}</span>` : ''}</div>
-      <p class="muted">LINE 機器人不能傳檔案：要給主管 Excel 或圖片，按上面「下載 Excel」「下載圖片」再自己傳到群組。</p>
       ${tg.some(([k]) => k !== 'sched') ? '' : '<p class="muted">還沒有主管群組：把 LINE 機器人加進主管群組，在下面「LINE 定時通知」按「＋ 加群組／私訊」綁定。</p>'}
     </div>` : `<p class="muted">還沒有週報紀錄。${S.loaded ? '' : '（讀取中…）'}</p>`;
   return `<section class="ov-card an-card ot-card" aria-labelledby="ot-h"><header class="ov-h"><h2 id="ot-h">加班補休時數（Apollo）</h2></header>
@@ -2819,7 +2875,7 @@ function otLinkHTML(){
 /* ---------- 總覽「Apollo 出勤・簽核」（2026-12-03）：小幫手讀本月還沒補單的異常＋全公司還沒簽完的表單 → 人資看過按一下私訊提醒執行長 ---------- */
 // 表單：小幫手 1.7.0 起 { cdApollo:1, id, t:'forms' } → r = { ok, total, byKind:[{ kind, n }], byApprover:[{ name, n }], oldest, rows, truncated }。
 // 上次讀到的數字（只有統計，不含明細）存在這個瀏覽器（localStorage cd_ap_sum），下次打開總覽還看得到。
-const OA = {busy:false, prog:'', err:'', steps:[], sum:null, text:'', target:'', sent:''};
+const OA = {busy:false, prog:'', err:'', steps:[], sum:null, note:'', target:'', sent:''};
 const AP_KEY = 'cd_ap_sum';
 try { const j = JSON.parse(localStorage.getItem(AP_KEY) || 'null'); if (j && j.at && j.an) OA.sum = j; } catch {}
 /** [[名稱, 數量]]，大到小；小幫手沒給統計就從明細數 */
@@ -2849,13 +2905,13 @@ async function apRefresh(){
         sum.fm = {total:Math.max(0, Math.round(Number(f.total) || rows.length)), byKind:apTally(f.byKind, 'kind', rows), byApprover:apTally(f.byApprover, 'name', rows), oldest:isDate(f.oldest) ? f.oldest : '', truncated:!!f.truncated};
       } else sum.fmNote = `還沒簽完的表單沒讀到：${(f && f.message) || 'Apollo 沒有回應'}`;
     } else sum.fmNote = `還沒簽完的表單要小幫手 1.7.0 以上才讀得到（現在是 ${p.version}）。`;
-    OA.sum = sum; OA.text = apText();
+    OA.sum = sum;
     try { localStorage.setItem(AP_KEY, JSON.stringify(sum)); } catch {}
     pipeAuto('[data-ap="fetch"]');
   } catch (e) { OA.err = e.message; OA.steps = e.steps || []; }
   OA.busy = false; OA.prog = ''; renderOverview();
 }
-/** 私訊給執行長的文字（發之前可以改） */
+/** 給執行長的文字（雲端後端是舊版、不會發表格時發這個） */
 function apText(){
   const s = OA.sum; if (!s) return '';
   const d = new Date(), L = [`【人事提醒】${d.getMonth() + 1}/${d.getDate()}（${WD7[d.getDay()]}）`];
@@ -2870,13 +2926,18 @@ function apText(){
   if (s.fm && s.fm.total) L.push('麻煩撥空到 Apollo 簽核，謝謝！');
   return L.join('\n');
 }
+/** 發給執行長：表格卡片（HRAn.ap，2026-12-06 起；原本是可以改的一段文字），前面可以附一句話；雲端後端是舊版的話它只會發 text＝apText() */
 async function apSend(){
-  if (OA.busy || !OA.target || !OA.text.trim()) return;
+  if (OA.busy || !OA.target || !OA.sum) return;
+  const note = OA.note.trim();
+  let flex = [];
+  try { flex = window.HRAn && HRAn.ap ? HRAn.ap(OA.sum) : []; } catch (e) { OA.err = e.message; OA.steps = []; renderOverview(); return; }
   OA.busy = true; OA.err = ''; OA.steps = []; OA.sent = ''; renderOverview();
   try {
-    const j = await AU.api('notifySend', {to:OA.target, title:'提醒執行長', text:OA.text});
+    const text = (note ? note + '\n\n' : '') + apText();
+    const j = await AU.api('notifySend', flex.length ? {to:OA.target, title:'提醒執行長', note, flex, text} : {to:OA.target, title:'提醒執行長', text});
     NF.st = j.notify || NF.st;
-    OA.sent = `已發給${nfTargetName(OA.target)}。`;
+    OA.sent = j.flex ? `已把表格發給${nfTargetName(OA.target)}。` : `已發給${nfTargetName(OA.target)}，但雲端後端還是舊版，這次發的是文字；請更新雲端後端（第 44 版），之後才會發表格。`;
     pipeAuto('[data-ap="send"]');
   } catch (e) { OA.err = e.message; }
   OA.busy = false; renderOverview();
@@ -2886,7 +2947,6 @@ function apHTML(){
   if (!NF.st && !NF.busy && !NF.err && S.loaded) setTimeout(() => { if (!NF.st && !NF.busy) nfCall('notifyStatus'); }, 0);
   const s = OA.sum, tg = nfTargets(), dm = ((NF.st && NF.st.groups) || []).filter(g => g.type === 'user');
   if (!OA.target || !tg.some(([k]) => k === OA.target)) OA.target = dm.length ? dm[0].k : '';
-  if (s && !OA.text) OA.text = apText();
   const at = s ? new Date(s.at).toLocaleString('zh-TW', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'}) : '';
   const chips = (l, cls) => l.map(([k, n]) => chip(`${k} ${n}`, cls || '')).join('');
   const body = !s ? '<p class="muted">按「從 Apollo 更新」，小幫手會在你已登入的 Apollo 讀本月還沒補單的出缺勤異常、全公司還沒簽完的表單（只讀，不會改 Apollo）。要用裝了 104 小幫手的 Chrome。</p>'
@@ -2901,7 +2961,8 @@ function apHTML(){
       ${AN.res && s.an.n ? '<button class="ov-more" type="button" data-go="routine" data-focus="an">看異常明細、發給主管群組 →</button>' : ''}`;
   const send = s ? `<div class="an-send">
       <div class="f"><label for="ap-target">發給</label><select id="ap-target">${dm.length ? '' : '<option value="">— 請選 —</option>'}${tg.map(([k, n]) => `<option value="${esc(k)}"${OA.target === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
-      <div class="f"><label for="ap-text">要發的內容（可以改）</label><textarea id="ap-text" rows="6" maxlength="4900">${esc(OA.text)}</textarea></div>
+      <div class="f"><label for="ap-note">先發一句話（可不填）</label><input id="ap-note" type="text" maxlength="500" value="${esc(OA.note)}" placeholder="例如：執行長好，這週還沒簽完的表單如下"></div>
+      <p class="muted">會發一張表格：還沒簽完的表單（哪幾種、在誰那裡、最早一張）和本月還沒補單的出缺勤異常（各部門幾筆）。</p>
       <div class="cal-fa"><button class="btn sm primary" type="button" data-ap="send"${OA.busy || !OA.target ? ' disabled' : ''}>發給執行長</button>${OA.sent ? `<span class="nf-ok" role="status">${esc(OA.sent)}</span>` : ''}</div>
       ${dm.length ? '' : '<p class="muted">還沒綁定執行長的 LINE 私訊：請執行長加 LINE 機器人好友；你到「例行工作 → LINE 定時通知」按「＋ 加群組／私訊」產生綁定碼，請執行長私訊機器人傳「通知綁定 六位數字」。</p>'}
     </div>` : '';
@@ -3057,13 +3118,11 @@ function renderRoutine(){
     const el = f === 'an' ? root.querySelector('section[aria-labelledby="an-h"]') : f === 'ot' ? root.querySelector('.ot-card') : f === 'nf' ? root.querySelector('.nf-card') : f.startsWith('rt:') ? root.querySelector(`[data-rt-id="${CSS.escape(f.slice(3))}"]`) : null;
     if (el) { el.scrollIntoView({block:'center'}); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2400); }
   }
-  if (S.pipeJump && S.view === 'routine') {   // 水管圖：做完一步跳到下一步（工具做完自動記的只閃、不捲動）
+  pipeMark();
+  if (S.pipeJump && S.view === 'routine') {   // 水管圖：這一項打勾了 → 閃「完成」
     const j = S.pipeJump; S.pipeJump = null;
     const el = [...root.querySelectorAll('ol[data-pipe-rt]')].filter(o => o.dataset.ck === j.ck).map(o => o.querySelector(`[data-pipe-k="${CSS.escape(j.k)}"]`)).find(Boolean);
-    if (el) {
-      if (!j.still) { el.scrollIntoView({block:'center'}); const b = el.querySelector('.pipe-a .btn'); if (b) b.focus({preventScroll:true}); }
-      el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2400);
-    }
+    if (el) { el.scrollIntoView({block:'center'}); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2400); }
   }
 }
 /* ================= 工作手冊（工作清冊的全部工作，可以搜尋） ================= */
@@ -4369,7 +4428,7 @@ function finRefocus(){
   const el = document.querySelector(`input[data-mn-fin="${CSS.escape(FIN_FOCUS.id)}"]`);
   if (el && document.activeElement !== el) el.focus({preventScroll:true});
 }
-function toast(msg, undo, ms){
+function toast(msg, undo, ms, act){
   const t = $('#toast');
   t.textContent = '';
   const span = document.createElement('span'); span.textContent = msg; t.append(span);
@@ -4377,6 +4436,12 @@ function toast(msg, undo, ms){
     const b = document.createElement('button');
     b.className = 'toast-undo'; b.type = 'button'; b.textContent = '復原';
     b.addEventListener('click', () => { t.hidden = true; undo(); });
+    t.append(b);
+  }
+  if (act) {   // 例如水管圖的「到第 2 步 →」
+    const b = document.createElement('button');
+    b.className = 'toast-undo'; b.type = 'button'; b.textContent = act.label;
+    b.addEventListener('click', () => { t.hidden = true; act.fn(); });
     t.append(b);
   }
   t.hidden = false;
@@ -4403,6 +4468,7 @@ function render(){
   if (S.openId && !S.creating) refreshDrawer();
   if (S.imp && S.imp.rows.length) renderImportPreview();
   if (!$('#slm').hidden && !(document.activeElement && document.activeElement.closest && document.activeElement.closest('#sl-body input, #sl-body select'))) renderSlots();   // 正在填時段時不重畫
+  pipeMark();
 }
 function viewFromHash(){ const h = location.hash.slice(1); return VIEWS.includes(h) && (h !== 'users' || isAdmin()) ? h : 'overview'; }
 function setView(v){
@@ -4479,7 +4545,7 @@ $('#overview-view').addEventListener('click', e => {
   const o = e.target.closest('[data-open]');
   if (o && S.hires.has(o.dataset.open)) openDrawer(o.dataset.open, S.hires.get(o.dataset.open).stage === 'interview' ? 'comment' : null);
 });
-$('#overview-view').addEventListener('input', e => { if (e.target.id === 'ap-text') OA.text = e.target.value; });
+$('#overview-view').addEventListener('input', e => { if (e.target.id === 'ap-note') { OA.note = e.target.value; OA.sent = ''; } });
 $('#overview-view').addEventListener('change', e => { if (e.target.id === 'ap-target') { OA.target = e.target.value; renderOverview(); } });
 $('#cal-view').addEventListener('click', e => {
   const c = e.target.closest('[data-cal]');
@@ -4583,7 +4649,7 @@ rv.addEventListener('click', e => {
   const an = e.target.closest('[data-an]');
   if (an) {
     const a = an.dataset.an;
-    if (a === 'fetch') anFetch(); else if (a === 'send') anSend(); else if (a === 'xlsx') anExcel();
+    if (a === 'fetch') anFetch(); else if (a === 'send') anSend();
     return;
   }
   const b = e.target.closest('[data-nf]');
@@ -4890,7 +4956,7 @@ document.addEventListener('click', e => {
   const v = c.dataset.copy;
   Promise.resolve(navigator.clipboard && navigator.clipboard.writeText(v)).then(() => toast('已複製路徑')).catch(() => toast('無法自動複製，請手動選取'));
 });
-$('#routine-view').addEventListener('click', e => { const pp = e.target.closest('[data-pipe]'); if (pp) { pipeClick(pp); return; } const sp = e.target.closest('[data-spot]'); if (sp) { goSpot(sp.dataset.spot, sp.dataset.spotBtn); return; } const g = e.target.closest('[data-mn-go2]'); if (g) { S.mnFocus = g.dataset.mnGo2; S.mnOpen.add(S.mnFocus); setView('manual'); mnStartEdit(g.dataset.mnGo2); return; } const b = e.target.closest('[data-mn-open]'); if (!b) return; const id = b.dataset.mnOpen; if (S.rtMn.has(id)) S.rtMn.delete(id); else S.rtMn.add(id); renderRoutine(); });
+$('#routine-view').addEventListener('click', e => { const pp = e.target.closest('[data-pipe]'); if (pp) { pipeClick(pp); return; } const sp = e.target.closest('[data-spot]'); if (sp) { const ol = sp.closest('ol[data-pipe-rt]'); if (ol) S.pipeOn = {freq:ol.dataset.freq, ck:ol.dataset.ck}; goSpot(sp.dataset.spot, sp.dataset.spotBtn); return; } const g = e.target.closest('[data-mn-go2]'); if (g) { S.mnFocus = g.dataset.mnGo2; S.mnOpen.add(S.mnFocus); setView('manual'); mnStartEdit(g.dataset.mnGo2); return; } const b = e.target.closest('[data-mn-open]'); if (!b) return; const id = b.dataset.mnOpen; pipeOpen(id, !S.rtMn.has(id)); if (S.rtMn.has(id)) S.rtMn.delete(id); else S.rtMn.add(id); renderRoutine(); });
 $('#d-job').addEventListener('change', e => {
   const id = S.openId, t = e.target;
   if (!id || S.creating || !canEdit() || !S.hires.has(id)) return;

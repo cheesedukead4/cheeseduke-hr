@@ -591,6 +591,10 @@ html.auth-locked .app{display:none}
 .mn-go.pill{display:inline-flex;align-items:center;gap:2px;padding:0 9px;margin:1px 0;border:1px solid var(--control);border-radius:999px;background:var(--surface);text-decoration:none;line-height:1.7}
 .mn-go.pill:hover{background:var(--accent-soft)}
 .mn-go.pill:focus-visible{border-radius:999px}
+/* 正在做的那一項：現在這一步要按的地方框起來（2026-12-06）；第一個上面標「項目・第幾步」 */
+.pipe-here{position:relative;box-shadow:0 0 0 2px var(--surface),0 0 0 5px var(--cd-gold);border-radius:8px}
+.pipe-here1::after{content:attr(data-pipe-n);position:absolute;left:0;bottom:calc(100% + 7px);z-index:6;max-width:min(280px,80vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:var(--cd-gold);color:var(--cd-text);font-family:var(--font);font-size:11.5px;font-weight:700;line-height:20px;padding:0 9px;border-radius:999px;pointer-events:none;text-decoration:none;letter-spacing:0}
+details.pipe-here1::after,section.pipe-here1::after,div.pipe-here1::after{left:10px}
 .rt-edit.locked{grid-template-columns:minmax(0,1fr) auto;color:var(--ink-2);font-size:13px}
 .rt-edit.locked.d{grid-template-columns:minmax(0,1fr) 58px auto}
 .mn-top{display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;margin:14px 0 4px}

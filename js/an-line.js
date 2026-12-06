@@ -4,6 +4,7 @@
  * 雲端後端 notifySend 收 flex（第 44 版起）：最多 4 則（前面可以再加一句 note），一則最多 12 張卡片、50 KB。
  * 依部門分段（跟看板一樣的順序），每一列：姓名／日期／異常；同一個人接著的列，姓名寫「〃」。沒有員工編號。
  * 一列＝一個橫的 box（異常的說明會換行，所以不能像加班補休那樣用直欄）。一個部門放不下就接到下一張，標「（續）」。
+ * 2026-12-06 使用者：所有發到 LINE 的都做成表、不要下載 Excel → 沒有異常也發一張卡片（不再發文字）；總覽「發給執行長」也是表格（HRAn.ap）。
  */
 (function (root) {
   'use strict';
@@ -19,15 +20,17 @@
   /**
    * groups：[[部門, [{ name, date, kind, detail, forms }]]]（app.js anGroups() 的順序）
    * o：{ from, to, noForm, people, total }
-   * 回傳 LINE 訊息陣列（type:'flex'），沒有異常回 []；放不下會丟錯。
+   * 回傳 LINE 訊息陣列（type:'flex'）；沒有異常是一張寫「沒有異常」的卡片；放不下會丟錯。
    */
   function flex(groups, o) {
     o = o || {};
     const n = groups.reduce((a, [, l]) => a + l.length, 0);
-    if (!n) return [];
     const range = `${md(o.from)}～${md(o.to)}`;
     const T = (text, x) => Object.assign({ type: 'text', text: String(text || '').trim() || '－', size: 'sm', color: C.text }, x);
     const B = { weight: 'bold' };
+    if (!n) return [{ type: 'flex', altText: `出缺勤異常 ${range}：沒有異常`, contents: { type: 'bubble', size: 'mega',
+      header: { type: 'box', layout: 'vertical', backgroundColor: C.green, paddingAll: '16px', contents: [T('出缺勤異常', { size: 'lg', weight: 'bold', color: C.bg }), T(range, { color: C.gold, margin: 'sm' })] },
+      body: { type: 'box', layout: 'vertical', backgroundColor: C.bg, contents: [T(`這段期間 Apollo 沒有${o.noForm ? '還沒補單的' : ''}出缺勤異常。`, { wrap: true })] } } }];
     const what = x => {
       const t = T(x.kind + (x.detail ? '：' + x.detail : ''), { wrap: true });
       return (x.forms || []).length ? { type: 'box', layout: 'vertical', flex: 7, contents: [t, T('已申請：' + x.forms.join('、'), { size: 'xs', wrap: true, color: C.green, weight: 'bold' })] }
@@ -38,7 +41,7 @@
     const sep = () => ({ type: 'separator', margin: 'sm', color: C.goldLight });
     const deptT = t => T(t, { weight: 'bold', color: C.green, margin: 'lg' });
     const sub = `${range}・${o.noForm ? '還沒補單的 ' : ''}${n} 筆、${o.people || new Set(groups.flatMap(([, l]) => l.map(x => x.name))).size} 人`;
-    const more = Number(o.total) > n ? `Apollo 有 ${o.total} 筆，這裡只列前 ${n} 筆；其他的請看 Excel 明細或 Apollo「打卡紀錄維護 → 異常紀錄」。` : '';
+    const more = Number(o.total) > n ? `Apollo 有 ${o.total} 筆，這裡只列前 ${n} 筆；其他的請看 Apollo「打卡紀錄維護 → 異常紀錄」。` : '';
     const bubble = (items, i, cnt, first, last) => {
       const b = { type: 'bubble', size: 'giga',
         header: { type: 'box', layout: 'vertical', backgroundColor: C.green, paddingAll: '16px', contents: [
@@ -77,10 +80,49 @@
       grp.push(b); gs += s;
     }
     msgs.push(grp);
-    if (msgs.length > FLEX_MAX) throw new Error(`異常太多（${n} 筆），LINE 表格放不下；請按「下載 Excel」自己傳到群組，或把日期區間縮短再抓一次。`);
+    if (msgs.length > FLEX_MAX) throw new Error(`異常太多（${n} 筆），一次發不完；請把日期區間縮短（例如分上半月、下半月）再抓一次、分兩次發。`);
     return msgs.map((g, i) => ({ type: 'flex', altText: `出缺勤異常 ${range}` + (msgs.length > 1 ? `（${i + 1}/${msgs.length}）` : ''),
       contents: g.length === 1 ? g[0] : { type: 'carousel', contents: g } }));
   }
 
-  root.HRAn = { flex };
+  /**
+   * 總覽「Apollo 出勤・簽核 → 發給執行長」的表格卡片（2026-12-06 起，原本是一段文字）。
+   * sum：app.js OA.sum ＝ { from, to, an:{ n, people, depts:[[部門, 筆數]] }, fm:{ total, byKind:[[表單, 張數]], byApprover:[[姓名, 張數]], oldest, truncated } 或 null, fmNote }
+   * o：{ now }（測試用，預設現在）。回傳一則 LINE 訊息的陣列。
+   */
+  function ap(sum, o) {
+    o = o || {};
+    const d = o.now ? new Date(o.now) : new Date(), today = `${d.getMonth() + 1}/${d.getDate()}（${WD[d.getDay()]}）`;
+    const T = (text, x) => Object.assign({ type: 'text', text: String(text == null ? '' : text).trim() || '－', size: 'sm', color: C.text }, x);
+    const sep = () => ({ type: 'separator', margin: 'md', color: C.goldLight });
+    const head = (t, n) => ({ type: 'box', layout: 'horizontal', margin: 'lg', contents: [T(t, { weight: 'bold', color: C.green, flex: 5, wrap: true }), T(n, { weight: 'bold', color: C.green, flex: 2, align: 'end' })] });
+    const MAX = 12;
+    const rows = (list, unit, label) => {
+      const l = (list || []).slice(0, MAX).map(([k, v]) => ({ type: 'box', layout: 'horizontal', spacing: 'sm', contents: [T(k, { flex: 5, wrap: true }), T(`${v} ${unit}`, { flex: 2, align: 'end' })] }));
+      if ((list || []).length > MAX) l.push(T(`…還有 ${list.length - MAX} 個${label}`, { size: 'xs', color: C.green }));
+      return l;
+    };
+    const sub = t => T(t, { size: 'xs', color: C.green, weight: 'bold', margin: 'md' });
+    const body = [];
+    const fm = sum && sum.fm, an = (sum && sum.an) || { n: 0, people: 0, depts: [] };
+    if (fm) {
+      body.push(head('還沒簽完的表單', `${fm.total} 張`));
+      if (fm.total) {
+        if (fm.byKind.length) body.push(sub('表單'), ...rows(fm.byKind, '張', '表單'));
+        if (fm.byApprover.length) body.push(sub('目前在誰那裡'), ...rows(fm.byApprover, '張', '人'));
+        if (fm.oldest) body.push(T(`最早一張是 ${md(fm.oldest)} 送出的${fm.truncated ? '（表單太多，只讀了一部分）' : ''}。`, { size: 'xs', wrap: true, margin: 'md' }));
+      } else body.push(T('Apollo 目前沒有還沒簽完的表單。', { wrap: true }));
+      body.push(sep());
+    } else if (sum && sum.fmNote) body.push(T(sum.fmNote, { size: 'xs', wrap: true }), sep());
+    body.push(head(`本月還沒補單的出缺勤異常（${md(sum && sum.from)}～${md(sum && sum.to)}）`, `${an.n} 筆`));
+    if (an.n) body.push(T(`${an.people} 人`, { size: 'xs', color: C.green }), ...rows(an.depts, '筆', '部門'));
+    else body.push(T('本月沒有還沒補單的出缺勤異常。', { wrap: true }));
+    const b = { type: 'bubble', size: 'mega',
+      header: { type: 'box', layout: 'vertical', backgroundColor: C.green, paddingAll: '16px', contents: [T('人事提醒', { size: 'lg', weight: 'bold', color: C.bg }), T(`${today}・Apollo 出勤・簽核`, { color: C.gold, margin: 'sm', wrap: true })] },
+      body: { type: 'box', layout: 'vertical', backgroundColor: C.bg, spacing: 'sm', contents: body } };
+    if (fm && fm.total) b.footer = { type: 'box', layout: 'vertical', backgroundColor: C.bg, contents: [T('麻煩撥空到 Apollo 簽核，謝謝！', { weight: 'bold', wrap: true })] };
+    return [{ type: 'flex', altText: `人事提醒 ${today}` + (fm ? `：還沒簽完的表單 ${fm.total} 張` : '') + `、出缺勤異常 ${an.n} 筆`, contents: b }];
+  }
+
+  root.HRAn = { flex, ap };
 })(typeof window !== 'undefined' ? window : globalThis);
