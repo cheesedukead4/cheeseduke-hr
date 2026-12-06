@@ -842,6 +842,13 @@ details.pipe-here1::after,section.pipe-here1::after,div.pipe-here1::after{left:1
 .an-bar{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:flex-end}
 .an-bar .f{width:160px}
 .an-q{display:flex;gap:6px;align-self:flex-end}
+.nf-due{margin-top:14px;padding-top:12px;border-top:1px solid var(--cd-gold-light)}
+.nf-due h3{margin:0 0 4px;font-size:15px;color:var(--cd-green)}
+.nf-due-set{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;margin:8px 0}
+.nf-due-set .f{width:220px;max-width:100%}
+.nf-due-list{margin:4px 0 0;padding-left:18px}
+.nf-due-list li{margin:4px 0}
+.nf-due-list li>span{display:block}
 .an-q .btn[aria-pressed="true"]{background:var(--cd-green);color:var(--cd-bg);border-color:var(--cd-green)}
 .an-nf{grid-column:auto;align-self:center;padding-bottom:8px}
 .an-card .cal-err p{margin:0 0 4px}

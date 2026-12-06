@@ -3006,7 +3006,7 @@ function apHTML(){
 const NF = {st:null, busy:false, msg:'', err:false, edit:null, unbind:''};
 const NF_CYC = [['monthly','每月'],['weekly','每週'],['daily','每天'],['once','只發一次']];
 function nfList(){
-  return ST.list('notify').filter(r => r && r.id != null && typeof r.title === 'string').map(r => ({id:String(r.id), title:r.title.slice(0, 40), to:String(r.to || ''), cyc:NF_CYC.some(([k]) => k === r.cyc) ? r.cyc : 'monthly',
+  return ST.list('notify').filter(r => r && r.id != null && typeof r.title === 'string' && !r.auto).map(r => ({   // auto：到期提醒自動排的（下面另外列）id:String(r.id), title:r.title.slice(0, 40), to:String(r.to || ''), cyc:NF_CYC.some(([k]) => k === r.cyc) ? r.cyc : 'monthly',
     wd:Number.isInteger(r.wd) ? r.wd : 1, dd:Number.isInteger(r.dd) ? r.dd : 1, date:isDate(r.date) ? r.date : '', time:/^\d{2}:\d{2}$/.test(r.time || '') ? r.time : '09:00', text:typeof r.text === 'string' ? r.text.slice(0, 1000) : '', on:r.on !== false, order:Number(r.order) || 0, mn:typeof r.mn === 'string' ? r.mn.slice(0, 40) : ''}))
     .sort((a, b) => a.order - b.order);
 }
@@ -3073,6 +3073,7 @@ function nfHTML(){
     body = `<div class="nf-groups"><span class="muted">發到：</span>${groups || '<span class="muted">還沒有群組</span>'}<button class="btn sm" type="button" data-nf="code"${NF.busy ? ' disabled' : ''}>＋ 加群組／私訊</button><button class="btn sm ghost" type="button" data-nf="refresh"${NF.busy ? ' disabled' : ''}>重新整理</button></div>${code}
       ${list.length || e ? `<ul class="nf-list">${list.map(row).join('')}${e && !e.id ? `<li class="nf-edit">${nfFormHTML()}</li>` : ''}</ul>` : '<p class="muted">還沒有定時通知。按「＋ 新增通知」，可以直接從工作手冊帶入有最後完成日的工作。</p>'}
       ${NF.msg && !NF.err && !e ? `<p class="muted" role="status">${esc(NF.msg)}</p>` : ''}
+      ${dueHTML()}
       ${log ? `<details class="nf-log"><summary>最近發送紀錄</summary><ul>${log}</ul></details>` : ''}`;
   }
   const q = st && st.quota ? `<span class="muted">本月 LINE 已用 ${st.quota.used} 則${st.quota.limit ? `／上限 ${st.quota.limit}` : ''}（群組訊息依收到的人數計算）</span>` : '';
@@ -3115,6 +3116,96 @@ function nfDelete(){
   ST.remove('notify', d.id); NF.edit = null; renderRoutine();
   toast(`已刪除通知：${old.title}`, () => { ST.save('notify', old); renderRoutine(); ST.syncNow().then(() => nfCall('notifyStatus')); }, 10000);
   ST.syncNow().then(() => nfCall('notifyStatus'));
+}
+/* ---------- 到期提醒發 LINE（2026-12-06 v100，使用者選的）----------
+ * 工作手冊讀出來的到期日（i.dues：租約、續約、就業安定費、三節禮盒、保險…；每月固定的 mday 不發，由看板、定時通知提醒），
+ *   在開始提醒那天（到期前 lead 天）、到期前 7 天、到期當天各發一次，同一天的合成一則表格卡片（HRAn.due）。
+ * 看板排好每一天要發的，存成 notify 的「只發一次」通知（id due-YYYY-MM-DD、auto:'due'，定時通知清單不列），雲端後端照時間發
+ *   （第 45 版起有 flex 就發表格；第 44 版以前只認得 text，發文字）。
+ * 打勾完成（例行工作這一期、不定期的 fin）或改了工作手冊，看板重新排，後面的就不發。設定存在 notify 的 { id:'_due', on, to, time }，預設關著。
+ * 看板每次畫面更新後 1.5 秒比對一次（有「例行工作設定」權限、工作手冊讀到了才做），有變才寫。 */
+const DUE_CFG = '_due', DUE_DAYS = 400;
+function dueCfg(){ const r = ST.get('notify', DUE_CFG) || {}; return {on:r.on === true, to:typeof r.to === 'string' ? r.to : '', time:/^\d{2}:\d{2}$/.test(r.time || '') ? r.time : '09:00'}; }
+const dueYm = k => { const t = today(), d = new Date(+t.slice(0, 4), +t.slice(5, 7) - 1 + k, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
+/** 接下來一年要發的：Map（發的那天 → [{ title, label, date：到期日, n：還有幾天, mn }]），日期早的在前 */
+function duePlan(){
+  const t = today(), end = addDays(t, DUE_DAYS), ck = rtCheckMap(), plan = new Map();
+  for (const i of M.items) {
+    const c = ck.get(i.id);
+    for (const d of i.dues) {
+      if (d.type === 'mday') continue;
+      const xs = new Set();
+      for (let k = 0; k <= 13; k++) { const x = dueInMonth(d, dueYm(k)); if (x && x >= t) xs.add(x); }
+      for (const x of xs) {
+        if ((c && c.st && rtInPeriod(c, x)) || mnFinCovers(i, d, x)) continue;   // 這一期打勾了、不定期的做完了
+        for (const s of new Set([addDays(x, -d.lead), d.lead > 7 ? addDays(x, -7) : x, x])) {
+          if (s < t || s > end) continue;
+          if (!plan.has(s)) plan.set(s, []);
+          if (!plan.get(s).some(r => r.mn === i.id && r.date === x && r.label === (d.label || ''))) plan.get(s).push({title:i.title, label:d.label || '', date:x, n:dayDiff(s, x), mn:i.id});
+        }
+      }
+    }
+  }
+  for (const l of plan.values()) l.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.title < b.title ? -1 : a.title > b.title ? 1 : 0);
+  return new Map([...plan].sort((a, b) => a[0] < b[0] ? -1 : 1));
+}
+/** 雲端後端是舊版（只認得 text）時發的文字 */
+function dueLineText(rows, s){
+  return `【到期提醒】${md(s)}（${WD7[new Date(s + 'T00:00:00').getDay()]}）\n` + rows.map(x => `・${dueName(x)}　${dueWhen(x, s)}`).join('\n') + '\n做完到看板打勾，後面就不會再提醒。';
+}
+/** 「各類申報（每年 1 月）」「租約・東橋合約到116.04.21」 */
+function dueName(x){ const l = HRAn.dueLab(x.title, x.label); return x.title + (!l ? '' : /^[（(]/.test(l) ? l : '・' + l); }
+/** 「2027/4/21 到期，還有 60 天」（跟發的那天不同年才寫年份） */
+function dueWhen(x, s){ return `${x.date.slice(0, 4) !== s.slice(0, 4) ? x.date.slice(0, 4) + '/' : ''}${md(x.date)} 到期，${x.n ? `還有 ${x.n} 天` : '就是今天'}`;
+}
+let dueTm = 0;
+function dueSoon(){ clearTimeout(dueTm); dueTm = setTimeout(dueSync, 1500); }
+/** 把要發的排進 notify（只寫有變的；關掉＝全部拿掉）。回傳改了幾筆 */
+function dueSync(){
+  if (!S.loaded || !M.meta || !canRoutine() || !window.HRAn || !HRAn.due) return 0;
+  const cfg = dueCfg(), want = new Map();
+  if (cfg.on && cfg.to) for (const [s, rows] of duePlan()) {
+    let flex = null;
+    try { flex = HRAn.due(rows, {date:s}); } catch { flex = null; }
+    want.set('due-' + s, {id:'due-' + s, auto:'due', title:`到期提醒 ${md(s)}`, to:cfg.to, cyc:'once', date:s, time:cfg.time, text:dueLineText(rows, s), on:true, ...(flex ? {flex} : {})});
+  }
+  let n = 0;
+  for (const r of ST.list('notify')) if (r && r.auto === 'due' && !want.has(String(r.id))) { ST.remove('notify', r.id); n++; }
+  for (const [id, w] of want) {
+    const o = ST.get('notify', id);
+    if (o && Object.keys(w).every(k => JSON.stringify(o[k]) === JSON.stringify(w[k])) && ('flex' in o) === ('flex' in w)) continue;
+    ST.save('notify', Object.assign({}, w, {createdAt:o ? o.createdAt : Date.now(), createdBy:o ? o.createdBy : myName(), updatedAt:Date.now(), updatedBy:myName()}));
+    n++;
+  }
+  return n;
+}
+/** 定時通知卡片裡的「到期提醒（自動）」：開關、發到哪裡、幾點，和接下來會發的 */
+function dueHTML(){
+  const cfg = dueCfg(), tg = nfTargets(), plan = M.meta ? [...duePlan()] : [];
+  const dmK = new Set(((NF.st && NF.st.groups) || []).filter(g => g.type === 'user').map(g => g.k));
+  const to = tg.some(([k]) => k === cfg.to) ? cfg.to : ((tg.find(([k]) => k !== 'sched' && !dmK.has(k)) || tg[0] || [''])[0]);
+  const wd = s => WD7[new Date(s + 'T00:00:00').getDay()];
+  const li = plan.slice(0, 6).map(([s, rows]) => `<li><b>${esc(md(s))}（${wd(s)}）</b>${rows.map(x => `<span>${esc(dueName(x))}　<span class="muted">${esc(dueWhen(x, s))}</span></span>`).join('')}</li>`).join('');
+  return `<div class="nf-due" role="group" aria-labelledby="due-h"><h3 id="due-h">到期提醒（自動）</h3>
+    <p class="muted">從工作手冊讀到的到期日（租約、續約、就業安定費、三節禮盒、保險…），在開始提醒那天、到期前 7 天、到期當天各發一次 LINE 表格，同一天的合成一則。做完在看板打勾，後面的就不發。每月固定的工作不在這裡（用上面的定時通知）。</p>
+    <div class="nf-due-set"><label class="nf-on"><input type="checkbox" id="due-on"${cfg.on ? ' checked' : ''}${tg.length && !NF.busy ? '' : ' disabled'}> 啟用</label>
+      <div class="f"><label for="due-to">發到</label><select id="due-to"${NF.busy ? ' disabled' : ''}>${tg.length ? tg.map(([k, n]) => `<option value="${esc(k)}"${to === k ? ' selected' : ''}>${esc(n)}</option>`).join('') : '<option value="">還沒有群組</option>'}</select></div>
+      <div class="f"><label for="due-time">幾點</label><input id="due-time" type="time" value="${esc(cfg.time)}"${NF.busy ? ' disabled' : ''}></div></div>
+    ${cfg.on && cfg.to && NF.st && !tg.some(([k]) => k === cfg.to) ? '<p class="cal-err" role="alert">原本要發到的群組已經解除了，請在「發到」重新選一個。</p>' : ''}
+    ${!M.meta ? '<p class="muted">工作手冊讀取中…</p>' : plan.length ? `<p class="muted">${cfg.on ? '接下來會發：' : '啟用的話，接下來會發：'}</p><ul class="nf-due-list">${li}</ul>${plan.length > 6 ? `<p class="muted">之後一年內還有 ${plan.length - 6} 天會發。</p>` : ''}` : '<p class="muted">一年內沒有要發的到期提醒。</p>'}
+  </div>`;
+}
+/** 改了開關、群組、時間：存設定、重新排、請雲端後端整理排程 */
+function dueSet(){
+  if (!canRoutine()) return;
+  const cfg = dueCfg(), on = $('#due-on') ? $('#due-on').checked : cfg.on, to = $('#due-to') ? $('#due-to').value : cfg.to;
+  const tm = $('#due-time') && /^\d{2}:\d{2}$/.test($('#due-time').value) ? $('#due-time').value : cfg.time;
+  if (on && !to) { NF.msg = '請先按「＋ 加群組／私訊」綁定要收提醒的群組。'; NF.err = true; renderRoutine(); return; }
+  const old = ST.get('notify', DUE_CFG);
+  ST.save('notify', Object.assign({createdAt:Date.now(), createdBy:myName()}, old || {}, {id:DUE_CFG, on, to, time:tm, updatedAt:Date.now(), updatedBy:myName()}));
+  dueSync();
+  const plan = [...duePlan()], first = plan[0];
+  ST.syncNow().then(() => nfCall('notifyStatus', {}, on ? `到期提醒已啟用：${first ? `下一次是 ${md(first[0])} ${tm}` : '一年內還沒有要發的'}，發到${nfTargetName(to)}。` : (old && old.on ? '到期提醒已關掉，排好的都取消了。' : '')));
 }
 function nfField(t){
   const d = NF.edit; if (!d || !/^nff-/.test(t.id)) return;
@@ -4640,6 +4731,7 @@ function closeLightbox(){ $('#lightbox').hidden = true; $('#lb-img').removeAttri
 let rq = 0;
 function schedule(){ if (rq) return; rq = requestAnimationFrame(() => { rq = 0; render(); }); }
 function render(){
+  if (S.loaded) dueSoon();   // 到期提醒：工作手冊、打勾改了就重新排（1.5 秒後，沒變不寫）
   showView();
   queueMicrotask(finRefocus);
   renderViews(); renderBanner(); renderFoot(); renderSync();
@@ -4855,6 +4947,7 @@ rv.addEventListener('submit', e => { if (e.target.id === 'nf-form') { e.preventD
 rv.addEventListener('input', e => nfField(e.target));
 rv.addEventListener('change', e => {
   const t = e.target;
+  if (/^due-(on|to|time)$/.test(t.id)) { dueSet(); return; }   // 到期提醒（自動）
   if (t.matches('input[data-nf="on"]') && canRoutine()) {   // 清單上的啟用開關
     const cur = ST.get('notify', t.dataset.id); if (!cur) return;
     ST.save('notify', Object.assign({}, cur, {on:t.checked, updatedAt:Date.now(), updatedBy:myName()}));

@@ -124,5 +124,41 @@
     return [{ type: 'flex', altText: `人事提醒 ${today}` + (fm ? `：還沒簽完的表單 ${fm.total} 張` : '') + `、出缺勤異常 ${an.n} 筆`, contents: b }];
   }
 
-  root.HRAn = { flex, ap };
+  /**
+   * 到期提醒（例行工作「LINE 定時通知 → 到期提醒（自動）」，2026-12-06 v100）：看板排好哪一天發什麼，雲端後端到時間發。
+   * rows：[{ title：工作手冊的項目, label：說明裡讀到的那一句, date：到期日, n：發的那天離到期還有幾天 }]（到期日早的在前）
+   * o：{ date：發的那天 YYYY-MM-DD }。回傳一則 LINE 訊息的陣列；最多列 15 件，其他的請看看板。
+   */
+  function due(rows, o) {
+    o = o || {};
+    rows = rows || [];
+    const T = (text, x) => Object.assign({ type: 'text', text: String(text == null ? '' : text).trim() || '－', size: 'sm', color: C.text }, x);
+    const MAX = 15, list = rows.slice(0, MAX), y0 = String(o.date || '').slice(0, 4);
+    const when = s => (isDate(s) && s.slice(0, 4) !== y0 ? s.slice(0, 4) + '/' : '') + day(s);
+    const left = n => n > 0 ? `還有 ${n} 天` : n === 0 ? '今天到期' : `已過 ${-n} 天`;
+    const lab = x => dueLab(x.title, x.label);
+    const sep = () => ({ type: 'separator', margin: 'sm', color: C.goldLight });
+    const head = { type: 'box', layout: 'horizontal', spacing: 'sm', contents: [['工作', 6], ['到期日', 3], ['', 3]].map(([h, f]) => T(h || ' ', { flex: f, size: 'xxs', color: C.green, weight: 'bold' })) };
+    const row = x => ({ type: 'box', layout: 'horizontal', spacing: 'sm', contents: [
+      { type: 'box', layout: 'vertical', flex: 6, contents: [T(x.title, { weight: 'bold', wrap: true })].concat(lab(x) ? [T(lab(x), { size: 'xs', wrap: true, color: C.green })] : []) },
+      T(when(x.date), { flex: 3, wrap: true }),
+      T(left(x.n), Object.assign({ flex: 3, wrap: true }, x.n === 0 ? { weight: 'bold', color: C.green } : {}))] });
+    const body = [T('下面的工作快到期了。做完到看板打勾，後面就不會再提醒。', { size: 'xs', wrap: true }), head, sep()];
+    list.forEach((x, i) => { if (i) body.push(sep()); body.push(row(x)); });
+    if (rows.length > MAX) body.push(T(`…還有 ${rows.length - MAX} 件，請看看板「需要處理」。`, { size: 'xs', color: C.green, margin: 'md' }));
+    const b = { type: 'bubble', size: 'mega',
+      header: { type: 'box', layout: 'vertical', backgroundColor: C.green, paddingAll: '16px', contents: [T('到期提醒', { size: 'lg', weight: 'bold', color: C.bg }), T(`${day(o.date)}・${rows.length} 件`, { color: C.gold, margin: 'sm' })] },
+      body: { type: 'box', layout: 'vertical', backgroundColor: C.bg, spacing: 'sm', contents: body } };
+    const names = rows.slice(0, 2).map(x => x.title).join('、') + (rows.length > 2 ? ` 等 ${rows.length} 件` : '');
+    return [{ type: 'flex', altText: `到期提醒 ${md(o.date)}：${names}`.slice(0, 400), contents: b }];
+  }
+
+  /** 到期提醒裡讀到的那一句：跟工作名稱一樣就不寫；以工作名稱開頭（例如「各類申報（每年 1 月）」）只留後面那段 */
+  function dueLab(title, label) {
+    title = String(title || ''); label = String(label || '').trim();
+    if (!label || label === title) return '';
+    return title && label.startsWith(title) ? label.slice(title.length).trim() : label;
+  }
+
+  root.HRAn = { flex, ap, due, dueLab };
 })(typeof window !== 'undefined' ? window : globalThis);
