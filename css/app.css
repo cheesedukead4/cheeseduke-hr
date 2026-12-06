@@ -568,6 +568,29 @@ html.auth-locked .app{display:none}
 .mn-go::after{content:" ↗";font-size:.85em}
 .mn-go:hover{background:var(--col);border-radius:4px}
 .mn-go:focus-visible{outline:2px solid var(--cd-green);outline-offset:1px;border-radius:4px}
+/* 程序的水管圖（2026-12-06）：一步一個圓點，用水管接起來；做完的水管變綠，現在這一步框起來 */
+.pipe{list-style:none;margin:2px 0 0;padding:0;display:flex;flex-direction:column}
+.pipe-pre{margin-bottom:4px}
+.pipe-s{display:grid;grid-template-columns:26px minmax(0,1fr);gap:10px;padding-block:5px;position:relative}
+.pipe-s:not(:last-child)::before{content:"";position:absolute;left:11px;top:33px;bottom:-3px;width:4px;border-radius:2px;background:var(--line)}
+.pipe-s.done:not(:last-child)::before{background:var(--accent)}
+.pipe-n{width:26px;height:26px;box-sizing:border-box;border-radius:50%;border:2px solid var(--line-2);display:grid;place-items:center;font-family:var(--mono);font-size:12px;font-weight:500;color:var(--ink-2);background:var(--surface)}
+.pipe-s:not(.done):not(.cur):not(.todo) .pipe-n{border-color:var(--accent);color:var(--accent)}
+.pipe-s.done .pipe-n{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.pipe-s.cur .pipe-n{border-color:var(--accent);color:var(--accent);box-shadow:0 0 0 4px var(--accent-soft)}
+.pipe-end .pipe-n{font-family:var(--font);font-size:11px}
+.pipe-b{min-width:0;padding-top:3px}
+.pipe-s.cur .pipe-b{background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:8px;padding:6px 10px 8px;margin-top:-3px}
+.pipe-s.done .pipe-t{color:var(--ink-2)}
+.pipe-m{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;font-size:12px;color:var(--ink-3);margin-top:2px}
+.pipe-a{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+.pipe-s.todo .pipe-a{margin-top:2px}
+.pipe-x{all:unset;cursor:pointer;font-size:12px;color:var(--ink-2);text-decoration:underline;text-underline-offset:2px}
+.pipe-x:hover{color:var(--accent)}
+.pipe-x:focus-visible{outline:2px solid var(--cd-green);outline-offset:2px;border-radius:3px}
+.mn-go.pill{display:inline-flex;align-items:center;gap:2px;padding:0 9px;margin:1px 0;border:1px solid var(--control);border-radius:999px;background:var(--surface);text-decoration:none;line-height:1.7}
+.mn-go.pill:hover{background:var(--accent-soft)}
+.mn-go.pill:focus-visible{border-radius:999px}
 .rt-edit.locked{grid-template-columns:minmax(0,1fr) auto;color:var(--ink-2);font-size:13px}
 .rt-edit.locked.d{grid-template-columns:minmax(0,1fr) 58px auto}
 .mn-top{display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;margin:14px 0 4px}

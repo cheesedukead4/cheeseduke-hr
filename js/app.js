@@ -172,7 +172,7 @@ const S = {
   openId:null, creating:false, confirm:null, uploading:{}, pendingSlot:null, showId:false,
   rtEdit:{}, rtConfirm:null, imp:null,
   batch:false, sel:new Set(), batchConfirm:false, batchDate:'', jobs:[],
-  mnQ:'', mnOpen:new Set(), mnFocus:'', rtMn:new Set(), rtFocus:'', mnEdit:null, mnErr:'',   // 工作手冊：正在新增／修改的項目（{id, d: 草稿}）
+  mnQ:'', mnOpen:new Set(), mnFocus:'', rtMn:new Set(), rtFocus:'', pipeJump:null, mnEdit:null, mnErr:'',   // 工作手冊：正在新增／修改的項目（{id, d: 草稿}）
   lkEdit:null, lkErr:'',   // 工作手冊「常用連結」：正在新增／修改的連結（{id, title, url, note}）
   calMonth:'', calSel:'', calOff:new Set(), calEdit:null, calErr:'',   // 行事曆：顯示的月份、選的日期、關掉的類別、正在新增／修改的事項
   outbox:[], tpl:[], cfg:{company:'起士公爵', place:'', contactName:'', contactPhone:'', replyDays:3},
@@ -250,7 +250,7 @@ function pullFromStore(){
   S.routines = new Map(ST.list('routines').map(d => [d.id, normRt(d.id, d)]).filter(([, r]) => r));
   S.rtCfg = rtCfgMap();
   const keys = periodKeys();
-  for (const f of FREQS) { const rec = ST.get('checks', keys[f.key]); S.checks[f.key] = {done: rec ? obj(rec.done) : {}}; }
+  for (const f of FREQS) { const rec = ST.get('checks', keys[f.key]); S.checks[f.key] = {done: rec ? obj(rec.done) : {}, steps: rec ? obj(rec.steps) : {}}; }
   S.jobs = ST.list('jobs').map(normJob).filter(Boolean).sort((a, b) => a.order - b.order || (a.title < b.title ? -1 : 1));
   S.outbox = ST.list('outbox').map(normOb).filter(Boolean);
   const chl = ST.list('chat'), chm = obj(chl.find(x => x && x.id === '_meta'));
@@ -1242,25 +1242,134 @@ const SPOT_BTN = [[/^從 Apollo 更新$/, 'ap', '[data-ap="fetch"]'], [/^發給�
   [/^從 Apollo 讀補休時數$/, 'ot', '[data-ot="fetch"]'], [/^選 Excel 檔$/, 'ot', '[data-ot="file"]'], [/^下載圖片（\.png）$/, 'ot', '[data-ot="png"]'], [/^產生主管連結$/, 'ot', '']];
 const SPOT_CTX = {'發給主管群組':{an:'[data-an="send"]', ot:'[data-ot="send"]'}, '下載 Excel':{an:'[data-an="xlsx"]', ot:'[data-ot="xlsx"]'}};
 const spotOk = k => !!SPOTS[k] && (SPOTS[k].v !== 'routine' || canRoutine());
-/** 程序文字 → HTML（換行、「」裡認得的位置和按鈕變成連結） */
-function mnStepsHTML(t, i){
+/** 「」裡的字 → {k:看板位置, btn:要閃的按鈕, place:是不是位置}；ctx＝同一行前面提到的位置，沒有的話是這一項步驟裡放的工具 */
+function spotOf(q, ctx){
+  const pl = SPOT_PLACE.find(([re]) => re.test(q));
+  if (pl) return {k:pl[1], btn:'', place:true};
+  const b = SPOT_BTN.find(([re]) => re.test(q));
+  if (b) return {k:b[1], btn:b[2]};
+  return SPOT_CTX[q] && SPOT_CTX[q][ctx] ? {k:ctx, btn:SPOT_CTX[q][ctx]} : null;
+}
+/** 這一項（工作手冊項目）步驟裡放的工具：an／ot／'' */
+function mnHost(i){
   if (!RT_HOST.an && !RT_HOST.ot) RT_HOST = rtToolHost();   // 還沒畫過例行工作頁（直接開工作手冊）
-  const host = i ? (RT_HOST.an === i.id ? 'an' : RT_HOST.ot === i.id ? 'ot' : '') : '';
-  return String(t).split('\n').map(line => {
-    let ctx = host;
-    return esc(line).replace(/「([^「」]{1,40})」/g, (m, q) => {
-      let k = '', btn = '';
-      const pl = SPOT_PLACE.find(([re]) => re.test(q));
-      if (pl) { k = pl[1]; ctx = k; }
-      else {
-        const b = SPOT_BTN.find(([re]) => re.test(q));
-        if (b) { k = b[1]; btn = b[2]; }
-        else if (SPOT_CTX[q] && SPOT_CTX[q][ctx]) { k = ctx; btn = SPOT_CTX[q][ctx]; }
-      }
-      if (!k || !spotOk(k)) return m;
-      return `<button class="mn-go" type="button" data-spot="${k}"${btn ? ` data-spot-btn="${esc(btn)}"` : ''} title="到看板的這裡">${m}</button>`;
+  return i ? (RT_HOST.an === i.id ? 'an' : RT_HOST.ot === i.id ? 'ot' : '') : '';
+}
+/** 一行程序 → HTML：認得的「」變成連結（pill＝水管圖裡的按鈕樣式，不顯示「」） */
+function spotLine(line, host, pill){
+  let ctx = host;
+  return esc(line).replace(/「([^「」]{1,40})」/g, (m, q) => {
+    const s = spotOf(q, ctx);
+    if (s && s.place) ctx = s.k;
+    if (!s || !spotOk(s.k)) return m;
+    return `<button class="mn-go${pill ? ' pill' : ''}" type="button" data-spot="${s.k}"${s.btn ? ` data-spot-btn="${esc(s.btn)}"` : ''} title="到看板的這裡">${pill ? q : m}</button>`;
+  });
+}
+/** 一行程序裡提到的看板按鈕（selector），水管圖自動記「做完了」用 */
+function spotActs(line, host){
+  let ctx = host; const out = [];
+  String(line).replace(/「([^「」]{1,40})」/g, (m, q) => { const s = spotOf(q, ctx); if (s && s.place) ctx = s.k; if (s && s.btn) out.push(s.btn); return m; });
+  return out;
+}
+/* ---------- 程序的水管圖（2026-12-06 使用者：每一個步驟的按鈕做成水管圖，這個步驟做完會往下一個步驟跳） ----------
+ * 程序裡「1.」「2、」開頭的行是一步（沒有編號的行接在上一步後面，第一個編號前面的字當開頭說明）；兩步以上才畫成水管圖。
+ * 例行工作的「步驟」裡：每一步有「這一步做完了」，按了記在這一期的打勾紀錄（checks 的 steps[項目][部分-第幾步]＝{at, by}，大家共用，下一期重新開始），
+ *   畫面跳到下一步、閃一下；最後一步做完＝連這一項一起打勾。工作手冊頁只畫水管圖，不記進度。
+ * 看板上的工具做完也會自動記（pipeAuto）：「發給主管群組」「下載圖片」做完＝那一步做完；只有抓資料按鈕（「從 Apollo 抓異常」「從 Apollo 讀補休時數」「選 Excel 檔」「從 Apollo 更新」）的那一步，抓完就算做完。 */
+function mnStepList(t){
+  const pre = [], steps = [];
+  for (const line of String(t).split('\n')) {
+    const m = line.match(/^\s*\d{1,2}\s*[.、．)）]\s*(.*)$/);
+    if (m) steps.push([m[1]]);
+    else if (steps.length) steps[steps.length - 1].push(line);
+    else pre.push(line);
+  }
+  return {pre:pre.filter(x => x.trim()), steps};
+}
+/** 例行工作這一期的步驟進度：{freq, ck, id, st:{部分-第幾步:{at,by}}, keys:[依序], cur:第一個還沒做完的（全部做完＝'end'）, last:畫「完成」的那一部分, item:這一項的打勾} */
+function pipeCtx(i, r){
+  const keys = []; let last = -1;
+  i.parts.forEach((p, n) => { const s = p.steps ? mnStepList(p.steps).steps : []; if (s.length >= 2) { s.forEach((x, j) => keys.push(`${n}-${j + 1}`)); last = n; } });
+  if (!keys.length || !S.checks[r.freq]) return null;
+  const ck = ckOf(r), c = S.checks[r.freq], st = obj((c.steps || {})[ck]), item = c.done[ck] && c.done[ck].at ? c.done[ck] : null;
+  return {freq:r.freq, ck, id:r.id, st, keys, cur:keys.find(k => !st[k]) || 'end', last, item};
+}
+/** 程序文字 → HTML（換行、「」裡認得的位置和按鈕變成連結；兩步以上畫成水管圖）。n＝第幾部分，pv＝pipeCtx（工作手冊頁沒有） */
+function mnStepsHTML(t, i, n, pv){
+  const host = mnHost(i), L = mnStepList(t);
+  if (L.steps.length < 2) return String(t).split('\n').map(l => spotLine(l, host)).join('<br>');
+  const who = d => `${fmtTime(d.at)}${d.by ? '・' + esc(d.by) : ''}`;
+  const rest = pv ? pv.keys.filter(k => !pv.st[k]) : [];
+  const items = L.steps.map((lines, j) => {
+    const k = `${n}-${j + 1}`, d = pv && pv.st[k], state = !pv ? '' : d ? 'done' : pv.cur === k ? 'cur' : 'todo';
+    const last = !d && rest.length === 1 && !pv.item;   // 剩這一步：做完連這一項一起打勾
+    const act = !pv ? '' : d ? `<div class="pipe-m"><span>✓ ${who(d)} 做完</span><button class="pipe-x" type="button" data-pipe="undo" data-k="${k}">還沒做完</button></div>`
+      : state === 'cur' ? `<div class="pipe-a"><button class="btn sm primary" type="button" data-pipe="done" data-k="${k}"${last ? ' data-last="1"' : ''}>${last ? '做完了，這一項打勾 ✓' : '這一步做完了，下一步 ↓'}</button></div>`
+      : `<div class="pipe-a"><button class="pipe-x" type="button" data-pipe="done" data-k="${k}"${last ? ' data-last="1"' : ''}>這一步先做完了</button></div>`;
+    return `<li class="pipe-s${state ? ' ' + state : ''}" data-pipe-k="${k}"><span class="pipe-n" aria-hidden="true">${d ? '✓' : j + 1}</span><div class="pipe-b"><div class="pipe-t"><span class="vh">第 ${j + 1} 步${d ? '（做完了）' : state === 'cur' ? '（現在這一步）' : ''}：</span>${lines.map(l => spotLine(l, host, true)).join('<br>')}</div>${act}</div></li>`;
+  });
+  if (pv && pv.last === n) {
+    const e = pv.item ? 'done' : pv.cur === 'end' ? 'cur' : 'todo';
+    items.push(`<li class="pipe-s pipe-end ${e}" data-pipe-k="end"><span class="pipe-n" aria-hidden="true">${e === 'done' ? '✓' : '完'}</span><div class="pipe-b"><div class="pipe-t"><b>完成</b></div>
+      ${e === 'done' ? `<div class="pipe-m"><span>已打勾・${who(pv.item)}</span></div>` : e === 'cur' ? '<div class="pipe-a"><button class="btn sm primary" type="button" data-pipe="check">每一步都做完了，這一項打勾 ✓</button></div>' : '<div class="pipe-m"><span>每一步都做完，這一項就打勾</span></div>'}</div></li>`);
+  }
+  return (L.pre.length ? `<div class="pipe-pre">${L.pre.map(l => spotLine(l, host)).join('<br>')}</div>` : '')
+    + `<ol class="pipe"${pv ? ` data-pipe-rt data-freq="${esc(pv.freq)}" data-ck="${esc(pv.ck)}"` : ''}>${items.join('')}</ol>`;
+}
+/** 記下／取消步驟做完（check＝順便把這一項打勾）；跟打勾存在同一筆紀錄 */
+function pipeSave(freq, ck, ks, on, check){
+  if (!FREQ_KEYS.includes(freq)) return false;
+  const key = periodKeys()[freq], cur = ST.get('checks', key);
+  const rec = cur ? JSON.parse(JSON.stringify(cur)) : {id:key, date:periodStart(freq), freq, done:{}};
+  rec.done = obj(rec.done); rec.steps = obj(rec.steps);
+  const m = obj(rec.steps[ck]), now = {at:Date.now(), by:myName()};
+  let ch = false;
+  for (const k of ks) { if (on && !m[k]) { m[k] = now; ch = true; } else if (!on && m[k]) { delete m[k]; ch = true; } }
+  if (check && !(rec.done[ck] && rec.done[ck].at)) { rec.done[ck] = now; ch = true; }
+  if (!ch) return false;
+  if (Object.keys(m).length) rec.steps[ck] = m; else delete rec.steps[ck];
+  ST.save('checks', rec);
+  return true;
+}
+const pipeFind = (freq, ck) => { const r = FREQ_KEYS.includes(freq) ? rtItems(freq).find(x => ckOf(x) === ck) : null, i = r && r.sheet ? M.byId.get(r.id) : null; return i ? {r, i, pv:pipeCtx(i, r)} : null; };
+/** 水管圖的按鈕：這一步做完了（跳到下一步）／還沒做完／每一步都做完了打勾 */
+function pipeClick(b){
+  const ol = b.closest('[data-pipe-rt]'), f = ol && pipeFind(ol.dataset.freq, ol.dataset.ck);
+  if (!f || !f.pv) return;
+  const {r, pv} = f, a = b.dataset.pipe, k = b.dataset.k;
+  if (a === 'undo') { pipeSave(pv.freq, pv.ck, [k], false); return; }
+  if (a === 'check') { S.pipeJump = {ck:pv.ck, k:'end'}; if (pipeSave(pv.freq, pv.ck, [], true, true)) toast(`已完成：${r.title}`); else S.pipeJump = null; return; }
+  if (a !== 'done' || !pv.keys.includes(k)) return;
+  const rest = pv.keys.filter(x => !pv.st[x] && x !== k), at = pv.keys.indexOf(k);
+  const check = !rest.length && b.dataset.last === '1';
+  S.pipeJump = {ck:pv.ck, k:rest.find(x => pv.keys.indexOf(x) > at) || rest[0] || 'end'};
+  if (!pipeSave(pv.freq, pv.ck, [k], true, check)) { S.pipeJump = null; return; }
+  if (check) toast(`已完成：${r.title}`);
+}
+/** 看板上的工具做完了（sel＝那個按鈕）：例行工作這一期寫到這個按鈕的那一步自動記成做完 */
+const PIPE_MAIN = ['[data-an="send"]', '[data-ot="send"]', '[data-ot="png"]'];
+function pipeAuto(sel){
+  if (!S.loaded) return;
+  const msgs = [];
+  for (const f of FREQS) for (const r of rtItems(f.key)) {
+    const i = r.sheet && M.byId.get(r.id), pv = i && pipeCtx(i, r);
+    if (!pv || pv.item) continue;
+    const host = mnHost(i), ks = [];
+    i.parts.forEach((p, n) => {
+      const L = p.steps ? mnStepList(p.steps).steps : [];
+      if (L.length < 2) return;
+      L.forEach((lines, j) => {
+        const acts = lines.flatMap(l => spotActs(l, host)), k = `${n}-${j + 1}`;
+        if (pv.st[k] || !acts.includes(sel) || (!PIPE_MAIN.includes(sel) && acts.some(a => PIPE_MAIN.includes(a)))) return;
+        ks.push(k);
+      });
     });
-  }).join('<br>');
+    if (!ks.length || !pipeSave(f.key, pv.ck, ks, true)) continue;
+    const left = pv.keys.filter(k => !pv.st[k] && !ks.includes(k));
+    msgs.push(`「${r.title}」第 ${ks.map(k => pv.keys.indexOf(k) + 1).join('、')} 步做完了${left.length ? `，下一步：第 ${pv.keys.indexOf(left[0]) + 1} 步` : '，每一步都做完了，記得打勾'}`);
+    if (S.rtMn.has(r.id) && left.length) S.pipeJump = {ck:pv.ck, k:left[0], still:true};
+  }
+  if (msgs.length) toast(msgs.join('；'));
 }
 /** 點程序裡的連結：到那個頁面、打開那一段，按鈕閃一下（按鈕還沒出現就閃那個工具第一步的按鈕） */
 function goSpot(k, btn){
@@ -1283,11 +1392,12 @@ function goSpot(k, btn){
     setTimeout(() => el.classList.remove('flash'), 2400);
   }, 80);
 }
-function mnDetailHTML(i){
-  const multi = i.parts.length > 1;
+/** 工作手冊項目的說明；r＝例行工作的項目（有的話程序的水管圖會記這一期的進度） */
+function mnDetailHTML(i, r){
+  const multi = i.parts.length > 1, pv = r ? pipeCtx(i, r) : null;
   const parts = i.parts.map((p, n) => {
     const f = (label, html) => html ? `<div class="mn-f"><span>${label}</span><div>${html}</div></div>` : '';
-    const body = f('工作說明', p.desc && lineHTML(p.desc)) + f('程序', p.steps && mnStepsHTML(p.steps, i)) + f('參考事項', p.ref && refHTML(p.ref))
+    const body = f('工作說明', p.desc && lineHTML(p.desc)) + f('程序', p.steps && mnStepsHTML(p.steps, i, n, pv)) + f('參考事項', p.ref && refHTML(p.ref))
       + f('檔案', p.file && lineHTML(p.file)) + f('教學', (p.teachFile || p.teachVideo) && refHTML([p.teachFile, p.teachVideo].filter(Boolean).join('\n')));
     return body ? `<div class="mn-part">${multi ? `<b class="mn-pn">${n + 1}</b>` : ''}<div>${body}</div></div>` : '';
   }).join('');
@@ -2330,8 +2440,8 @@ function rtItemHTML(r, st){
   const due = [sched, dlTxt].filter(Boolean).join('・'), note = r.sheet ? '' : r.due;
   return `<li class="rt-item${checked ? ' checked' : ''}" data-rt-id="${esc(r.id)}"><input type="checkbox" id="${cid}" data-rt="check" data-id="${esc(ck)}" data-freq="${r.freq}"${checked ? ' checked' : ''}>
     <label for="${cid}"><span class="rt-t">${esc(r.title)}</span>${due ? `<span class="rt-due${urgent ? ' urgent' : ''}">${esc(due)}</span>` : ''}${note ? `<span class="rt-note">${esc(note)}</span>` : ''}${checked ? `<span class="rt-by">${fmtTime(st.at)}${st.by ? '・' + esc(st.by) : ''}</span>` : ''}</label>
-    ${mi ? `<button class="rt-more" type="button" data-mn-open="${esc(r.id)}" aria-expanded="${open}">${open ? '收起' : '步驟'}</button>` : ''}
-    ${open ? `<div class="rt-detail">${mnDetailHTML(mi)}${(t => t ? `<div class="rt-tool">${t}</div>` : '')(rtTool(r.id))}</div>` : ''}</li>`;
+    ${mi ? `<button class="rt-more" type="button" data-mn-open="${esc(r.id)}" aria-expanded="${open}">${open ? '收起' : (pv => pv && !checked && pv.keys.some(k => pv.st[k]) ? `步驟 ${pv.keys.filter(k => pv.st[k]).length}/${pv.keys.length}` : '步驟')(pipeCtx(mi, r))}</button>` : ''}
+    ${open ? `<div class="rt-detail">${mnDetailHTML(mi, r)}${(t => t ? `<div class="rt-tool">${t}</div>` : '')(rtTool(r.id))}</div>` : ''}</li>`;
 }
 function rtEditRow(r){
   const md2 = r.freq === 'monthly' || r.freq === 'yearly';
@@ -2415,7 +2525,9 @@ async function anFetch(){
     if (!r.ok) throw Object.assign(new Error(r.message || 'Apollo 沒有回應'), {steps:Array.isArray(r.steps) ? r.steps : []});
     AN.res = anRes(r, anRows(r), AN.noForm);
   } catch (e) { AN.err = e.message; AN.steps = e.steps || []; }
-  AN.busy = false; AN.prog = ''; renderRoutine();
+  AN.busy = false; AN.prog = '';
+  if (AN.res && !AN.err) pipeAuto('[data-an="fetch"]');
+  renderRoutine();
 }
 /** 依部門整理；同一個人同一天幾種異常合併 */
 function anGroups(){
@@ -2464,6 +2576,7 @@ async function anSend(){
     AN.sent = !flex.length ? `已發到${nfTargetName(AN.target)}。`
       : j.flex ? `已把表格發到${nfTargetName(AN.target)}。`
       : `已發到${nfTargetName(AN.target)}，但雲端後端還是舊版，這次發的是文字；請更新雲端後端（第 44 版），之後才會發表格。`;
+    pipeAuto('[data-an="send"]');
   } catch (e) { AN.err = e.message; AN.steps = []; }
   AN.busy = false; renderRoutine();
 }
@@ -2555,6 +2668,7 @@ async function otRun(getBytes){
     OT.sel = rec.id; OT.label = '';
     const el = document.getElementById('ot-label'); if (el) el.value = '';
     toast(`已算好，存成 ${md(asOf)} 的週報（${rec.rows.length} 人）`);
+    pipeAuto(got.file ? '[data-ot="file"]' : '[data-ot="fetch"]');
   } catch (e) { OT.err = e.message; OT.steps = e.steps || []; OT.heads = e.heads || null; }
   OT.busy = false; OT.prog = ''; renderRoutine();
 }
@@ -2577,7 +2691,7 @@ function otFromApollo(){
 function otFromFile(f){
   if (!f) return;
   if (!/\.xlsx$/i.test(f.name) || f.size > 8 * 1024 * 1024) { OT.err = '請選 Apollo 下載的 .xlsx 檔（8 MB 以內）。'; OT.steps = []; OT.heads = null; renderRoutine(); return; }
-  otRun(async () => ({buf:new Uint8Array(await f.arrayBuffer()), src:'檔案 ' + f.name.slice(0, 60)}));
+  otRun(async () => ({buf:new Uint8Array(await f.arrayBuffer()), src:'檔案 ' + f.name.slice(0, 60), file:true}));
 }
 function otSave(name, blob){
   if (window.HRSched && HRSched.saveBlob) return HRSched.saveBlob(name, blob);
@@ -2590,7 +2704,7 @@ async function otPng(){
   const rec = otCur(); if (!rec) return;
   try { if (document.fonts && document.fonts.ready) await document.fonts.ready; } catch {}
   const cv = HROt.drawPng(rec, document), name = `每週加班補休時數統計_${rec.id.replace(/-/g, '')}.png`;
-  cv.toBlob(b => { if (b) { otSave(name, b); toast(`已下載 ${name}`); } }, 'image/png');
+  cv.toBlob(b => { if (b) { otSave(name, b); toast(`已下載 ${name}`); pipeAuto('[data-ot="png"]'); } }, 'image/png');
 }
 async function otExcel(){
   const rec = otCur(); if (!rec || !window.HRSched || !HRSched.xlsx) return;
@@ -2614,6 +2728,7 @@ async function otSend(){
     NF.st = j.notify || NF.st;
     OT.sent = j.flex ? `已把表格發到${nfTargetName(OT.target)}。`
       : `已發到${nfTargetName(OT.target)}，但雲端後端還是舊版，這次發的是文字；請更新雲端後端（第 44 版），之後才會發表格。`;
+    pipeAuto('[data-ot="send"]');
   } catch (e) { OT.err = e.message; }
   OT.busy = false; renderRoutine();
 }
@@ -2736,6 +2851,7 @@ async function apRefresh(){
     } else sum.fmNote = `還沒簽完的表單要小幫手 1.7.0 以上才讀得到（現在是 ${p.version}）。`;
     OA.sum = sum; OA.text = apText();
     try { localStorage.setItem(AP_KEY, JSON.stringify(sum)); } catch {}
+    pipeAuto('[data-ap="fetch"]');
   } catch (e) { OA.err = e.message; OA.steps = e.steps || []; }
   OA.busy = false; OA.prog = ''; renderOverview();
 }
@@ -2761,6 +2877,7 @@ async function apSend(){
     const j = await AU.api('notifySend', {to:OA.target, title:'提醒執行長', text:OA.text});
     NF.st = j.notify || NF.st;
     OA.sent = `已發給${nfTargetName(OA.target)}。`;
+    pipeAuto('[data-ap="send"]');
   } catch (e) { OA.err = e.message; }
   OA.busy = false; renderOverview();
 }
@@ -2939,6 +3056,14 @@ function renderRoutine(){
     const f = S.rtFocus; S.rtFocus = '';
     const el = f === 'an' ? root.querySelector('section[aria-labelledby="an-h"]') : f === 'ot' ? root.querySelector('.ot-card') : f === 'nf' ? root.querySelector('.nf-card') : f.startsWith('rt:') ? root.querySelector(`[data-rt-id="${CSS.escape(f.slice(3))}"]`) : null;
     if (el) { el.scrollIntoView({block:'center'}); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2400); }
+  }
+  if (S.pipeJump && S.view === 'routine') {   // 水管圖：做完一步跳到下一步（工具做完自動記的只閃、不捲動）
+    const j = S.pipeJump; S.pipeJump = null;
+    const el = [...root.querySelectorAll('ol[data-pipe-rt]')].filter(o => o.dataset.ck === j.ck).map(o => o.querySelector(`[data-pipe-k="${CSS.escape(j.k)}"]`)).find(Boolean);
+    if (el) {
+      if (!j.still) { el.scrollIntoView({block:'center'}); const b = el.querySelector('.pipe-a .btn'); if (b) b.focus({preventScroll:true}); }
+      el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2400);
+    }
   }
 }
 /* ================= 工作手冊（工作清冊的全部工作，可以搜尋） ================= */
@@ -4765,7 +4890,7 @@ document.addEventListener('click', e => {
   const v = c.dataset.copy;
   Promise.resolve(navigator.clipboard && navigator.clipboard.writeText(v)).then(() => toast('已複製路徑')).catch(() => toast('無法自動複製，請手動選取'));
 });
-$('#routine-view').addEventListener('click', e => { const sp = e.target.closest('[data-spot]'); if (sp) { goSpot(sp.dataset.spot, sp.dataset.spotBtn); return; } const g = e.target.closest('[data-mn-go2]'); if (g) { S.mnFocus = g.dataset.mnGo2; S.mnOpen.add(S.mnFocus); setView('manual'); mnStartEdit(g.dataset.mnGo2); return; } const b = e.target.closest('[data-mn-open]'); if (!b) return; const id = b.dataset.mnOpen; if (S.rtMn.has(id)) S.rtMn.delete(id); else S.rtMn.add(id); renderRoutine(); });
+$('#routine-view').addEventListener('click', e => { const pp = e.target.closest('[data-pipe]'); if (pp) { pipeClick(pp); return; } const sp = e.target.closest('[data-spot]'); if (sp) { goSpot(sp.dataset.spot, sp.dataset.spotBtn); return; } const g = e.target.closest('[data-mn-go2]'); if (g) { S.mnFocus = g.dataset.mnGo2; S.mnOpen.add(S.mnFocus); setView('manual'); mnStartEdit(g.dataset.mnGo2); return; } const b = e.target.closest('[data-mn-open]'); if (!b) return; const id = b.dataset.mnOpen; if (S.rtMn.has(id)) S.rtMn.delete(id); else S.rtMn.add(id); renderRoutine(); });
 $('#d-job').addEventListener('change', e => {
   const id = S.openId, t = e.target;
   if (!id || S.creating || !canEdit() || !S.hires.has(id)) return;
