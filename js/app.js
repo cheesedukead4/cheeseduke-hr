@@ -1226,7 +1226,7 @@ function refHTML(t){
  * 「發給主管群組」兩個工具都有：照同一行前面提到的位置，沒有的話照這一項步驟裡放的工具（RT_HOST）。 */
 const SPOTS = {
   an:{v:'routine', f:'an', first:'[data-an="fetch"]', area:'section[aria-labelledby="an-h"]', res:'.an-res'}, ot:{v:'routine', f:'ot', first:'[data-ot="fetch"]', area:'.ot-card', res:'.ot-wrap'}, nf:{v:'routine', f:'nf', area:'.nf-card'},   // first：要找的按鈕還沒出現時改閃這個；area／res：水管圖框起來的範圍（整個工具／抓回來的結果）
-  ap:{v:'overview', sel:'section[aria-labelledby="ap-h"]'},
+  ap:{v:'overview', sel:'section[aria-labelledby="ap-h"]', first:'[data-ap="fetch"]'},
   screen:{v:'recruit', tab:'x_screen', sel:'section[aria-labelledby="col-x_screen"]'}, interview:{v:'recruit', tab:'interview', sel:'section[aria-labelledby="col-interview"]'},
   chat:{v:'recruit', sel:'#chat-panel'}, slots:{v:'recruit', fn:() => openSlots()},
   sched:{v:'sched', sel:'#sc-depts'}, staff:{v:'sched', sel:'#sc-staff'}, apx:{v:'sched', sel:'#sc-apx'}
@@ -1290,13 +1290,16 @@ function mnStepList(t){
   }
   return {pre:pre.filter(x => x.trim()), steps};
 }
-/** 例行工作這一期的步驟進度：{freq, ck, id, st:{部分-第幾步:{at,by}}, keys:[依序], cur:第一個還沒做完的（全部做完＝'end'）, last:畫「完成」的那一部分, item:這一項的打勾} */
+/** 例行工作這一期的步驟進度：{freq, ck, id, st:{部分-第幾步:{at,by}}, keys:[依序], cur:現在這一步（全部做完＝'end'）, last:畫「完成」的那一部分, item:這一項的打勾}
+ *  現在這一步＝最後做完的那一步後面第一個還沒做的（2026-12-06：先做第 3 步就接第 4 步，不要被拉回第 1 步）；後面都做完了才回到前面還沒做的。 */
 function pipeCtx(i, r){
   const keys = []; let last = -1;
   i.parts.forEach((p, n) => { const s = p.steps ? mnStepList(p.steps).steps : []; if (s.length >= 2) { s.forEach((x, j) => keys.push(`${n}-${j + 1}`)); last = n; } });
   if (!keys.length || !S.checks[r.freq]) return null;
   const ck = ckOf(r), c = S.checks[r.freq], st = obj((c.steps || {})[ck]), item = c.done[ck] && c.done[ck].at ? c.done[ck] : null;
-  return {freq:r.freq, ck, id:r.id, st, keys, cur:keys.find(k => !st[k]) || 'end', last, item};
+  const done = keys.filter(k => st[k]), recent = done.length ? done.reduce((a, k) => (Number(st[k].at) || 0) >= (Number(st[a].at) || 0) ? k : a) : '';
+  const cur = done.length === keys.length ? 'end' : (recent && keys.slice(keys.indexOf(recent) + 1).find(k => !st[k])) || keys.find(k => !st[k]);
+  return {freq:r.freq, ck, id:r.id, st, keys, cur, last, item};
 }
 /** 程序文字 → HTML（換行、「」裡認得的位置和按鈕變成連結；兩步以上畫成水管圖）。n＝第幾部分，pv＝pipeCtx（工作手冊頁沒有） */
 function mnStepsHTML(t, i, n, pv){
@@ -1440,10 +1443,10 @@ function pipeAuto(sel){
       });
     });
     if (!ks.length || !pipeSave(f.key, pv.ck, ks, true)) continue;
-    const left = pv.keys.filter(k => !pv.st[k] && !ks.includes(k));
-    msgs.push(`「${r.title}」第 ${ks.map(k => pv.keys.indexOf(k) + 1).join('、')} 步做完了${left.length ? `，下一步：第 ${pv.keys.indexOf(left[0]) + 1} 步` : '，每一步都做完了，記得打勾'}`);
+    const pv2 = pipeCtx(i, r), next = pv2 ? pv2.cur : 'end', no = pv.keys.indexOf(next) + 1;   // 存檔後 S.checks 已經更新
+    msgs.push(`「${r.title}」第 ${ks.map(k => pv.keys.indexOf(k) + 1).join('、')} 步做完了${next !== 'end' ? `，下一步：第 ${no} 步` : '，每一步都做完了，記得打勾'}`);
     S.pipeOn = {freq:f.key, ck:pv.ck};
-    nx = {i, key:left[0] || 'end', n:left.length ? `到第 ${pv.keys.indexOf(left[0]) + 1} 步 →` : '到「完成」打勾 →'};
+    nx = {i, key:next, n:next !== 'end' ? `到第 ${no} 步 →` : '到「完成」打勾 →'};
   }
   if (!msgs.length) return;
   if (nx && pipeView(nx.i, nx.key) === S.view) { toast(msgs.join('；'), null, 5000); setTimeout(() => pipeGo(false), 0); }   // 下一步在同一頁：等畫完再捲過去
