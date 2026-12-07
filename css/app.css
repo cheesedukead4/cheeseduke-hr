@@ -867,6 +867,11 @@ details.pipe-here1::after,section.pipe-here1::after,div.pipe-here1::after{left:1
 .an-dept h3{margin:10px 0 4px;font-size:14px}
 .an-dept ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:13px}
 .an-send{display:flex;flex-direction:column;gap:8px;border-top:1px dashed var(--line-2);padding-top:10px;margin-top:6px}
+.an-lv{color:var(--ink-2)}
+.an-ok{margin-top:12px;border-top:1px dashed var(--line-2);padding-top:8px;font-size:13px}
+.an-ok summary{cursor:pointer;color:var(--ink-2)}
+.an-ok ul{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:4px}
+.an-ok .chip{white-space:normal}
 /* 移工加班時數（v101） */
 .mw-res{display:flex;flex-direction:column;gap:10px;margin-top:8px}
 .mw-p{border:1px solid var(--line-2);border-radius:10px;padding:10px 12px;background:var(--surface)}

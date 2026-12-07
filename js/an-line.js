@@ -33,8 +33,10 @@
       body: { type: 'box', layout: 'vertical', backgroundColor: C.bg, contents: [T(`這段期間 Apollo 沒有${o.noForm ? '還沒補單的' : ''}出缺勤異常。`, { wrap: true })] } } }];
     const what = x => {
       const t = T(x.kind + (x.detail ? '：' + x.detail : ''), { wrap: true });
-      return (x.forms || []).length ? { type: 'box', layout: 'vertical', flex: 7, contents: [t, T('已申請：' + x.forms.join('、'), { size: 'xs', wrap: true, color: C.green, weight: 'bold' })] }
-        : Object.assign(t, { flex: 7 });
+      const sub = [];
+      if ((x.forms || []).length) sub.push(T('已申請：' + x.forms.join('、'), { size: 'xs', wrap: true, color: C.green, weight: 'bold' }));
+      if ((x.lv || []).length) sub.push(T('當天有請假：' + x.lv.join('、'), { size: 'xs', wrap: true }));   // v104：對照 Apollo 假單
+      return sub.length ? { type: 'box', layout: 'vertical', flex: 7, contents: [t].concat(sub) } : Object.assign(t, { flex: 7 });
     };
     const row = (x, same) => ({ type: 'box', layout: 'horizontal', spacing: 'sm', contents: [T(same ? '〃' : x.name, Object.assign({ flex: 3, wrap: true }, same ? {} : B)), T(day(x.date), { flex: 3 }), what(x)] });
     const head = { type: 'box', layout: 'horizontal', spacing: 'sm', contents: [['姓名', 3], ['日期', 3], ['異常', 7]].map(([h, f]) => T(h, { flex: f, size: 'xxs', color: C.green, weight: 'bold' })) };
@@ -49,6 +51,7 @@
           T(sub, { color: C.gold, margin: 'sm', wrap: true })] },
         body: { type: 'box', layout: 'vertical', backgroundColor: C.bg, spacing: 'sm', contents: (first ? [T('請各部門主管協助確認，需要補單的請提醒同仁補單。', { wrap: true, margin: 'none' })] : []).concat([head, sep()], items) } };
       if (last) b.footer = { type: 'box', layout: 'vertical', backgroundColor: C.bg, spacing: 'sm', contents: [T(o.noForm ? '※ 只列 Apollo 還沒補單的異常。' : '※ 已補單的標「已申請」。', { size: 'xxs', wrap: true })]
+        .concat(o.skipNote ? [T('※ ' + o.skipNote, { size: 'xxs', wrap: true })] : [])
         .concat(more ? [T(more, { size: 'xxs', wrap: true })] : []) };
       return b;
     };
@@ -83,6 +86,68 @@
     if (msgs.length > FLEX_MAX) throw new Error(`異常太多（${n} 筆），一次發不完；請把日期區間縮短（例如分上半月、下半月）再抓一次、分兩次發。`);
     return msgs.map((g, i) => ({ type: 'flex', altText: `出缺勤異常 ${range}` + (msgs.length > 1 ? `（${i + 1}/${msgs.length}）` : ''),
       contents: g.length === 1 ? g[0] : { type: 'carousel', contents: g } }));
+  }
+
+  /* ---------- 異常對照請假（v104，2026-12-07 使用者：遲到、公事加班無對應加班單不需要；打卡異常還要去抓他是否有請假，做核對）---------- */
+  const SKIP = [['遲到', /^遲到/], ['公事加班無對應加班單', /^公事加班無對應加班單/]];   // Apollo 原文：「遲到3分鐘」「公事加班無對應加班單」（2026-12-07 正式環境 11 月看過）
+  /** 拿掉不用處理的異常 → { rows, skip:[[類型, 筆數]] }（沒有的類型不列） */
+  function skip(rows) {
+    const n = SKIP.map(() => 0), out = [];
+    for (const x of rows || []) { const i = SKIP.findIndex(([, re]) => re.test(String((x && x.kind) || ''))); if (i < 0) out.push(x); else n[i]++; }
+    return { rows: out, skip: SKIP.map(([k], i) => [k, n[i]]).filter(([, c]) => c) };
+  }
+  const isDT = s => /^\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}/.test(String(s || ''));
+  const mins = t => { const m = /(\d{1,2}):(\d{2})/.exec(String(t || '')); return m ? +m[1] * 60 + +m[2] : NaN; };
+  const hm = n => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
+  const LV_OFF = new Set([25, 70]);   // 已駁回、已撤銷的假單不算
+  /** 假單在 d 這一天的時間 [開始, 結束]（分鐘；跨天的假，中間的日子整天）；不在這一天回 null */
+  function lvOn(l, d) {
+    const sd = l.start.slice(0, 10), ed = l.end.slice(0, 10);
+    if (!(sd <= d && d <= ed)) return null;
+    const s = sd === d ? mins(l.start.slice(11)) : 0, e = ed === d ? mins(l.end.slice(11)) : 1440;
+    return Number.isFinite(s) && Number.isFinite(e) && e > s ? [s, e] : null;
+  }
+  /** 「特休 9:00～18:00」；跨天寫日期；還沒核准的寫（簽核中） */
+  function lvText(l) {
+    const sd = l.start.slice(0, 10), ed = l.end.slice(0, 10), name = String(l.leave || '請假').split(/\s*\n\s*/).filter(Boolean).join('＋');
+    const a = hm(mins(l.start.slice(11))), b = hm(mins(l.end.slice(11)));
+    return `${name} ${sd === ed ? `${a}～${b}` : `${md(sd)} ${a}～${md(ed)} ${b}`}${Number(l.status) === 50 ? '' : `（${String(l.statusName || '簽核中')}）`}`;
+  }
+  /** 打卡異常少掉的那一段 [開始, 結束]（分鐘）：晚打上班卡 N 分鐘＝上班卡往前 N 分鐘；提早打下班卡 N 分鐘＝下班卡往後 N 分鐘。看不出來回 null */
+  function gapOf(x, p) {
+    if (x.kind !== '打卡異常' || !p) return null;
+    let m = /晚打上班卡\s*(\d+)\s*分/.exec(x.detail || '');
+    if (m) { const t = mins(p.in); return Number.isFinite(t) ? [t - +m[1], t] : null; }
+    m = /提早打下班卡\s*(\d+)\s*分/.exec(x.detail || '');
+    if (m) { const t = mins(p.out); return Number.isFinite(t) ? [t, t + +m[1]] : null; }
+    return null;
+  }
+  /**
+   * rows：異常（app.js anRows() 的格式 { no, name, date, kind, detail, forms }）
+   * leaves：小幫手 t:'leaves' 的假單 [{ no, name, leave, start:'YYYY-MM-DD HH:MM', end, status, statusName }]
+   * punches：小幫手 t:'punches' 的上下班打卡 [{ no, name, date, in:'HH:MM', out }]；沒讀就給 null
+   * 回 { rows, ok }：
+   *   ok＝打卡異常少掉的那一段整段都在「已核准」的假裡（不用處理）；多一個 why（例：13:00 打下班卡，13:00～18:00 是事假）
+   *   rows＝其他的；當天有請假（已核准或簽核中）的多一個 lv:['特休 9:00～18:00', …]，請人資核對
+   */
+  function check(rows, leaves, punches) {
+    const lvs = (leaves || []).filter(l => l && !LV_OFF.has(Number(l.status)) && isDT(l.start) && isDT(l.end));
+    const pk = x => (x.no || x.name) + '|' + x.date, pun = new Map((punches || []).filter(p => p && p.date).map(p => [pk(p), p]));
+    const out = [], ok = [];
+    for (const x of rows || []) {
+      const ls = lvs.filter(l => (x.no ? l.no === x.no : l.name === x.name) && lvOn(l, x.date));
+      if (!ls.length) { out.push(x); continue; }
+      const y = Object.assign({}, x, { lv: ls.map(lvText) });
+      const g = gapOf(x, pun.get(pk(x)));
+      const on = ls.filter(l => Number(l.status) === 50).map(l => lvOn(l, x.date)).sort((a, b) => a[0] - b[0]);
+      const merged = [];   // 已核准的假接起來（例：8:00～12:00 補休＋12:00～17:00 特休），看有沒有整段蓋住
+      for (const [a, b] of on) { const L = merged[merged.length - 1]; if (L && a <= L[1]) L[1] = Math.max(L[1], b); else merged.push([a, b]); }
+      if (g && merged.some(([a, b]) => a <= g[0] && b >= g[1])) {
+        const p = pun.get(pk(x)), at = /晚打/.test(x.detail) ? `${p.in.replace(/^0/, '')} 打上班卡` : `${p.out.replace(/^0/, '')} 打下班卡`;
+        ok.push(Object.assign(y, { why: `${at}，${hm(g[0])}～${hm(g[1])} 在假單裡` }));
+      } else out.push(y);
+    }
+    return { rows: out, ok };
   }
 
   /**
@@ -160,5 +225,5 @@
     return title && label.startsWith(title) ? label.slice(title.length).trim() : label;
   }
 
-  root.HRAn = { flex, ap, due, dueLab };
+  root.HRAn = { flex, ap, due, dueLab, skip, check, gapOf, needPunch: (rows, leaves) => check(rows, leaves, null).rows.some(x => (x.lv || []).length && x.kind === '打卡異常') };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -2594,6 +2594,11 @@ function rtColHTML(f){
 // 發給主管群組＝LINE 表格卡片（2026-12-06 使用者：要跟加班補休時數一樣的表；an-line.js HRAn.flex，notifySend 的 flex，雲端後端第 44 版起）。
 //   前面可以附一句 note；沒有異常也是一張卡片。雲端後端是舊版（回傳沒有 flex:true）時它只會發 text＝anText() 的文字。
 //   下載 Excel 拿掉了（2026-12-06 使用者：所有要給主管的都做成表傳到 LINE，不要下載 Excel）。
+// v104（2026-12-07 使用者：遲到不需要、公事加班無對應加班單不需要；打卡異常還要去抓他是否有請假，去做核對）：
+//   抓回來先拿掉「遲到N分鐘」「公事加班無對應加班單」（HRAn.skip，結果上寫拿掉幾筆）；
+//   剩下的用小幫手 1.9.0 { t:'leaves', status:'' } 讀同一段期間的假單對照（HRAn.check）：當天有請假的標出假別和時間（列表、LINE 都寫），請人資核對；
+//   打卡異常當天有請假的，再用 { t:'punches' } 讀打卡時間：晚打上班卡／提早打下班卡少掉的那一段整段在已核准的假裡 → 收到「請假時間蓋過的」（不用處理、不發 LINE）。
+//   還是只用 Apollo 的資料（假單、打卡也是 Apollo 的），不對照看板班表。
 const AN = {from:'', to:'', noForm:true, busy:false, prog:'', res:null, err:'', steps:[], note:'', target:'', sent:''};
 function apHelper(msg, ms, onProg){
   return new Promise((resolve, reject) => {
@@ -2620,7 +2625,45 @@ const anVer = v => String(v || '0').split('.').map(Number).reduce((a, n, i) => a
 const anRows = r => (Array.isArray(r.rows) ? r.rows : []).filter(x => x && typeof x === 'object').slice(0, 1000).map(x => ({no:String(x.no || '').slice(0, 20), name:String(x.name || '').slice(0, 30), dept:String(x.dept || '（未分部門）').slice(0, 30),
   date:isDate(x.date) ? x.date : '', kind:String(x.kind || '異常').slice(0, 30), detail:String(x.detail || '').slice(0, 80),
   forms:(Array.isArray(x.forms) ? x.forms : []).map(f => String(f).slice(0, 30)).filter(Boolean).slice(0, 5)}));
-const anRes = (r, rows, noForm, from, to) => ({rows, total:Number(r.total) || rows.length, people:Number(r.people) || new Set(rows.map(x => x.no || x.name)).size, truncated:!!r.truncated, noForm, from, to, at:Date.now()});
+function anRes(r, rows, noForm, from, to){
+  const k = window.HRAn && HRAn.skip ? HRAn.skip(rows) : {rows, skip:[]};
+  return anDone({rows:k.rows, skip:k.skip, ok:[], lvChecked:false, lvNote:'', all:Number(r.total) || rows.length, raw:rows.length, truncated:!!r.truncated, noForm, from, to, at:Date.now()});
+}
+/** 拿掉、收起來之後重算：total＝Apollo 的筆數扣掉不列的（小幫手只帶回前 1000 筆時，後面的也算進來）、people＝列出來的人數 */
+function anDone(res){
+  res.total = Math.max(res.rows.length, res.all - (res.raw - res.rows.length));
+  res.people = new Set(res.rows.map(x => x.no || x.name)).size;
+  return res;
+}
+/** 讀異常＋對照請假（v104）。p＝小幫手 ping 的回應（看版本），prog＝進度文字 */
+async function anLoad(from, to, noForm, p, prog){
+  prog('小幫手在 Apollo 讀異常紀錄…');
+  const r = await apHelper({t:'anomaly', from, to, noForm}, 180000, prog).catch(() => { throw new Error('小幫手 3 分鐘沒有回應，請再按一次。'); });
+  if (!r.ok) throw Object.assign(new Error(r.message || 'Apollo 沒有回應'), {steps:Array.isArray(r.steps) ? r.steps : []});
+  const res = anRes(r, anRows(r), noForm, from, to);
+  if (!res.rows.length || !window.HRAn || !HRAn.check) return res;
+  if (anVer(p.version) < anVer('1.9.0')) { res.lvNote = `沒有對照請假：小幫手要 1.9.0 以上才讀得到假單（現在是 ${p.version || '舊版'}）。`; return res; }
+  prog('小幫手在 Apollo 讀假單，對照有沒有請假…');
+  const l = await apHelper({t:'leaves', from, to, status:''}, 180000, prog).catch(() => ({ok:false, message:'小幫手 3 分鐘沒有回應'}));
+  if (!l.ok) { res.lvNote = `沒有對照請假：假單沒讀到（${l.message || 'Apollo 沒有回應'}），要對照的話再按一次。`; return res; }
+  const leaves = (Array.isArray(l.rows) ? l.rows : []).filter(x => x && typeof x === 'object');
+  let punches = null;
+  if (HRAn.needPunch(res.rows, leaves)) {
+    if (dayDiff(from, to) > 61) res.lvNote = '日期超過 62 天，打卡異常沒有對照打卡時間：當天有請假的都標出來，請自己核對。';
+    else {
+      prog('小幫手在 Apollo 讀打卡時間，看請假有沒有蓋過打卡異常…');
+      const pu = await apHelper({t:'punches', from, to}, 180000, prog).catch(() => ({ok:false, message:'小幫手 3 分鐘沒有回應'}));
+      if (pu.ok) punches = (Array.isArray(pu.rows) ? pu.rows : []).filter(x => x && typeof x === 'object');
+      else res.lvNote = `打卡時間沒讀到（${pu.message || 'Apollo 沒有回應'}）：當天有請假的都標出來，請自己核對。`;
+    }
+  }
+  const c = HRAn.check(res.rows, leaves, punches);
+  res.rows = c.rows; res.ok = c.ok; res.lvChecked = true;
+  if (l.truncated) res.lvNote = (res.lvNote ? res.lvNote + ' ' : '') + '假單太多，小幫手只讀了一部分：沒標「當天有請假」的也可能有請假。';
+  return anDone(res);
+}
+/** LINE 表格最下面的說明（v104） */
+const anSkipNote = res => '不含遲到、公事加班無對應加班單' + (res && res.ok && res.ok.length ? `；請假時間蓋過的打卡異常 ${res.ok.length} 筆也沒有列` : '') + '。';
 /** 快速選日期（v99）：0＝本月 1 號到今天、1＝上個月 1 號到月底 */
 function anRange(k){
   const t = today();
@@ -2641,10 +2684,7 @@ async function anFetch(){
     try { p = await apPing(); }
     catch { throw AP_NOEXT(); }
     if (anVer(p.version) < anVer('1.6.0')) throw Object.assign(new Error(`小幫手是 ${p.version || '舊版'}，要 1.6.0 以上才能讀 Apollo 異常紀錄。`), {steps:['到 chrome://extensions 把小幫手換成新版（解壓縮覆蓋資料夾）再按「重新載入」，然後重新整理看板。']});
-    AN.prog = '小幫手在 Apollo 讀異常紀錄…'; renderApollo();
-    const r = await apHelper({t:'anomaly', from, to, noForm:AN.noForm}, 180000).catch(() => { throw new Error('小幫手 3 分鐘沒有回應，請再按一次。'); });
-    if (!r.ok) throw Object.assign(new Error(r.message || 'Apollo 沒有回應'), {steps:Array.isArray(r.steps) ? r.steps : []});
-    AN.res = anRes(r, anRows(r), AN.noForm, from, to);
+    AN.res = await anLoad(from, to, AN.noForm, p, x => { AN.prog = x; renderApollo(); });
   } catch (e) { AN.err = e.message; AN.steps = e.steps || []; }
   AN.busy = false; AN.prog = '';
   if (AN.res && !AN.err) pipeAuto('[data-an="fetch"]');
@@ -2664,18 +2704,18 @@ function anText(){
   const rg = anRg(), head = `【出缺勤異常】${md(rg.from)}～${md(rg.to)}\n請各部門主管協助確認，需要補單的請提醒同仁補單：`;
   let out = head, n = 0, all = AN.res ? AN.res.rows.length : 0;
   for (const [dept, list] of anGroups()) {
-    const block = `\n\n▍${dept}（${list.length} 筆）\n` + list.map(x => `・${x.name} ${md(x.date)} ${x.kind}${x.detail ? `（${x.detail}）` : ''}${x.forms.length ? `［已申請：${x.forms.join('、')}］` : ''}`).join('\n');
+    const block = `\n\n▍${dept}（${list.length} 筆）\n` + list.map(x => `・${x.name} ${md(x.date)} ${x.kind}${x.detail ? `（${x.detail}）` : ''}${x.forms.length ? `［已申請：${x.forms.join('、')}］` : ''}${(x.lv || []).length ? `［當天有請假：${x.lv.join('、')}］` : ''}`).join('\n');
     if ((out + block).length > 4700) { out += `\n\n…還有 ${all - n} 筆，請看 Apollo「打卡紀錄維護 → 異常紀錄」。`; break; }
     out += block; n += list.length;
   }
-  return all ? out : `【出缺勤異常】${md(rg.from)}～${md(rg.to)}\n這段期間 Apollo 沒有${AN.res && AN.res.noForm ? '還沒補單的' : ''}出缺勤異常。`;
+  return (all ? out : `【出缺勤異常】${md(rg.from)}～${md(rg.to)}\n這段期間 Apollo 沒有${AN.res && AN.res.noForm ? '還沒補單的' : ''}出缺勤異常。`) + `\n※ ${anSkipNote(AN.res)}`;
 }
 async function anSend(){
   const res = AN.res;
   if (AN.busy || !AN.target || !res) return;
   const note = AN.note.trim(), groups = anGroups();
   let flex = [];
-  try { flex = window.HRAn ? HRAn.flex(groups, {from:anRg().from, to:anRg().to, noForm:res.noForm, people:res.people, total:res.total}) : []; }
+  try { flex = window.HRAn ? HRAn.flex(groups, {from:anRg().from, to:anRg().to, noForm:res.noForm, people:res.people, total:res.total, skipNote:anSkipNote(res)}) : []; }
   catch (e) { AN.err = e.message; AN.steps = []; AN.sent = ''; renderApollo(); return; }
   AN.busy = true; AN.err = ''; AN.sent = ''; renderApollo();
   try {
@@ -2696,22 +2736,27 @@ function anHTML(){
   const dmK = new Set(((NF.st && NF.st.groups) || []).filter(g => g.type === 'user').map(g => g.k));   // 預設發到群組，不是私訊
   if (!AN.target || !tg.some(([k]) => k === AN.target)) AN.target = (tg.find(([k]) => k !== 'sched' && !dmK.has(k)) || tg.find(([k]) => k !== 'sched') || tg[0] || [''])[0];
   const res = AN.res;
-  const rowHTML = x => `<li><b>${esc(x.name)}</b>${x.no ? `<span class="muted"> ${esc(x.no)}</span>` : ''} ${esc(md(x.date))} ${chip(x.kind, 'warn')}${x.detail ? ` <span class="muted">${esc(x.detail)}</span>` : ''}${x.forms.length ? ` ${chip('已申請：' + x.forms.join('、'), 'ok')}` : ''}</li>`;
-  const list = res ? `<div class="an-res">${res.rows.length ? anGroups().map(([dept, l]) => `<div class="an-dept"><h3>${esc(dept)}<span class="h-count">${l.length}</span></h3><ul>${l.map(rowHTML).join('')}</ul></div>`).join('') : `<p class="nf-ok">這段期間 Apollo 沒有${res.noForm ? '還沒補單的' : ''}出缺勤異常。</p>`}</div>` : '';
+  const rowHTML = x => `<li><b>${esc(x.name)}</b>${x.no ? `<span class="muted"> ${esc(x.no)}</span>` : ''} ${esc(md(x.date))} ${chip(x.kind, 'warn')}${x.detail ? ` <span class="muted">${esc(x.detail)}</span>` : ''}${x.forms.length ? ` ${chip('已申請：' + x.forms.join('、'), 'ok')}` : ''}${(x.lv || []).length ? ` <span class="an-lv">${chip('當天有請假', '')} ${esc(x.lv.join('、'))}，請核對</span>` : ''}</li>`;
+  const okL = res && res.ok.length ? `<details class="an-ok"><summary>請假時間蓋過的打卡異常 ${res.ok.length} 筆（不用處理，不會發到 LINE）</summary><ul>${res.ok.map(x => `<li><b>${esc(x.name)}</b> ${esc(md(x.date))} ${esc(x.kind)} <span class="muted">${esc(x.detail)}</span> ${chip(x.lv.join('、'), 'ok')} <span class="muted">${esc(x.why)}</span></li>`).join('')}</ul></details>` : '';
+  const list = res ? `<div class="an-res">${res.rows.length ? anGroups().map(([dept, l]) => `<div class="an-dept"><h3>${esc(dept)}<span class="h-count">${l.length}</span></h3><ul>${l.map(rowHTML).join('')}</ul></div>`).join('') : `<p class="nf-ok">這段期間 Apollo 沒有${res.noForm ? '還沒補單的' : ''}出缺勤異常${res.skip.length || res.ok.length ? '要處理' : ''}。</p>`}${okL}</div>` : '';
+  const nLv = res ? res.rows.filter(x => (x.lv || []).length).length : 0;
+  const lvT = !res ? '' : (res.skip.length ? `沒有列：${res.skip.map(([k, n]) => `${k} ${n} 筆`).join('、')}（不用處理）。` : '')
+    + (res.lvChecked ? `已對照 Apollo 假單：${nLv ? `${nLv} 筆當天有請假，標在下面，請核對` : '列出來的異常當天都沒有請假'}${res.ok.length ? `；另外 ${res.ok.length} 筆打卡異常的時間都在假單裡，收在最下面` : ''}。` : '')
+    + (res.lvNote ? ' ' + res.lvNote : '');
   const send = res ? `<div class="an-send">
       <div class="f"><label for="an-target">發到哪個群組</label><select id="an-target">${tg.length ? tg.map(([k, n]) => `<option value="${esc(k)}"${AN.target === k ? ' selected' : ''}>${esc(n)}</option>`).join('') : '<option value="">還沒有群組</option>'}</select></div>
       <div class="f"><label for="an-note">先發一句話（可不填）</label><input id="an-note" type="text" maxlength="500" value="${esc(AN.note)}" placeholder="例如：各位主管好，這個月的出缺勤異常如下"></div>
-      <p class="muted">${res.rows.length ? `會發一張表格到 LINE（${res.rows.length} 筆、${res.people} 人，依部門列出姓名、日期、異常，沒有員工編號；多的會分成幾張左右滑）。` : '會發一張表格到 LINE：這段期間沒有異常。'}</p>
+      <p class="muted">${res.rows.length ? `會發一張表格到 LINE（${res.rows.length} 筆、${res.people} 人，依部門列出姓名、日期、異常，當天有請假的寫上假別和時間，沒有員工編號；多的會分成幾張左右滑）。` : '會發一張表格到 LINE：這段期間沒有異常。'}</p>
       <div class="cal-fa"><button class="btn sm primary" type="button" data-an="send"${AN.busy || !tg.length || !AN.target ? ' disabled' : ''}>發給主管群組</button>${AN.sent ? `<span class="nf-ok" role="status">${esc(AN.sent)}</span>` : ''}</div>
       ${tg.some(([k]) => k !== 'sched') ? '' : '<p class="muted">還沒有主管群組：把 LINE 機器人加進主管群組，到「<button class="link" type="button" data-go="routine" data-focus="nf">例行工作 → LINE 定時通知</button>」按「＋ 加群組／私訊」綁定。</p>'}
     </div>` : '';
   return `<section class="ov-card an-card" aria-labelledby="an-h"><header class="ov-h"><h2 id="an-h">出缺勤異常（Apollo）</h2></header>
-    <p class="muted">每月 29 號抓本月、月初抓上個月（1～5 號打開就是上個月）：按「從 Apollo 抓異常」，小幫手會在你已登入的 Apollo 讀異常紀錄（只讀），依部門列出；看過沒問題再發給主管群組。要用裝了 104 小幫手的 Chrome。</p>
+    <p class="muted">每月 29 號抓本月、月初抓上個月（1～5 號打開就是上個月）：按「從 Apollo 抓異常」，小幫手會在你已登入的 Apollo 讀異常紀錄和假單（只讀），依部門列出；遲到、公事加班無對應加班單不列，當天有請假的標出來給你核對。看過沒問題再發給主管群組。要用裝了 104 小幫手的 Chrome。</p>
     <div class="an-bar"><div class="an-q" role="group" aria-label="快速選日期">${['本月', '上個月'].map((t, k) => `<button class="btn sm" type="button" data-an="m${k}" aria-pressed="${qk === k}">${t}</button>`).join('')}</div><div class="f"><label for="an-from">從</label><input id="an-from" type="date" value="${esc(AN.from)}"></div><div class="f"><label for="an-to">到</label><input id="an-to" type="date" value="${esc(AN.to)}"></div>
       <label class="nf-on an-nf"><input type="checkbox" id="an-noform"${AN.noForm ? ' checked' : ''}> 只列還沒補單的（Apollo 沒有申請表單）</label>
       <button class="btn primary" type="button" data-an="fetch"${AN.busy ? ' disabled' : ''}>從 Apollo 抓異常</button>${AN.busy && AN.prog ? `<span class="muted" role="status">${esc(AN.prog)}</span>` : ''}</div>
     ${AN.err ? `<div class="cal-err" role="alert"><p>${esc(AN.err)}</p>${AN.steps.length ? `<ol>${AN.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}</div>` : ''}
-    ${res ? `<p class="muted">${esc(md(anRg().from))}～${esc(md(anRg().to))} ${res.noForm ? '還沒補單的' : ''}異常共 ${res.rows.length} 筆、${res.people} 人${res.truncated || res.total > res.rows.length ? `（Apollo 有 ${res.total} 筆，只列前 ${res.rows.length} 筆）` : ''}。${res.from && (res.from !== AN.from || res.to !== AN.to) ? '上面的日期改了：要看新的區間，再按一次「從 Apollo 抓異常」。' : ''}</p>` : ''}
+    ${res ? `<p class="muted">${esc(md(anRg().from))}～${esc(md(anRg().to))} ${res.noForm ? '還沒補單的' : ''}異常共 ${res.rows.length} 筆、${res.people} 人${res.truncated || res.total > res.rows.length ? `（Apollo 有 ${res.total} 筆，只列前 ${res.rows.length} 筆）` : ''}。${res.from && (res.from !== AN.from || res.to !== AN.to) ? '上面的日期改了：要看新的區間，再按一次「從 Apollo 抓異常」。' : ''}</p>${lvT ? `<p class="muted an-sum">${esc(lvT)}</p>` : ''}` : ''}
     ${list}${send}</section>`;
 }
 /* ---------- 移工加班時數（Apollo 相關工作頁，2026-12-06 v101，使用者選「移工加班時數檢查」）----------
@@ -3071,10 +3116,8 @@ async function apRefresh(){
     let p;
     try { p = await apPing(); } catch { throw AP_NOEXT(); }
     if (anVer(p.version) < anVer('1.6.0')) throw Object.assign(new Error(`小幫手是 ${p.version || '舊版'}，要 1.6.0 以上才能讀 Apollo。`), {steps:['到 chrome://extensions 把小幫手換成新版（解壓縮覆蓋資料夾）再按「重新載入」，然後重新整理看板。']});
-    prog('小幫手在 Apollo 讀本月還沒補單的異常…');
-    const r = await apHelper({t:'anomaly', from, to, noForm:true}, 180000, prog).catch(() => { throw new Error('小幫手 3 分鐘沒有回應，請再按一次。'); });
-    if (!r.ok) throw Object.assign(new Error(r.message || 'Apollo 沒有回應'), {steps:Array.isArray(r.steps) ? r.steps : []});
-    Object.assign(AN, {from, to, noForm:true, res:anRes(r, anRows(r), true, from, to), err:'', steps:[], sent:''});   // 明細也放到同一頁的「出缺勤異常」
+    const res = await anLoad(from, to, true, p, prog);   // v104：一樣拿掉遲到、公事加班無對應加班單，對照請假
+    Object.assign(AN, {from, to, noForm:true, res, err:'', steps:[], sent:''});   // 明細也放到同一頁的「出缺勤異常」
     const sum = {at:Date.now(), from, to, an:{n:AN.res.rows.length, total:AN.res.total, people:AN.res.people, depts:anGroups().map(([d, l]) => [d, l.length])}, fm:null, fmNote:''};
     if (anVer(p.version) >= anVer('1.7.0')) {
       prog('小幫手在 Apollo 讀還沒簽完的表單…');
