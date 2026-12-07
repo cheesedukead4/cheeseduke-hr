@@ -35,7 +35,7 @@
       const t = T(x.kind + (x.detail ? '：' + x.detail : ''), { wrap: true });
       const sub = [];
       if ((x.forms || []).length) sub.push(T('已申請：' + x.forms.join('、'), { size: 'xs', wrap: true, color: C.green, weight: 'bold' }));
-      if ((x.lv || []).length) sub.push(T('當天有請假：' + x.lv.join('、'), { size: 'xs', wrap: true }));   // v104：對照 Apollo 假單
+      if ((x.lv || []).length) sub.push(T('當天有請假：' + x.lv.join('、') + (x.miss ? `（${x.miss}）` : ''), { size: 'xs', wrap: true }));   // v104：對照 Apollo 假單；v105：沒蓋過的寫差哪一段
       return sub.length ? { type: 'box', layout: 'vertical', flex: 7, contents: [t].concat(sub) } : Object.assign(t, { flex: 7 });
     };
     const row = (x, same) => ({ type: 'box', layout: 'horizontal', spacing: 'sm', contents: [T(same ? '〃' : x.name, Object.assign({ flex: 3, wrap: true }, same ? {} : B)), T(day(x.date), { flex: 3 }), what(x)] });
@@ -113,7 +113,8 @@
     const a = hm(mins(l.start.slice(11))), b = hm(mins(l.end.slice(11)));
     return `${name} ${sd === ed ? `${a}～${b}` : `${md(sd)} ${a}～${md(ed)} ${b}`}${Number(l.status) === 50 ? '' : `（${String(l.statusName || '簽核中')}）`}`;
   }
-  /** 打卡異常少掉的那一段 [開始, 結束]（分鐘）：晚打上班卡 N 分鐘＝上班卡往前 N 分鐘；提早打下班卡 N 分鐘＝下班卡往後 N 分鐘。看不出來回 null */
+  /** 打卡異常少掉的那一段 [開始, 結束]（分鐘）：晚打上班卡 N 分鐘＝上班卡往前 N 分鐘；提早打下班卡 N 分鐘＝下班卡往後 N 分鐘。看不出來回 null
+   *  （小幫手 1.12.0 以前沒有班表時間時用；有班表時間用 judge()） */
   function gapOf(x, p) {
     if (x.kind !== '打卡異常' || !p) return null;
     let m = /晚打上班卡\s*(\d+)\s*分/.exec(x.detail || '');
@@ -122,13 +123,63 @@
     if (m) { const t = mins(p.out); return Number.isFinite(t) ? [t, t + +m[1]] : null; }
     return null;
   }
+  /** 區間接起來（排序、重疊或相接的合併） */
+  function merge(list) {
+    const out = [];
+    for (const [a, b] of list.slice().sort((p, q) => p[0] - q[0])) { const L = out[out.length - 1]; if (L && a <= L[1]) L[1] = Math.max(L[1], b); else out.push([a, b]); }
+    return out;
+  }
+  /** [a, b] 裡第一段沒被 I 蓋到的 [開始, 結束]；整段都蓋到回 null */
+  function hole(I, a, b) {
+    let t = a;
+    for (const [s, e] of I) { if (e <= t) continue; if (s > t) return [t, Math.min(s, b)]; t = Math.max(t, e); if (t >= b) return null; }
+    return t < b ? [t, b] : null;
+  }
+  /** 小幫手 1.12.0 的 work（{ on:'YYYY-MM-DD HH:MM', off, rest:[[s, e]] }）→ 這一天的分鐘（隔天的加 1440） */
+  function workMin(w, d) {
+    if (!w || !isDT(w.on) || !isDT(w.off)) return null;
+    const m = t => (t.slice(0, 10) === d ? 0 : t.slice(0, 10) > d ? 1440 : -1440) + mins(t.slice(11));
+    const on = m(w.on), off = m(w.off);
+    if (!(off > on)) return null;
+    return { on, off, rest: (Array.isArray(w.rest) ? w.rest : []).filter(r => Array.isArray(r) && isDT(r[0]) && isDT(r[1])).map(([a, b]) => [m(a), m(b)]).filter(([a, b]) => b > a) };
+  }
+  const span = ([a, b]) => `${hm(a)}～${hm(b)}`;
   /**
-   * rows：異常（app.js anRows() 的格式 { no, name, date, kind, detail, forms }）
+   * 有班表時間時判斷請假有沒有蓋過（L＝已核准的假，接起來）：回 { why }＝蓋過、不用處理；{ miss }＝沒蓋過，寫差哪一段；null＝看不出來（請人資核對）
+   *   打卡異常：晚打上班卡 N 分＝[上班, 上班＋N]、提早打下班卡 N 分＝[下班−N, 下班]，假＋休息時間整段蓋住
+   *   休息開始／結束未打卡：休息之後到下班整段請假、休息之前從上班整段請假、或休息時間本身在假裡 → 不用打休息卡
+   *   其他（上班／下班未打卡、曠職…）：上班到下班（扣休息）整天請假
+   */
+  function judge(x, w, L) {
+    const LR = merge(L.concat(w.rest));
+    if (x.kind === '打卡異常') {
+      let g = null, m = /晚打上班卡\s*(\d+)\s*分/.exec(x.detail || '');
+      if (m) g = [w.on, w.on + +m[1]];
+      else if ((m = /提早打下班卡\s*(\d+)\s*分/.exec(x.detail || ''))) g = [w.off - +m[1], w.off];
+      if (!g) return null;
+      const h = hole(LR, g[0], g[1]);
+      return h ? { miss: `${span(h)} 沒有請假` } : { why: `班表 ${span([w.on, w.off])}，${span(g)} 在假單裡` };
+    }
+    if (/^休息(開始|結束)未打卡$/.test(x.kind)) {
+      if (!w.rest.length) return null;
+      for (const r of w.rest) {
+        if (!hole(L, r[0], r[1])) return { why: `休息 ${span(r)} 在假單裡` };
+        if (r[1] < w.off && !hole(LR, r[1], w.off)) return { why: `休息 ${span(r)} 之後到下班都請假，不用打休息卡` };
+        if (w.on < r[0] && !hole(LR, w.on, r[0])) return { why: `上班到休息 ${span(r)} 之前都請假，不用打休息卡` };
+      }
+      return { miss: `休息 ${span(w.rest[0])} 前後都要上班` };
+    }
+    const h = hole(LR, w.on, w.off);
+    return h ? { miss: `不是整天請假（${span(h)} 沒有請假）` } : { why: `班表 ${span([w.on, w.off])} 整天請假` };
+  }
+  /**
+   * rows：異常（app.js anRows() 的格式 { no, name, date, kind, detail, forms, work? }；work＝小幫手 1.12.0 帶的當天班表時間）
    * leaves：小幫手 t:'leaves' 的假單 [{ no, name, leave, start:'YYYY-MM-DD HH:MM', end, status, statusName }]
-   * punches：小幫手 t:'punches' 的上下班打卡 [{ no, name, date, in:'HH:MM', out }]；沒讀就給 null
+   * punches：小幫手 t:'punches' 的上下班打卡 [{ no, name, date, in:'HH:MM', out }]；沒讀就給 null（只有沒有班表時間的打卡異常會用到）
    * 回 { rows, ok }：
-   *   ok＝打卡異常少掉的那一段整段都在「已核准」的假裡（不用處理）；多一個 why（例：13:00 打下班卡，13:00～18:00 是事假）
-   *   rows＝其他的；當天有請假（已核准或簽核中）的多一個 lv:['特休 9:00～18:00', …]，請人資核對
+   *   ok＝請假蓋過、不用處理；多一個 why（例：休息 12:00～12:30 之後到下班都請假，不用打休息卡）
+   *   rows＝其他的；當天有請假（已核准或簽核中）的多 lv:['特休 9:00～18:00', …]，
+   *     算得出來沒蓋過的再多 miss（例：9:00～9:20 沒有請假）；沒有 miss＝看不出來，請人資核對
    */
   function check(rows, leaves, punches) {
     const lvs = (leaves || []).filter(l => l && !LV_OFF.has(Number(l.status)) && isDT(l.start) && isDT(l.end));
@@ -138,14 +189,16 @@
       const ls = lvs.filter(l => (x.no ? l.no === x.no : l.name === x.name) && lvOn(l, x.date));
       if (!ls.length) { out.push(x); continue; }
       const y = Object.assign({}, x, { lv: ls.map(lvText) });
-      const g = gapOf(x, pun.get(pk(x)));
-      const on = ls.filter(l => Number(l.status) === 50).map(l => lvOn(l, x.date)).sort((a, b) => a[0] - b[0]);
-      const merged = [];   // 已核准的假接起來（例：8:00～12:00 補休＋12:00～17:00 特休），看有沒有整段蓋住
-      for (const [a, b] of on) { const L = merged[merged.length - 1]; if (L && a <= L[1]) L[1] = Math.max(L[1], b); else merged.push([a, b]); }
-      if (g && merged.some(([a, b]) => a <= g[0] && b >= g[1])) {
-        const p = pun.get(pk(x)), at = /晚打/.test(x.detail) ? `${p.in.replace(/^0/, '')} 打上班卡` : `${p.out.replace(/^0/, '')} 打下班卡`;
-        ok.push(Object.assign(y, { why: `${at}，${hm(g[0])}～${hm(g[1])} 在假單裡` }));
-      } else out.push(y);
+      const L = merge(ls.filter(l => Number(l.status) === 50).map(l => lvOn(l, x.date)));
+      const w = workMin(x.work, x.date);
+      let r = null;
+      if (w && L.length) r = judge(x, w, L);
+      else if (!w && L.length) {   // 沒有班表時間（小幫手 1.12.0 以前、讀不到）：打卡異常用打卡時間算
+        const g = gapOf(x, pun.get(pk(x)));
+        if (g && !hole(L, g[0], g[1])) { const p = pun.get(pk(x)); r = { why: `${/晚打/.test(x.detail) ? `${p.in.replace(/^0/, '')} 打上班卡` : `${p.out.replace(/^0/, '')} 打下班卡`}，${span(g)} 在假單裡` }; }
+      }
+      if (r && r.why) ok.push(Object.assign(y, { why: r.why }));
+      else out.push(r && r.miss ? Object.assign(y, { miss: r.miss }) : y);
     }
     return { rows: out, ok };
   }
@@ -225,5 +278,5 @@
     return title && label.startsWith(title) ? label.slice(title.length).trim() : label;
   }
 
-  root.HRAn = { flex, ap, due, dueLab, skip, check, gapOf, needPunch: (rows, leaves) => check(rows, leaves, null).rows.some(x => (x.lv || []).length && x.kind === '打卡異常') };
+  root.HRAn = { flex, ap, due, dueLab, skip, check, gapOf, needPunch: (rows, leaves) => check(rows, leaves, null).rows.some(x => (x.lv || []).length && x.kind === '打卡異常' && !x.work && !x.miss) };
 })(typeof window !== 'undefined' ? window : globalThis);
