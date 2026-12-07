@@ -1228,7 +1228,7 @@ function refHTML(t){
  * 「發給主管群組」兩個工具都有：照同一行前面提到的位置，沒有的話照這一項跟哪個工具有關（RT_HOST）。 */
 const SPOTS = {
   an:{v:'apollo', f:'an', first:'[data-an="fetch"]', area:'section[aria-labelledby="an-h"]', res:'.an-res'}, ot:{v:'apollo', f:'ot', first:'[data-ot="fetch"]', area:'.ot-card', res:'.ot-wrap'}, nf:{v:'routine', f:'nf', area:'.nf-card'},   // first：要找的按鈕還沒出現時改閃這個；area／res：水管圖框起來的範圍（整個工具／抓回來的結果）
-  ap:{v:'apollo', f:'ap', sel:'section[aria-labelledby="ap-h"]', first:'[data-ap="fetch"]'}, apw:{v:'apollo', sel:'.apw-nav'},
+  ap:{v:'apollo', f:'ap', sel:'section[aria-labelledby="ap-h"]', first:'[data-ap="fetch"]'}, apw:{v:'apollo', sel:'.apw-tabs'},
   mw:{v:'apollo', f:'mw', first:'[data-mw="fetch"]', area:'section[aria-labelledby="mw-h"]', res:'.mw-res'},
   screen:{v:'recruit', tab:'x_screen', sel:'section[aria-labelledby="col-x_screen"]'}, interview:{v:'recruit', tab:'interview', sel:'section[aria-labelledby="col-interview"]'},
   chat:{v:'recruit', sel:'#chat-panel'}, slots:{v:'recruit', fn:() => openSlots()},
@@ -1419,8 +1419,9 @@ function pipeGo(focus){
   if (S.view !== v) setView(v); else if (v === 'routine') renderRoutine(); else render();
   if (s && s.fn) s.fn();
   setTimeout(() => {
-    const els = pipeMark(), el = els.length ? els[0].el : null;
+    let els = pipeMark(), el = els.length ? els[0].el : null;
     if (!el) return;
+    if (apwReveal(el)) { els = pipeMark(); el = els.length ? els[0].el : el; }
     const d = el.closest('details') || (el.matches('details') ? el : null);
     if (d) d.open = true;
     el.scrollIntoView({block:'center'});
@@ -1486,6 +1487,7 @@ function goSpot(k, btn){
     const root = document.getElementById(s.v + '-view'), q = x => x ? (root && root.querySelector(x)) || document.querySelector(x) : null;
     const el = q(sel) || (btn ? q(s.first) : null);   // 例如還沒「從 Apollo 抓異常」就沒有「發給主管群組」：閃第一步的按鈕
     if (!el) return;
+    apwReveal(el);
     const d = el.closest('details');
     if (d) d.open = true;
     el.scrollIntoView({block:'center'});
@@ -3135,7 +3137,7 @@ function apHTML(){
       ${s.fm && s.fm.byApprover.length ? `<div class="ap-row"><span class="muted">在誰那裡</span><span class="chips">${chips(s.fm.byApprover)}</span></div>` : ''}
       ${s.fm && s.fm.oldest ? `<p class="muted">最早一張還沒簽完的是 ${esc(md(s.fm.oldest))} 送出的${s.fm.truncated ? '（表單太多，小幫手只讀了一部分）' : ''}。</p>` : ''}
       ${s.fmNote ? `<p class="muted">${esc(s.fmNote)}</p>` : ''}
-      ${AN.res && s.an.n ? '<button class="ov-more" type="button" data-go="apollo" data-focus="an">看異常明細、發給主管群組 ↓</button>' : ''}`;
+      ${AN.res && s.an.n ? '<button class="ov-more" type="button" data-go="apollo" data-focus="an">看異常明細、發給主管群組 →</button>' : ''}`;
   const send = s ? `<div class="an-send">
       <div class="f"><label for="ap-target">發給</label><select id="ap-target">${dm.length ? '' : '<option value="">— 請選 —</option>'}${tg.map(([k, n]) => `<option value="${esc(k)}"${OA.target === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
       <div class="f"><label for="ap-note">先發一句話（可不填）</label><input id="ap-note" type="text" maxlength="500" value="${esc(OA.note)}" placeholder="例如：執行長好，這週還沒簽完的表單如下"></div>
@@ -3495,7 +3497,30 @@ function apwMoreHTML(){
  * 例行工作的步驟（水管圖）還是在例行工作頁：程序裡的「Apollo 相關工作 → …」、水管圖的框會帶到這一頁，工具做完照舊自動記（pipeAuto）。
  * 正在做例行工作的某一項（S.pipeOn）時，這一頁在現在這一步的工具上面放一條「正在做：…第幾步」（apwStep），
  *   可以直接按「這一步做完了」（data-pipe，跟水管圖同一個 pipeClick），不用回例行工作。 */
-const APW_TOOLS = [['ap', 'Apollo 出勤・簽核', 'section[aria-labelledby="ap-h"]'], ['ot', '加班補休時數', '.ot-card'], ['an', '出缺勤異常', 'section[aria-labelledby="an-h"]'], ['mw', '移工加班時數', 'section[aria-labelledby="mw-h"]'], ['more', '其他 Apollo 功能', 'section[aria-labelledby="apw-more-h"]']];
+/* 頁籤（2026-12-07 v103，使用者：「頁籤在左邊、有點選才開啟那個項目，不然有點亂」）：
+ *   [key, 頁籤名字, 那一項的卡片, 頁籤下面的小字（什麼時候用）]。每一項都畫好（讀到一半、背景讀完的結果照舊更新），沒選的用 hidden 藏起來；
+ *   選哪一項記在這個瀏覽器（localStorage cd_apw_tab），下次打開還是那一項。從程序、例行工作、水管圖帶過來會自己換到那一項（apwFocus、apwReveal）。 */
+const APW_TOOLS = [['chk', '小幫手和 Apollo', 'section[aria-labelledby="apw-chk-h"]', '檢查、一次讀完'], ['ap', 'Apollo 出勤・簽核', 'section[aria-labelledby="ap-h"]', '每週二、每月 1 號'],
+  ['ot', '加班補休時數', '.ot-card', '每週二'], ['an', '出缺勤異常', 'section[aria-labelledby="an-h"]', '每月 29 號'], ['mw', '移工加班時數', 'section[aria-labelledby="mw-h"]', '每月做薪資前'],
+  ['more', '其他 Apollo 功能', 'section[aria-labelledby="apw-more-h"]', '班表、新人入職']];
+const APW_TAB_KEY = 'cd_apw_tab';
+const apwTabOk = k => APW_TOOLS.some(t => t[0] === k);
+/** 換頁籤：只換顯示哪一項（不整頁重畫：打到一半的字、讀到一半的進度都還在） */
+function apwSetTab(k, focus){
+  if (!apwTabOk(k)) return false;
+  APW.tab = k;
+  try { localStorage.setItem(APW_TAB_KEY, k); } catch {}
+  const root = $('#apollo-view');
+  root.querySelectorAll('[data-apw-tab]').forEach(b => { const on = b.dataset.apwTab === k; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; b.classList.toggle('on', on); });
+  root.querySelectorAll('[data-apw-panel]').forEach(p => { p.hidden = p.dataset.apwPanel !== k; });
+  if (focus) { const b = root.querySelector(`[data-apw-tab="${k}"]`); if (b) b.focus(); }
+  return true;
+}
+/** 要帶過去的地方在還沒打開的頁籤：先換到那一項（回傳有沒有換） */
+function apwReveal(el){
+  const p = el && el.closest ? el.closest('[data-apw-panel]') : null;
+  return !!(p && p.hidden && apwSetTab(p.dataset.apwPanel));
+}
 /** 正在做的那一項：{k:放在哪個工具上面（''＝頁面最上面）, html}；那一項沒有步驟在這一頁就不放 */
 function apwStep(){
   const f = S.pipeOn && S.loaded ? pipeFind(S.pipeOn.freq, S.pipeOn.ck) : null;
@@ -3516,10 +3541,11 @@ function apwStep(){
     ${text ? `<p class="apw-st-t">${esc(text)}</p>` : ''}
     <div class="cal-fa">${act}<button class="btn sm ghost" type="button" data-apw="routine" data-id="${esc(r.id)}">回例行工作看全部步驟</button></div></div>`};
 }
-/** 捲到某個工具（ap／ot／an）、閃一下 */
+/** 打開某一項（ap／ot／an／mw…）的頁籤、捲過去、閃一下 */
 function apwFocus(k){
   const t = APW_TOOLS.find(x => x[0] === k), el = t && $('#apollo-view').querySelector(t[2]);
   if (!el) return;
+  apwSetTab(k);
   el.scrollIntoView({block:'start'});
   el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
   setTimeout(() => el.classList.remove('flash'), 2400);
@@ -3534,10 +3560,16 @@ function renderApollo(){
   if (!canRoutine()) { root.innerHTML = `<p class="rt-empty">${S.loaded ? '要有「例行工作設定」權限才能用 Apollo 相關工作，請向管理員申請。' : '讀取中…'}</p>`; return; }
   RT_HOST = rtToolHost();
   const st = apwStep(), bar = k => st && st.k === k ? st.html : '';
-  root.innerHTML = `<div class="rt-intro">${hint('apw', '要讀 Apollo 的工作都在這裡。要用裝了 104 小幫手的 Chrome，同一個 Chrome 先登入 Apollo。',
-      'Apollo 出勤・簽核（每週二、每月 1 號提醒執行長簽核）、加班補休時數（每週二發給主管）、出缺勤異常（每月 29 號發給主管）、移工加班時數（每月做薪資前看有沒有超過 46 小時、餐費）。這裡只讀 Apollo，不會改 Apollo 的資料；發 LINE 都要自己按。最上面會先檢查小幫手和 Apollo 登入，「一次從 Apollo 讀完」一次讀補休時數、還沒簽完的表單和本月異常。例行工作的步驟還是在「例行工作」頁按「步驟」看；正在做的那一步會在這一頁的工具上面標出來，看完可以直接在這裡按「這一步做完了」。最下面是班表、新人入職這些也會用到 Apollo 的功能，點了到原本的頁面。')}</div>
-    <nav class="apw-nav" aria-label="跳到">${APW_TOOLS.map(([k, t]) => `<button class="btn sm ghost" type="button" data-apw-go="${k}">${t}</button>`).join('')}</nav>
-    <div class="apw">${apwChkHTML()}${bar('')}${bar('ap')}${apHTML()}${bar('ot')}${otHTML()}${bar('an')}${anHTML()}${bar('mw')}${mwHTML()}${apwMoreHTML()}</div>`;
+  if (!apwTabOk(APW.tab)) { let t = ''; try { t = localStorage.getItem(APW_TAB_KEY) || ''; } catch {} APW.tab = apwTabOk(t) ? t : 'chk'; }
+  if (APW.enter && S.loaded) { APW.enter = false; if (st && apwTabOk(st.k)) APW.tab = st.k; }   // 正在做例行工作、這一步在這一頁：一進來就打開那一項（不記成下次打開的）
+  const tab = APW.tab, body = {chk:apwChkHTML(), ap:apHTML(), ot:otHTML(), an:anHTML(), mw:mwHTML(), more:apwMoreHTML()};
+  root.innerHTML = `<div class="rt-intro">${hint('apw', '要讀 Apollo 的工作都在這裡：先選要做的工作，點了才打開那一項。要用裝了 104 小幫手的 Chrome，同一個 Chrome 先登入 Apollo。',
+      '「小幫手和 Apollo」檢查小幫手和 Apollo 登入，「一次從 Apollo 讀完」一次讀補休時數、還沒簽完的表單和本月異常。Apollo 出勤・簽核（每週二、每月 1 號提醒執行長簽核）、加班補休時數（每週二發給主管）、出缺勤異常（每月 29 號發給主管）、移工加班時數（每月做薪資前看有沒有超過 46 小時、餐費）。這裡只讀 Apollo，不會改 Apollo 的資料；發 LINE 都要自己按。例行工作的步驟還是在「例行工作」頁按「步驟」看；正在做的那一步，那一項的頁籤會標「正在做」，打開後可以直接按「這一步做完了」。從工作手冊的程序、例行工作點過來，會自己打開那一項。「其他 Apollo 功能」是班表、新人入職這些也會用到 Apollo 的功能，點了到原本的頁面。選哪一項會記在這個瀏覽器，下次打開還是那一項。')}</div>
+    ${bar('')}
+    <div class="apw-wrap">
+      <div class="apw-tabs" role="tablist" aria-orientation="vertical" aria-label="Apollo 相關工作">${APW_TOOLS.map(([k, t, , sub]) => `<button type="button" role="tab" class="apw-tab${k === tab ? ' on' : ''}" id="apw-t-${k}" aria-controls="apw-p-${k}" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}" data-apw-tab="${k}"><span class="apw-tt">${t}</span><span class="apw-ts">${sub}</span>${st && st.k === k ? '<span class="apw-now">正在做</span>' : ''}</button>`).join('')}</div>
+      <div class="apw">${APW_TOOLS.map(([k]) => `<div class="apw-p" role="tabpanel" id="apw-p-${k}" aria-labelledby="apw-t-${k}" data-apw-panel="${k}"${k === tab ? '' : ' hidden'}>${bar(k)}${body[k]}</div>`).join('')}</div>
+    </div>`;
   for (const [id, v] of Object.entries(vals)) { const el = document.getElementById(id); if (el && root.contains(el)) el.value = v; }
   if (aid) {
     const el = document.getElementById(aid);
@@ -4896,7 +4928,9 @@ function render(){
 }
 function viewFromHash(){ const h = location.hash.slice(1); return VIEWS.includes(h) && (h !== 'users' || isAdmin()) ? h : 'overview'; }
 function setView(v){
+  const was = S.view;
   S.view = VIEWS.includes(v) && (v !== 'users' || isAdmin()) ? v : 'overview';
+  if (S.view === 'apollo' && was !== 'apollo') APW.enter = true;   // v103：剛換到 Apollo 相關工作（正在做的那一步在這一頁就打開那一項）
   if (S.view !== 'recruit' && S.batch) { S.batch = false; S.sel.clear(); S.batchConfirm = false; }
   if (location.hash.slice(1) !== S.view) { try { history.replaceState(null, '', '#' + S.view); } catch {} }
   window.scrollTo(0, 0);   // 先捲到最上面再畫：要跳到某一項（工作手冊、例行工作）時才不會被捲回去
@@ -4969,6 +5003,14 @@ $('#overview-view').addEventListener('click', e => {
 });
 /* Apollo 相關工作頁（2026-12-06）：三個工具的按鈕、輸入；「正在做」那一條的按鈕跟水管圖一樣（pipeClick） */
 const av = $('#apollo-view');
+av.addEventListener('keydown', e => {   // 頁籤：上下（左右）鍵換一項、Home／End 第一項／最後一項
+  const b = e.target.closest && e.target.closest('[data-apw-tab]');
+  if (!b) return;
+  const ks = APW_TOOLS.map(t => t[0]), i = ks.indexOf(b.dataset.apwTab), n = {ArrowDown:i + 1, ArrowRight:i + 1, ArrowUp:i - 1, ArrowLeft:i - 1, Home:0, End:ks.length - 1}[e.key];
+  if (n === undefined) return;
+  e.preventDefault();
+  apwSetTab(ks[(n + ks.length) % ks.length], true);
+});
 av.addEventListener('click', e => {
   const pp = e.target.closest('[data-pipe]');
   if (pp) { pipeClick(pp); return; }
@@ -4983,8 +5025,8 @@ av.addEventListener('click', e => {
   }
   const sp = e.target.closest('[data-spot]');   // 其他 Apollo 功能：到班表、員工名單、假單打卡對照
   if (sp) { if (sp.dataset.schedM && window.HRSched) HRSched.open(sp.dataset.schedM); goSpot(sp.dataset.spot, sp.dataset.spotBtn); return; }
-  const j = e.target.closest('[data-apw-go]');
-  if (j) { apwFocus(j.dataset.apwGo); return; }
+  const tb = e.target.closest('[data-apw-tab]');
+  if (tb) { apwSetTab(tb.dataset.apwTab); return; }
   const ap = e.target.closest('[data-ap]');
   if (ap) { if (!ap.disabled) { if (ap.dataset.ap === 'fetch') apRefresh(); else if (ap.dataset.ap === 'send') apSend(); } return; }
   const ot = e.target.closest('[data-ot]');

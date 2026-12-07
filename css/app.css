@@ -819,9 +819,20 @@ details.pipe-here1::after,section.pipe-here1::after,div.pipe-here1::after{left:1
 @media (max-width:640px){ .nf-form{grid-template-columns:minmax(0,1fr)} }
 
 /* Apollo 相關工作頁（2026-12-06）：三個工具上下排；正在做的例行工作那一步放在那個工具上面（金色線框，字用綠／墨黑） */
-.apw{display:flex;flex-direction:column;gap:14px;margin-top:12px}
+.apw-wrap{display:grid;grid-template-columns:200px minmax(0,1fr);gap:16px;align-items:start;margin-top:12px}
+.apw-tabs{display:flex;flex-direction:column;gap:4px;position:sticky;top:64px}
+.apw-tab{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;min-height:44px;text-align:left;padding:8px 12px;border:1px solid transparent;border-radius:10px;background:transparent;color:var(--cd-text);font:inherit;font-size:14.5px;font-weight:700;line-height:1.35;cursor:pointer}
+.apw-tab:hover{background:var(--surface);border-color:var(--line-2)}
+.apw-tab.on{background:var(--cd-green);border-color:var(--cd-green);color:var(--cd-bg)}
+.apw-tab:focus-visible{outline:3px solid var(--cd-green);outline-offset:2px}
+.apw-ts{font-size:12px;font-weight:400;color:var(--ink-2)}
+.apw-tab.on .apw-ts{color:var(--cd-gold-light)}
+.apw-now{margin-top:2px;font-size:11.5px;font-weight:700;line-height:18px;padding:0 8px;border-radius:999px;border:1px solid var(--cd-gold-deep);color:var(--cd-green)}
+.apw-tab.on .apw-now{border-color:var(--cd-gold);color:var(--cd-gold-light)}
+.apw{display:flex;flex-direction:column;min-width:0}
+.apw-p{display:flex;flex-direction:column;gap:14px}
 .apw .ov-card{margin:0}
-.apw-nav{display:flex;flex-wrap:wrap;gap:6px 8px;margin-top:10px}
+@media (max-width:760px){ .apw-wrap{grid-template-columns:minmax(0,1fr);gap:12px} .apw-tabs{position:static;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px} .apw-tab{border-color:var(--line-2);background:var(--surface);padding:7px 10px} .apw-tab.on{background:var(--cd-green)} .apw-ts{display:none} }
 .apw-row{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;font-size:13.5px}
 .apw-row .chip{flex:0 0 auto}
 .apw-all{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;border-top:1px dashed var(--line-2);padding-top:10px;font-size:13.5px}
