@@ -668,7 +668,7 @@ async function apHireCheck(id, all, replace, ids0){
   AP.msg = ''; refreshDrawer();
   try {
     let p;
-    try { p = await apHelper({t:'ping'}, 2500, () => {}); } catch { throw AP_NOEXT(); }
+    try { p = await apPing(() => {}); } catch { throw AP_NOEXT(); }
     if (anVer(p.version) < anVer(AP_HIRE_VER)) throw Object.assign(new Error(`小幫手是 ${p.version || '舊版'}，要 ${AP_HIRE_VER} 以上才能把新人送到 Apollo。`), {steps:['到 chrome://extensions 把小幫手換成新版（解壓縮覆蓋資料夾）再按「重新載入」，然後重新整理看板。', '還沒換之前，可以按「匯出 Apollo 入職檔」到 Apollo 手動匯入。']});
     if (!AP.hire.file) {
       await apPresave(hid);
@@ -2607,6 +2607,12 @@ function apHelper(msg, ms, onProg){
     window.postMessage(Object.assign({cdApollo:1}, msg, {id}), location.origin);
   });
 }
+/** 問小幫手在不在（v102）：第一次沒回應就再問一次。看板直接打開在 Apollo 相關工作時，小幫手的橋接程式（document_idle 才載入）還沒準備好、
+ *  或 Chrome 讓小幫手睡著了，第一次的 ping 常常收不到，之前就會顯示「找不到小幫手」，要按「重新檢查」才正常。 */
+async function apPing(onProg){
+  try { return await apHelper({t:'ping'}, 2500, onProg); }
+  catch { await new Promise(r => setTimeout(r, 1200)); return apHelper({t:'ping'}, 4000, onProg); }
+}
 const anVer = v => String(v || '0').split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [1e6, 1e3, 1][i], 0);
 /** 小幫手回來的異常整理成固定格式（最多 1000 筆） */
 const anRows = r => (Array.isArray(r.rows) ? r.rows : []).filter(x => x && typeof x === 'object').slice(0, 1000).map(x => ({no:String(x.no || '').slice(0, 20), name:String(x.name || '').slice(0, 30), dept:String(x.dept || '（未分部門）').slice(0, 30),
@@ -2630,7 +2636,7 @@ async function anFetch(){
   const from = AN.from, to = AN.to;
   try {
     let p;
-    try { p = await apHelper({t:'ping'}, 2500); }
+    try { p = await apPing(); }
     catch { throw AP_NOEXT(); }
     if (anVer(p.version) < anVer('1.6.0')) throw Object.assign(new Error(`小幫手是 ${p.version || '舊版'}，要 1.6.0 以上才能讀 Apollo 異常紀錄。`), {steps:['到 chrome://extensions 把小幫手換成新版（解壓縮覆蓋資料夾）再按「重新載入」，然後重新整理看板。']});
     AN.prog = '小幫手在 Apollo 讀異常紀錄…'; renderApollo();
@@ -2723,6 +2729,8 @@ function mwList(){
   const r = ST.get('ot', '_mw');
   return r && Array.isArray(r.list) ? r.list.filter(x => x && (x.no || x.name)).slice(0, 300).map(x => ({no:String(x.no || '').slice(0, 20), name:String(x.name || '').slice(0, 40)})) : [];
 }
+/** 第一次勾移工時先勾誰（v102）：姓名是英文的人，或越南的漢字名字（第二個字是「氏」，例如 2026-12-07 正式資料裡的移工）；只是先勾，使用者確認了才存 */
+const mwGuess = x => (/[A-Za-z]{2,}/.test(x.name) && !/[\u4e00-\u9fff]/.test(x.name)) || (x.name.length >= 3 && x.name[1] === '氏');
 /** 小幫手回來的加班統計、打卡整理成固定格式 */
 const mwOtRows = r => (Array.isArray(r.rows) ? r.rows : []).filter(x => x && typeof x === 'object').slice(0, 6000).map(x => ({no:String(x.no || '').slice(0, 20), name:String(x.name || '').slice(0, 40), dept:String(x.dept || '').slice(0, 30),
   date:isDate(x.date) ? x.date : '', cat:String(x.cat || '').slice(0, 20), pay:String(x.pay || '').slice(0, 20), ok:mwNum(x.approved), ing:mwNum(x.approving), cf:mwNum(x.confirming)})).filter(x => (x.no || x.name) && x.date);
@@ -2738,7 +2746,7 @@ async function mwFetch(){
   const from = MW.from, to = MW.to, prog = x => { MW.prog = x; renderApollo(); };
   try {
     let p;
-    try { p = await apHelper({t:'ping'}, 2500); }
+    try { p = await apPing(); }
     catch { throw AP_NOEXT(); }
     if (anVer(p.version) < anVer('1.11.0')) throw Object.assign(new Error(`小幫手是 ${p.version || '舊版'}，要 1.11.0 以上才能讀 Apollo 的加班統計。`), {steps:['到 chrome://extensions 把小幫手換成新版（解壓縮覆蓋資料夾）再按「重新載入」，然後重新整理看板。']});
     prog('小幫手在 Apollo 讀加班統計…');
@@ -2805,10 +2813,10 @@ function mwPickHTML(list, P){
   for (const m of list) if (!L.has(mwKey(m)) && !(P && mwFind(P, m))) L.set(mwKey(m), {no:m.no, name:m.name, dept:'（這段期間沒有資料）'});
   if (!L.size) return `<p class="muted">先按「從 Apollo 讀加班時數」：讀完會列出這段期間有加班或打卡的人，勾選哪些人是移工。</p>`;
   if (!MW.pick) MW.pick = new Set(list.length ? [...L.values()].filter(x => list.some(m => (m.no && m.no === x.no) || (!m.no && m.name === x.name))).map(mwKey)   // 有人可以勾了才決定預設勾誰
-    : [...L.values()].filter(x => /[A-Za-z]{2,}/.test(x.name) && !/[\u4e00-\u9fff]/.test(x.name)).map(mwKey));
+    : [...L.values()].filter(mwGuess).map(mwKey));
   const g = new Map();
   for (const x of [...L.values()].sort((a, b) => a.dept.localeCompare(b.dept, 'zh-Hant') || (a.no || a.name).localeCompare(b.no || b.name, 'en', {numeric:true}))) { if (!g.has(x.dept)) g.set(x.dept, []); g.get(x.dept).push(x); }
-  return `<fieldset class="mw-pick"><legend>勾選哪些人是移工（${MW.pick.size} 人）</legend>${list.length ? '' : '<p class="muted">看板先勾了姓名是英文的人，請確認一下。</p>'}
+  return `<fieldset class="mw-pick"><legend>勾選哪些人是移工（${MW.pick.size} 人）</legend>${list.length ? '' : [...L.values()].some(mwGuess) ? '<p class="muted">看板先勾了姓名是英文、或第二個字是「氏」的人，請確認一下；沒勾到的移工自己勾。</p>' : '<p class="muted">勾選哪些人是移工，再按「存移工名單」。</p>'}
     ${[...g.entries()].map(([d, l]) => `<div class="mw-pg"><span class="mw-pd">${esc(d)}</span>${l.map(x => `<label class="mw-pi"><input type="checkbox" data-mw-k="${esc(mwKey(x))}" data-no="${esc(x.no)}" data-name="${esc(x.name)}"${MW.pick.has(mwKey(x)) ? ' checked' : ''}> ${esc(x.name)}${x.no ? `<span class="muted"> ${esc(x.no)}</span>` : ''}</label>`).join('')}</div>`).join('')}
     <div class="cal-fa"><button class="btn sm primary" type="button" data-mw="save">存移工名單</button>${list.length ? '<button class="btn sm ghost" type="button" data-mw="cancel">取消</button>' : ''}</div></fieldset>`;
 }
@@ -2911,7 +2919,7 @@ function otFromApollo(){
   return otRun(async () => {
     OT.prog = '找小幫手…'; renderApollo();
     let p;
-    try { p = await apHelper({t:'ping'}, 2500); } catch { throw AP_NOEXT(); }
+    try { p = await apPing(); } catch { throw AP_NOEXT(); }
     if (anVer(p.version) < anVer('1.10.1')) throw Object.assign(new Error(`小幫手是 ${p.version || '舊版'}，要 1.10.1 以上才能從 Apollo 讀補休時數${p.version === '1.10.0' ? '（1.10.0 會顯示「查無資料」）' : ''}。`),
       {steps:['到 chrome://extensions 把小幫手換成新版（解壓縮覆蓋資料夾）再按「重新載入」，然後重新整理看板。', '換之前也可以：到 Apollo「報表中心 → 假別時數」下載補休的 Excel，按「選 Excel 檔」。']});
     OT.prog = '小幫手在 Apollo 下載補休的假別時數報表…'; renderApollo();
@@ -3059,7 +3067,7 @@ async function apRefresh(){
   OA.busy = true; OA.err = ''; OA.steps = []; OA.sent = ''; OA.prog = '找小幫手…'; renderApollo();
   try {
     let p;
-    try { p = await apHelper({t:'ping'}, 2500); } catch { throw AP_NOEXT(); }
+    try { p = await apPing(); } catch { throw AP_NOEXT(); }
     if (anVer(p.version) < anVer('1.6.0')) throw Object.assign(new Error(`小幫手是 ${p.version || '舊版'}，要 1.6.0 以上才能讀 Apollo。`), {steps:['到 chrome://extensions 把小幫手換成新版（解壓縮覆蓋資料夾）再按「重新載入」，然後重新整理看板。']});
     prog('小幫手在 Apollo 讀本月還沒補單的異常…');
     const r = await apHelper({t:'anomaly', from, to, noForm:true}, 180000, prog).catch(() => { throw new Error('小幫手 3 分鐘沒有回應，請再按一次。'); });
@@ -3399,7 +3407,7 @@ function apwPing(){
   if (APW.pp) return APW.pp;
   APW.pp = (async () => {
     try {
-      const p = await apHelper({t:'ping'}, 2500);
+      const p = await apPing();
       APW.ping = p.version ? {at:Date.now(), ok:true, version:String(p.version), login:['ok', 'logged_out'].includes(p.login) ? p.login : 'unknown', loginAt:Number(p.loginAt) || 0, busy:!!p.busy}
         : {at:Date.now(), ok:false, msg:String(p.message || '')};   // 小幫手剛更新、看板沒重新整理
     } catch { APW.ping = {at:Date.now(), ok:false, msg:''}; }
