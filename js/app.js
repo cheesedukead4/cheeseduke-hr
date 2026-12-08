@@ -1246,12 +1246,13 @@ const SPOTS = {
   an:{v:'apollo', f:'an', first:'[data-an="fetch"]', area:'section[aria-labelledby="an-h"]', res:'.an-res'}, ot:{v:'apollo', f:'ot', first:'[data-ot="fetch"]', area:'.ot-card', res:'.ot-wrap'}, nf:{v:'routine', f:'nf', area:'.nf-card'},   // first：要找的按鈕還沒出現時改閃這個；area／res：水管圖框起來的範圍（整個工具／抓回來的結果）
   ap:{v:'apollo', f:'ap', sel:'section[aria-labelledby="ap-h"]', first:'[data-ap="fetch"]'}, apw:{v:'apollo', sel:'.apw-tabs'},
   mw:{v:'apollo', f:'mw', first:'[data-mw="fetch"]', area:'section[aria-labelledby="mw-h"]', res:'.mw-res'},
+  bd:{v:'apollo', f:'bd', first:'[data-bd="fetch"]', area:'section[aria-labelledby="bd-h"]', res:'.bd-res'},   // v109：本月壽星
   screen:{v:'recruit', tab:'x_screen', sel:'section[aria-labelledby="col-x_screen"]'}, interview:{v:'recruit', tab:'interview', sel:'section[aria-labelledby="col-interview"]'},
   chat:{v:'recruit', sel:'#chat-panel'}, slots:{v:'recruit', fn:() => openSlots()},
   sched:{v:'sched', sel:'#sc-depts'}, staff:{v:'sched', sel:'#sc-staff'}, apx:{v:'sched', sel:'#sc-apx'},
   off:{v:'pipeline', fn:() => window.HROff && HROff.show(), sel:'#off-panel'}   // v106：新進人員・勞健保 → 離職
 };
-const SPOT_PLACE = [[/^Apollo 相關工作 → 移工加班時數/, 'mw'], [/^(Apollo 相關工作|例行工作) → 出缺勤異常/, 'an'], [/^(Apollo 相關工作|例行工作) → 加班補休時數/, 'ot'], [/^例行工作 → LINE 定時通知/, 'nf'], [/^(Apollo 相關工作|總覽) → Apollo 出勤・簽核/, 'ap'], [/^Apollo 相關工作$/, 'apw'],
+const SPOT_PLACE = [[/^Apollo 相關工作 → 移工加班時數/, 'mw'], [/^Apollo 相關工作 → 本月壽星/, 'bd'], [/^(Apollo 相關工作|例行工作) → 出缺勤異常/, 'an'], [/^(Apollo 相關工作|例行工作) → 加班補休時數/, 'ot'], [/^例行工作 → LINE 定時通知/, 'nf'], [/^(Apollo 相關工作|總覽) → Apollo 出勤・簽核/, 'ap'], [/^Apollo 相關工作$/, 'apw'],
   [/^(招募 → )?① 履歷篩選/, 'screen'], [/^(招募 → )?④ 面試$/, 'interview'], [/^招募 → 面試時段/, 'slots'], [/^招募 → 104 聊聊/, 'chat'],
   [/^班表 → 員工名單/, 'staff'], [/^班表$/, 'sched'], [/^Apollo 假單、打卡對照/, 'apx'], [/^新進人員(・勞健保)? → 離職/, 'off']];
 const SPOT_BTN = [[/^從 Apollo 更新$/, 'ap', '[data-ap="fetch"]'], [/^發給執行長$/, 'ap', '[data-ap="send"]'], [/^還沒簽完的表單$/, 'ap', ''],
@@ -1260,6 +1261,7 @@ const SPOT_BTN = [[/^從 Apollo 更新$/, 'ap', '[data-ap="fetch"]'], [/^發給�
   [/^(＋ 加群組／私訊|核對出勤表單)$/, 'nf', ''],
   [/^從 Apollo 抓異常$/, 'an', '[data-an="fetch"]'], [/^上個月$/, 'an', '[data-an="m1"]'], [/^只列還沒補單的$/, 'an', '#an-noform'],
   [/^從 Apollo 讀加班時數$/, 'mw', '[data-mw="fetch"]'],
+  [/^從 Apollo 讀壽星$/, 'bd', '[data-bd="fetch"]'], [/^複製名單$/, 'bd', '[data-bd="copy"]'],
   [/^從 Apollo 讀補休時數$/, 'ot', '[data-ot="fetch"]'], [/^選 Excel 檔$/, 'ot', '[data-ot="file"]'], [/^下載圖片（\.png）$/, 'ot', '[data-ot="png"]'], [/^產生主管連結$/, 'ot', ''],
   [/^＋ 新增離職人員$/, 'off', '[data-ob-act="add-open"]'], [/^(匯出退保檔|在員工名單標成離職)$/, 'off', '']];
 const SPOT_CTX = {'發給主管群組':{an:'[data-an="send"]', ot:'[data-ot="send"]'}, '上個月':{an:'[data-an="m1"]', mw:'[data-mw="m1"]'}};   // 同一個按鈕名稱兩個工具都有：照前面提到的位置
@@ -2927,6 +2929,78 @@ function mwHTML(){
     ${MW.err ? `<div class="cal-err" role="alert"><p>${esc(MW.err)}</p>${MW.steps.length ? `<ol>${MW.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}</div>` : ''}
     ${body}${who}${MW.msg ? `<p class="nf-ok" role="status">${esc(MW.msg)}</p>` : ''}</section>`;
 }
+/* ---------- 本月壽星（Apollo 相關工作頁，2026-12-08 v109，使用者：生日員福的每月生日人數、姓名統計做進看板）----------
+ * 工作手冊「生日員福作業」（每月 10 號前）第 1 步「查看當月壽星有幾位」，接著跟排單人員確認蛋糕、看員福禮券額度。
+ * 小幫手 1.13.0 { cdApollo:1, id, t:'bday', month:'YYYY-MM' } → r＝{ ok, month, rows:[{ no, name, dept, md:'MM-DD' }], n（在職人數）, miss（讀不到生日的人數） }
+ *   （Apollo 在職名單＋People+ 搜尋；小幫手在 Apollo 頁面裡就只留月日，不帶出生年、身分證）。
+ * 讀到的存在資料類別 bday，一個月一筆 { id:'YYYY-MM', rows, n, miss, at, by }：別台電腦、同一個月再打開都看得到；只留最近 13 個月。
+ * 身分（正職／兼職／工讀）照看板員工名單（班表 → 員工名單）的工號對，對不到就空白。 */
+const BD = {month:'', busy:false, prog:'', err:'', steps:[], msg:''};
+const BD_KEEP = 13;
+const bdNext = m => { const [y, mo] = m.split('-').map(Number), d = new Date(y, mo, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
+const bdMd = s => /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(String(s || ''));
+const bdDay = s => `${+s.slice(0, 2)}/${+s.slice(3)}`;
+const bdRows = r => (Array.isArray(r.rows) ? r.rows : []).filter(x => x && typeof x === 'object' && bdMd(x.md)).slice(0, 500)
+  .map(x => ({no:String(x.no || '').slice(0, 20), name:String(x.name || '').slice(0, 40), dept:String(x.dept || '').slice(0, 30), md:x.md})).filter(x => x.no || x.name);
+function bdRec(m){ const r = ST.get('bday', m); return r && Array.isArray(r.rows) ? r : null; }
+async function bdFetch(){
+  if (BD.busy) return;
+  const month = BD.month;
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) { BD.err = '月份不對。'; BD.steps = []; renderApollo(); return; }
+  BD.busy = true; BD.err = ''; BD.steps = []; BD.msg = ''; BD.prog = '找小幫手…'; renderApollo();
+  const prog = x => { BD.prog = x; renderApollo(); };
+  try {
+    let p;
+    try { p = await apPing(); }
+    catch { throw AP_NOEXT(); }
+    if (anVer(p.version) < anVer('1.13.0')) throw Object.assign(new Error(`小幫手是 ${p.version || '舊版'}，要 1.13.0 以上才能讀 Apollo 的生日。`), {steps:['到 chrome://extensions 把小幫手換成新版（解壓縮覆蓋資料夾）再按「重新載入」，然後重新整理看板。']});
+    prog('小幫手在 Apollo 讀生日…');
+    const r = await apHelper({t:'bday', month}, 180000, prog).catch(() => { throw new Error('小幫手 3 分鐘沒有回應，請再按一次。'); });
+    if (!r.ok) throw Object.assign(new Error(r.message || 'Apollo 沒有回應'), {steps:Array.isArray(r.steps) ? r.steps : []});
+    if (r.month !== month) throw new Error('小幫手回來的月份不對，請再按一次。');
+    ST.save('bday', {id:month, rows:bdRows(r), n:Number(r.n) || 0, miss:Number(r.miss) || 0, at:Date.now(), by:myName()});
+    const old = (ST.list('bday') || []).map(x => x && x.id).filter(id => /^\d{4}-\d{2}$/.test(id || '')).sort().reverse().slice(BD_KEEP);
+    old.forEach(id => ST.remove('bday', id));
+  } catch (e) { BD.err = e.message; BD.steps = e.steps || []; }
+  BD.busy = false; BD.prog = '';
+  if (!BD.err) pipeAuto('[data-bd="fetch"]');
+  apwStale(); renderApollo();
+}
+/** 複製給排單人員、LINE 用的一段文字：「12 月壽星 3 位：12/3 佳佳（營業部）、…」 */
+function bdText(m, rec){
+  const rows = rec.rows.filter(x => x && bdMd(x.md));
+  return `${+m.slice(5)} 月壽星 ${rows.length} 位${rows.length ? '：' + rows.map(x => `${bdDay(x.md)} ${x.name || x.no}${x.dept ? `（${x.dept}）` : ''}`).join('、') : ''}`;
+}
+async function bdCopy(){
+  const rec = bdRec(BD.month);
+  if (!rec) return;
+  try { await navigator.clipboard.writeText(bdText(BD.month, rec)); BD.msg = '已複製名單，可以貼到 LINE 或給排單人員。'; }
+  catch { BD.msg = '這個瀏覽器不讓看板複製：請自己選取上面的名單複製。'; }
+  renderApollo();
+}
+function bdHTML(){
+  if (!canRoutine()) return '';
+  const cm = curMonth(), nm = bdNext(cm);
+  if (!BD.month) BD.month = cm;
+  const m = BD.month, ml = `${+m.slice(5)} 月`, rec = bdRec(m), td = today(), y = m.slice(0, 4);
+  const staff = new Map((ST.list('staff') || []).filter(s => s && s.no).map(s => [s.no, s])), kindOf = no => { const s = staff.get(no); return s && s.kind ? s.kind : ''; };
+  const rows = rec ? rec.rows.filter(x => x && bdMd(x.md)) : [];
+  const tbl = rows.length ? `<div class="mw-tw"><table class="mw-tbl bd-tbl"><thead><tr><th scope="col">生日</th><th scope="col">姓名</th><th scope="col">部門</th><th scope="col">身分</th></tr></thead><tbody>
+    ${rows.map(x => { const d = `${y}-${x.md}`, ok = isDate(d), past = ok && d < td;
+      return `<tr${past ? ' class="bd-past"' : ''}><td>${bdDay(x.md)}${ok ? `（${WD7[new Date(d + 'T00:00:00').getDay()]}）` : ''}${d === td ? ' ' + chip('今天', 'ok') : ''}</td><td>${esc(x.name || x.no)}${x.no && x.name ? `<span class="muted"> ${esc(x.no)}</span>` : ''}</td><td>${esc(x.dept)}</td><td>${esc(kindOf(x.no))}</td></tr>`; }).join('')}
+    </tbody></table></div>` : '';
+  const body = rec ? `<div class="bd-res"><p class="bd-sum"><b>${ml}壽星 ${rows.length} 位</b> <span class="muted">（Apollo 在職 ${rec.n} 人${rec.miss ? `，其中 ${rec.miss} 人讀不到生日` : ''}・${esc(fmtTime(rec.at))}${rec.by ? ' ' + esc(rec.by) : ''} 讀的）</span></p>
+    ${rows.length ? tbl : `<p class="muted">${ml}沒有在職同仁生日。</p>`}
+    ${rec.miss ? `<p class="muted">讀不到生日的人：Apollo 的 People+ 可能沒填生日，要的話到 People+ 補上再讀一次。</p>` : ''}
+    <div class="cal-fa"><button class="btn sm" type="button" data-bd="copy">複製名單</button></div></div>`
+    : `<p class="muted">${ml}還沒從 Apollo 讀過：按「從 Apollo 讀壽星」。</p>`;
+  return `<section class="ov-card an-card bd-card" aria-labelledby="bd-h"><header class="ov-h"><h2 id="bd-h">本月壽星（Apollo）</h2></header>
+    <p class="muted">每月 10 號前「生日員福作業」：按「從 Apollo 讀壽星」，小幫手在你已登入的 Apollo 讀在職同仁的生日（只讀），列出這個月生日的人數和姓名，再跟排單人員確認蛋糕、看員福禮券額度夠不夠。看板只存姓名、部門和幾月幾號，不存出生年、身分證。要用裝了 104 小幫手（1.13.0 以上）的 Chrome。</p>
+    <div class="an-bar"><div class="an-q" role="group" aria-label="選月份">${[['m0', '本月', cm], ['m1', '下個月', nm]].map(([k, t, v]) => `<button class="btn sm" type="button" data-bd="${k}" aria-pressed="${m === v}">${t}（${+v.slice(5)} 月）</button>`).join('')}</div>
+      <button class="btn primary" type="button" data-bd="fetch"${BD.busy ? ' disabled' : ''}>從 Apollo 讀壽星</button>${BD.busy && BD.prog ? `<span class="muted" role="status">${esc(BD.prog)}</span>` : ''}</div>
+    ${BD.err ? `<div class="cal-err" role="alert"><p>${esc(BD.err)}</p>${BD.steps.length ? `<ol>${BD.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}</div>` : ''}
+    ${body}${BD.msg ? `<p class="nf-ok" role="status">${esc(BD.msg)}</p>` : ''}</section>`;
+}
 /* ---------- 加班補休時數（Apollo 相關工作頁，2026-12-06 前在例行工作；每週二。2026-12-04 從「每週加班補休時數自動統計工作台」Apps Script 搬進看板）----------
  * 計算在 ot-hours.js（HROt）。來源：小幫手 1.10.1 { cdApollo:1, id, t:'otHours' }（1.10.0 打到 Apollo 主管端的報表，人資帳號都「查無資料」，所以要 1.10.1） → r = { ok, file:{ name, b64 }, leave }（Apollo「報表中心 → 假別時數」補休報表 xlsx），
  * 或人資自己選 Apollo 下載的 Excel（#ot-file）。算好就存成今天的週報（資料類別 ot，id＝統計日 YYYY-MM-DD，同一天再讀會蓋掉；最多留 104 週）。
@@ -3477,7 +3551,7 @@ function renderRoutine(){
  * 入口（apwMoreHTML）：班表「送到 Apollo」（這個月、下個月：部門送出／鎖定幾個、最近一次送到 Apollo，HRSched.apStatus）、員工名單、假單／打卡對照、
  *   新人入職（APOLLO 上傳／下載的人數）；功能還是在原本的頁面，點了過去（goSpot、data-go）。 */
 const APW = {ping:null, pp:null, all:null, pq:null};
-const APW_NEED = [['1.6.0', '出缺勤異常、Apollo 出勤・簽核'], ['1.7.0', '還沒簽完的表單'], ['1.10.1', '加班補休時數'], ['1.11.0', '移工加班時數'], ['1.12.0', '出缺勤異常自動核對請假']];
+const APW_NEED = [['1.6.0', '出缺勤異常、Apollo 出勤・簽核'], ['1.7.0', '還沒簽完的表單'], ['1.10.1', '加班補休時數'], ['1.11.0', '移工加班時數'], ['1.12.0', '出缺勤異常自動核對請假'], ['1.13.0', '本月壽星']];
 const APOLLO_URL = 'https://apolloxe.mayohr.com/';
 function apwPing(){
   if (APW.pp) return APW.pp;
@@ -3503,7 +3577,7 @@ function apwPaint(){
   if (b && !b.disabled) b.focus();
 }
 const apwStale = () => { if (APW.ping) APW.ping.at = 0; };
-const apwBusy = () => !!(APW.all && APW.all.busy) || OA.busy || OT.busy || AN.busy || MW.busy;
+const apwBusy = () => !!(APW.all && APW.all.busy) || OA.busy || OT.busy || AN.busy || MW.busy || BD.busy;
 async function apwAll(){
   if (apwBusy()) return;
   APW.all = {busy:true, step:'找小幫手…'}; apwPaint();
@@ -3576,6 +3650,7 @@ function apwMoreHTML(){
  *   選哪一項記在這個瀏覽器（localStorage cd_apw_tab），下次打開還是那一項。從程序、例行工作、水管圖帶過來會自己換到那一項（apwFocus、apwReveal）。 */
 const APW_TOOLS = [['chk', '小幫手和 Apollo', 'section[aria-labelledby="apw-chk-h"]', '檢查、一次讀完'], ['ap', 'Apollo 出勤・簽核', 'section[aria-labelledby="ap-h"]', '每週二、每月 1 號'],
   ['ot', '加班補休時數', '.ot-card', '每週二'], ['an', '出缺勤異常', 'section[aria-labelledby="an-h"]', '每月 29 號'], ['mw', '移工加班時數', 'section[aria-labelledby="mw-h"]', '每月做薪資前'],
+  ['bd', '本月壽星', 'section[aria-labelledby="bd-h"]', '每月 10 號前'],
   ['more', '其他 Apollo 功能', 'section[aria-labelledby="apw-more-h"]', '班表、新人入職']];
 const APW_TAB_KEY = 'cd_apw_tab';
 const apwTabOk = k => APW_TOOLS.some(t => t[0] === k);
@@ -3636,9 +3711,9 @@ function renderApollo(){
   const st = apwStep(), bar = k => st && st.k === k ? st.html : '';
   if (!apwTabOk(APW.tab)) { let t = ''; try { t = localStorage.getItem(APW_TAB_KEY) || ''; } catch {} APW.tab = apwTabOk(t) ? t : 'chk'; }
   if (APW.enter && S.loaded) { APW.enter = false; if (st && apwTabOk(st.k)) APW.tab = st.k; }   // 正在做例行工作、這一步在這一頁：一進來就打開那一項（不記成下次打開的）
-  const tab = APW.tab, body = {chk:apwChkHTML(), ap:apHTML(), ot:otHTML(), an:anHTML(), mw:mwHTML(), more:apwMoreHTML()};
+  const tab = APW.tab, body = {chk:apwChkHTML(), ap:apHTML(), ot:otHTML(), an:anHTML(), mw:mwHTML(), bd:bdHTML(), more:apwMoreHTML()};
   root.innerHTML = `<div class="rt-intro">${hint('apw', '要讀 Apollo 的工作都在這裡：先選要做的工作，點了才打開那一項。要用裝了 104 小幫手的 Chrome，同一個 Chrome 先登入 Apollo。',
-      '「小幫手和 Apollo」檢查小幫手和 Apollo 登入，「一次從 Apollo 讀完」一次讀補休時數、還沒簽完的表單和本月異常。Apollo 出勤・簽核（每週二、每月 1 號提醒執行長簽核）、加班補休時數（每週二發給主管）、出缺勤異常（每月 29 號發給主管）、移工加班時數（每月做薪資前看有沒有超過 46 小時、餐費）。這裡只讀 Apollo，不會改 Apollo 的資料；發 LINE 都要自己按。例行工作的步驟還是在「例行工作」頁按「步驟」看；正在做的那一步，那一項的頁籤會標「正在做」，打開後可以直接按「這一步做完了」。從工作手冊的程序、例行工作點過來，會自己打開那一項。「其他 Apollo 功能」是班表、新人入職這些也會用到 Apollo 的功能，點了到原本的頁面。選哪一項會記在這個瀏覽器，下次打開還是那一項。')}</div>
+      '「小幫手和 Apollo」檢查小幫手和 Apollo 登入，「一次從 Apollo 讀完」一次讀補休時數、還沒簽完的表單和本月異常。Apollo 出勤・簽核（每週二、每月 1 號提醒執行長簽核）、加班補休時數（每週二發給主管）、出缺勤異常（每月 29 號發給主管）、移工加班時數（每月做薪資前看有沒有超過 46 小時、餐費）、本月壽星（每月 10 號前生日員福）。這裡只讀 Apollo，不會改 Apollo 的資料；發 LINE 都要自己按。例行工作的步驟還是在「例行工作」頁按「步驟」看；正在做的那一步，那一項的頁籤會標「正在做」，打開後可以直接按「這一步做完了」。從工作手冊的程序、例行工作點過來，會自己打開那一項。「其他 Apollo 功能」是班表、新人入職這些也會用到 Apollo 的功能，點了到原本的頁面。選哪一項會記在這個瀏覽器，下次打開還是那一項。')}</div>
     ${bar('')}
     <div class="apw-wrap">
       <div class="apw-tabs" role="tablist" aria-orientation="vertical" aria-label="Apollo 相關工作">${APW_TOOLS.map(([k, t, , sub]) => `<button type="button" role="tab" class="apw-tab${k === tab ? ' on' : ''}" id="apw-t-${k}" aria-controls="apw-p-${k}" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}" data-apw-tab="${k}"><span class="apw-tt">${t}</span><span class="apw-ts">${sub}</span>${st && st.k === k ? '<span class="apw-now">正在做</span>' : ''}</button>`).join('')}</div>
@@ -5122,6 +5197,15 @@ av.addEventListener('click', e => {
       else if (k === 'edit') { MW.edit = true; MW.pick = null; MW.msg = ''; renderApollo(); }
       else if (k === 'cancel') { MW.edit = false; MW.pick = null; renderApollo(); }
       else if (k === 'm0' || k === 'm1') { [MW.from, MW.to] = anRange(+k[1]); MW.err = ''; renderApollo(); const b = $(`#apollo-view [data-mw="${k}"]`); if (b) b.focus(); }
+    }
+    return;
+  }
+  const bd = e.target.closest('[data-bd]');
+  if (bd) {
+    if (!bd.disabled) {
+      const k = bd.dataset.bd;
+      if (k === 'fetch') bdFetch(); else if (k === 'copy') bdCopy();
+      else if (k === 'm0' || k === 'm1') { BD.month = k === 'm0' ? curMonth() : bdNext(curMonth()); BD.err = ''; BD.msg = ''; renderApollo(); const b = $(`#apollo-view [data-bd="${k}"]`); if (b) b.focus(); }
     }
     return;
   }

@@ -884,6 +884,10 @@ details.pipe-here1::after,section.pipe-here1::after,div.pipe-here1::after{left:1
 .mw-tbl th,.mw-tbl td{border:1px solid var(--line-2);padding:4px 8px;text-align:left;vertical-align:top}
 .mw-tbl thead th{background:var(--band);color:var(--band-ink);font-weight:700}
 .mw-tbl tr.over td:first-child{box-shadow:inset 4px 0 0 var(--cd-gold-deep)}
+/* v109 本月壽星：已經過了的日子字淡一點（用 --ink-3，跟 .muted 同色，深色模式也跟著換） */
+.bd-tbl{min-width:0}
+.bd-sum{margin:8px 0 2px}
+.bd-tbl tr.bd-past td{color:var(--ink-3)}
 .mw-k{display:block;font-size:12px}
 @media (max-width:560px){.mw-tbl{min-width:0;width:100%;font-size:13px}.mw-tbl th,.mw-tbl td{padding:4px 5px}}
 .mw-others{margin-top:10px}
