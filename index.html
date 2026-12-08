@@ -28,6 +28,7 @@
 <script src="js/manual-parse.js" defer></script>
 <script src="js/ot-hours.js" defer></script>
 <script src="js/an-line.js" defer></script>
+<script src="js/offboard.js" defer></script>
 <script src="js/app.js" defer></script>
 </head>
 <body>
@@ -48,6 +49,7 @@
     <div id="overview-view" hidden></div>
 
     <div id="pipeline-view" hidden>
+      <nav class="pv-seg" id="pv-seg" role="tablist" aria-label="入職或離職" hidden></nav>
       <div class="toolbar">
         <div class="month" role="group" aria-label="統計月份">
           <button class="btn icon" id="m-prev" type="button" aria-label="上個月">‹</button>
@@ -66,6 +68,7 @@
       <div class="batch-bar" id="batch-bar" role="region" aria-label="批次整理" hidden></div>
       <div class="foot-note" id="rc-note" hidden><details class="hint" data-hint="rc"><summary><span class="hint-s">邀約、傳訊息用卡片上的按鈕，由 104 小幫手在 104 送出。</span><span class="hint-more">說明</span></summary><div class="hint-b">「履歷篩選」是 hr@ 信箱收到的 104 應徵履歷（每 5 分鐘送進看板，依職缺條件自動評分）。邀約、不邀約、傳訊息、回覆 104 聊聊用卡片上的按鈕，由 104 小幫手在 104 送出；應徵者在看板的選時段頁面選好面試時間、填好基本資料後，會直接出現在「面試」。</div></details></div>
       <p class="foot-note" id="rn-note" hidden></p>
+      <div id="off-panel" role="tabpanel" aria-labelledby="pv-tab-off" hidden></div>
       <p class="foot-note" id="ins-note">勞保、就保須於員工到職當日申報加保（勞工保險條例第 11 條）；健保應於到職 3 日內申報。卡片上的到職日標示會依此提醒。</p>
     </div>
 

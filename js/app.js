@@ -1232,18 +1232,20 @@ const SPOTS = {
   mw:{v:'apollo', f:'mw', first:'[data-mw="fetch"]', area:'section[aria-labelledby="mw-h"]', res:'.mw-res'},
   screen:{v:'recruit', tab:'x_screen', sel:'section[aria-labelledby="col-x_screen"]'}, interview:{v:'recruit', tab:'interview', sel:'section[aria-labelledby="col-interview"]'},
   chat:{v:'recruit', sel:'#chat-panel'}, slots:{v:'recruit', fn:() => openSlots()},
-  sched:{v:'sched', sel:'#sc-depts'}, staff:{v:'sched', sel:'#sc-staff'}, apx:{v:'sched', sel:'#sc-apx'}
+  sched:{v:'sched', sel:'#sc-depts'}, staff:{v:'sched', sel:'#sc-staff'}, apx:{v:'sched', sel:'#sc-apx'},
+  off:{v:'pipeline', fn:() => window.HROff && HROff.show(), sel:'#off-panel'}   // v106：新進人員・勞健保 → 離職
 };
 const SPOT_PLACE = [[/^Apollo 相關工作 → 移工加班時數/, 'mw'], [/^(Apollo 相關工作|例行工作) → 出缺勤異常/, 'an'], [/^(Apollo 相關工作|例行工作) → 加班補休時數/, 'ot'], [/^例行工作 → LINE 定時通知/, 'nf'], [/^(Apollo 相關工作|總覽) → Apollo 出勤・簽核/, 'ap'], [/^Apollo 相關工作$/, 'apw'],
   [/^(招募 → )?① 履歷篩選/, 'screen'], [/^(招募 → )?④ 面試$/, 'interview'], [/^招募 → 面試時段/, 'slots'], [/^招募 → 104 聊聊/, 'chat'],
-  [/^班表 → 員工名單/, 'staff'], [/^班表$/, 'sched'], [/^Apollo 假單、打卡對照/, 'apx']];
+  [/^班表 → 員工名單/, 'staff'], [/^班表$/, 'sched'], [/^Apollo 假單、打卡對照/, 'apx'], [/^新進人員(・勞健保)? → 離職/, 'off']];
 const SPOT_BTN = [[/^從 Apollo 更新$/, 'ap', '[data-ap="fetch"]'], [/^發給執行長$/, 'ap', '[data-ap="send"]'], [/^還沒簽完的表單$/, 'ap', ''],
   [/^從 Apollo 讀員工名單$/, 'staff', '[data-sc="ap-staff"]'], [/^(開啟班表|鎖定|送到 Apollo|匯出 Apollo 匯入檔)$/, 'sched', ''],
   [/^(讀 \S+ 月核准的假單|對照 \S+ 月打卡|套用勾選的|下載 CSV)$/, 'apx', ''],
   [/^(＋ 加群組／私訊|核對出勤表單)$/, 'nf', ''],
   [/^從 Apollo 抓異常$/, 'an', '[data-an="fetch"]'], [/^上個月$/, 'an', '[data-an="m1"]'], [/^只列還沒補單的$/, 'an', '#an-noform'],
   [/^從 Apollo 讀加班時數$/, 'mw', '[data-mw="fetch"]'],
-  [/^從 Apollo 讀補休時數$/, 'ot', '[data-ot="fetch"]'], [/^選 Excel 檔$/, 'ot', '[data-ot="file"]'], [/^下載圖片（\.png）$/, 'ot', '[data-ot="png"]'], [/^產生主管連結$/, 'ot', '']];
+  [/^從 Apollo 讀補休時數$/, 'ot', '[data-ot="fetch"]'], [/^選 Excel 檔$/, 'ot', '[data-ot="file"]'], [/^下載圖片（\.png）$/, 'ot', '[data-ot="png"]'], [/^產生主管連結$/, 'ot', ''],
+  [/^＋ 新增離職人員$/, 'off', '[data-ob-act="add-open"]'], [/^(匯出退保檔|在員工名單標成離職)$/, 'off', '']];
 const SPOT_CTX = {'發給主管群組':{an:'[data-an="send"]', ot:'[data-ot="send"]'}, '上個月':{an:'[data-an="m1"]', mw:'[data-mw="m1"]'}};   // 同一個按鈕名稱兩個工具都有：照前面提到的位置
 const spotOk = k => !!SPOTS[k] && (!['routine', 'apollo'].includes(SPOTS[k].v) || canRoutine());
 /** 「」裡的字 → {k:看板位置, btn:要閃的按鈕, place:是不是位置}；ctx＝同一行前面提到的位置，沒有的話是這一項步驟裡放的工具 */
@@ -1807,7 +1809,7 @@ function renderViews(){
   const inFlow = all.filter(h => ACTIVE.includes(h.stage)).length;
   let left = 0;
   for (const f of FREQS) { const d = S.checks[f.key].done; left += rtItems(f.key).filter(r => !(d[ckOf(r)] && d[ckOf(r)].at)).length; }
-  const urgent = S.loaded ? overviewAlerts().filter(a => a.sev >= 2).length : 0;
+  const urgent = S.loaded ? overviewAlerts().filter(a => a.sev >= 2).length + (window.HROff ? HROff.urgent() : 0) : 0;
   const remN = M.meta ? mnReminders().length : 0;
   const tabs = [
     ['overview', '總覽', urgent ? `${urgent} 項緊急` : ''],
@@ -2431,7 +2433,8 @@ function renderOverview(){
     }
     const nfRows = [...nfFail.values()].sort((a, b) => Number(b.at) - Number(a.at)).slice(0, 3)
       .map(l => `<li><button class="ov-row" type="button" data-go="routine" data-focus="nf"><span class="ov-who"><span class="ov-name">LINE 通知沒發出去：${esc(l.title)}</span><span class="ov-sub">${esc(l.to)}・${l.n > 1 ? '最近一次 ' : ''}${esc(new Date(l.at).toLocaleString('zh-TW', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'}))}</span></span>${chip(l.n > 1 ? `沒發出去 ${l.n} 次` : '沒發出去', 'warn')}</button></li>`).join('');
-    alertBody = (rows || rtRows || nfRows || remRows ? `<ul class="ov-list">${rows}${rtRows}${nfRows}${remRows}</ul>` : '<p class="rt-empty">目前沒有報到、加保或到期事項需要處理。</p>')
+    const offRows = window.HROff ? HROff.alertRows() : '';   // v106：離職的人到最後工作日還沒退保
+    alertBody = (rows || offRows || rtRows || nfRows || remRows ? `<ul class="ov-list">${rows}${offRows}${rtRows}${nfRows}${remRows}</ul>` : '<p class="rt-empty">目前沒有報到、加保或到期事項需要處理。</p>')
       + (docsMissing ? `<button class="ov-more" type="button" data-go="pipeline" data-tab="docs">已報到、證件還沒上傳 ${docsMissing} 位 →</button>` : '')
       + (window.HRSched && HRSched.badge() ? `<button class="ov-more" type="button" data-go="sched">班表：${HRSched.badge()} 個部門送出了，等你確認鎖定 →</button>` : '')
       + (S.chat.unread ? `<button class="ov-more" type="button" data-go="recruit" data-tab="x_screen">104 聊聊未讀 ${S.chat.unread} 則 →</button>` : '')
@@ -4969,7 +4972,7 @@ function render(){
   queueMicrotask(finRefocus);
   renderViews(); renderBanner(); renderFoot(); renderSync();
   if (S.view === 'overview') renderOverview();
-  else if (S.view === 'pipeline' || S.view === 'recruit') { renderToolbar(); renderStats(); renderTabs(); renderChat(); renderBoard(); renderBatchBar(); }
+  else if (S.view === 'pipeline' || S.view === 'recruit') { if (!(window.HROff && HROff.render(S.view))) { renderToolbar(); renderStats(); renderTabs(); renderChat(); renderBoard(); renderBatchBar(); } }   // v106：新進人員頁的「離職」頁籤由 offboard.js 畫
   else if (S.view === 'routine') renderRoutine();
   else if (S.view === 'apollo') renderApollo();
   else if (S.view === 'manual') renderManual();
@@ -5690,6 +5693,7 @@ ST.on((type, p) => {
 });
 AU.on(() => { U.list = null; schedule(); });
 if (window.HRSched) HRSched.init({toast: m => toast(m)});
+if (window.HROff) HROff.init({toast: (m, u) => toast(m, u), canEdit, canPii, me: myName, hires: () => [...S.hires.values()], inCount: () => S.loaded ? [...S.hires.values()].filter(h => ACTIVE.includes(h.stage)).length : 0, render});
 S.view = viewFromHash();
 pullFromStore(); render();
 AU.ready.then(() => { S.view = viewFromHash(); pullFromStore(); render(); formSync(); });

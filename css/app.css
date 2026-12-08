@@ -927,3 +927,54 @@ details.pipe-here1::after,section.pipe-here1::after,div.pipe-here1::after{left:1
 .ap-card .cal-err p{margin:0 0 4px}
 .ap-card .cal-err ol{margin:0;padding-left:20px;color:var(--ink-2)}
 
+/* v106 離職流程（js/offboard.js）：新進人員・勞健保頁上方「入職｜離職」頁籤 */
+.pv-seg{display:flex;gap:6px;margin-top:14px;flex-wrap:wrap}
+.pv-tab{height:34px;padding:0 16px;border-radius:999px;border:1px solid var(--control);background:var(--surface);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:6px;font-size:13.5px;font-weight:500}
+.pv-tab span{font-family:var(--mono);font-size:12px;color:var(--ink-3)}
+.pv-tab[aria-selected="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.pv-tab[aria-selected="true"] span{color:inherit;opacity:.85}
+#pipeline-view.pv-off > :not(#pv-seg):not(#off-panel){display:none!important}
+.ob-top{display:flex;align-items:center;gap:10px;margin-top:14px}
+.ob-top h2{margin:0;font-size:17px;color:var(--accent)}
+.ob-add{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 12px;align-items:end;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:12px}
+.ob-add .fl-row{grid-column:1/-1}
+.ob-list{display:flex;flex-direction:column;gap:10px}
+.ob-card{background:var(--surface);border:1px solid var(--line);border-radius:12px;min-width:0}
+.ob-card.fin{opacity:.85}
+.ob-sum{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:11px 14px;cursor:pointer;list-style:none}
+.ob-sum::-webkit-details-marker{display:none}
+.ob-sum::before{content:'▸';color:var(--ink-3);font-size:12px}
+details[open] > .ob-sum::before{content:'▾'}
+.ob-sum:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:12px}
+.ob-who{display:flex;flex-direction:column;min-width:0;flex:1 1 180px}
+.ob-name{font-weight:700;color:var(--accent);font-size:15px}
+.ob-sub{font-size:12px;color:var(--ink-3)}
+.ob-chips{display:flex;gap:6px;flex-wrap:wrap}
+.ob-body{padding:0 14px 12px;border-top:1px solid var(--line)}
+.ob-steps{list-style:none;margin:0;padding:0}
+.ob-step{padding:10px 0;border-bottom:1px solid var(--line)}
+.ob-sh{display:flex;align-items:flex-start;gap:10px}
+.ob-sh input[type="checkbox"]{width:18px;height:18px;margin-top:2px;flex:none;accent-color:var(--accent)}
+.ob-sh label{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;cursor:pointer}
+.ob-sh input:disabled + label{cursor:default}
+.ob-step.done .ob-sh b{color:var(--accent)}
+.ob-by{font-size:12px;color:var(--ink-3);white-space:nowrap}
+.ob-items,.ob-ins{margin:8px 0 0 28px;display:flex;flex-direction:column;gap:8px}
+.ob-items{align-items:stretch}
+.ob-items > .link{align-self:flex-start}
+.ob-step > p.muted,.ob-step > .fl-row{margin:6px 0 0 28px}
+.ob-it{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ob-it-n{min-width:9em;font-size:13px}
+.ob-seg{display:inline-flex;gap:4px}
+.ob-seg .btn[aria-pressed="true"],.ob-other .btn[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.ob-other .inp{flex:1 1 220px;max-width:320px;height:30px}
+.ob-ins .grid2{max-width:760px}
+.ob-ins .ob-hide{display:none}
+.ob-ro{display:inline-flex;align-items:center;height:36px;font-family:var(--mono);font-size:13px;color:var(--ink-2)}
+.ob-meta{display:grid;grid-template-columns:minmax(0,180px) minmax(0,1fr);gap:10px 12px;align-items:end;padding-top:12px}
+.ob-meta .fl-row{grid-column:1/-1}
+.ob-del-ask{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px}
+.ob-fin{margin-top:14px}
+.ob-fin > summary{cursor:pointer;color:var(--ink-2);font-size:13px;padding:6px 0}
+.ob-fin .ob-list{margin-top:8px}
+@media (max-width:760px){ .ob-add{grid-template-columns:minmax(0,1fr)} .ob-items,.ob-ins,.ob-step > p.muted,.ob-step > .fl-row{margin-left:0} .ob-meta{grid-template-columns:minmax(0,1fr)} .ob-it-n{min-width:0;flex:1 1 100%} }
