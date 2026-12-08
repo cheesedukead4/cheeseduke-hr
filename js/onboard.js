@@ -67,7 +67,12 @@ const GROUPS = {
     {k:'desc', label:'工作內容', full:1, area:1}, {k:'why', label:'離職原因', full:1}]},
   certs: {title:'證照', add:'＋ 加一張證照', max:5, fields:[
     {k:'name', label:'證照名稱', req:1}, {k:'org', label:'發照單位'}, {k:'got', label:'取得日期', type:'date'},
-    {k:'exp', label:'到期日期', type:'date'}, {k:'perm', label:'永久有效', list:'perm'}, {k:'note', label:'備註'}]}
+    {k:'exp', label:'到期日期', type:'date'}, {k:'perm', label:'永久有效', list:'perm'}, {k:'note', label:'備註'}]},
+  // 健保眷屬：人資用來做勞保局三合一加保（眷屬一人一列），不會進 Apollo
+  deps: {title:'眷屬', add:'＋ 加一位眷屬', max:6, fields:[
+    {k:'rel', label:'稱謂', req:1, list:'depRel'}, {k:'name', label:'姓名', req:1},
+    {k:'idNo', label:'身分證號', req:1, ph:'例如：A123456789'}, {k:'birth', label:'生日', req:1, type:'date'},
+    {k:'why', label:'加保原因', list:'depWhy', hint:'子女、孫子女滿 20 歲才要選'}]}
 };
 if (!L.perm) L.perm = ['是'];
 
@@ -129,6 +134,8 @@ function apHTML(){
     <h3 class="ob-h3">學歷</h3>${groupHTML('edu')}
     <details class="ob-more"${(st.ap.jobs || []).length ? ' open' : ''}><summary>工作經歷（選填）</summary>${groupHTML('jobs')}</details>
     <details class="ob-more"${(st.ap.certs || []).length ? ' open' : ''}><summary>證照（選填）</summary>${groupHTML('certs')}</details>
+    <details class="ob-more" id="ap-deps"${(st.ap.deps || []).length ? ' open' : ''}><summary>健保眷屬（選填）</summary>
+      <p class="sub">要跟您一起在公司加健保的家人（配偶、子女、父母等，限本國籍）才要填；家人的健保在別的地方保、不轉過來的不用填。</p>${groupHTML('deps')}</details>
     <div class="ob-save"><button class="ap-btn" type="button" id="ap-save"${st.apBusy ? ' disabled' : ''}>${st.apBusy ? '儲存中…' : '儲存入職資料'}</button></div>
     ${st.apMsg ? `<p class="ob-msg" role="status">${esc(st.apMsg)}</p>` : ''}
   </section>`;

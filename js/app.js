@@ -591,7 +591,7 @@ function apolloHTML(h){
   const f = (k, label, html, req) => `<div class="f"><label for="aph-${k}">${label}${req ? ' *' : ''}</label>${html}</div>`;
   const staff = (ST.list('staff') || []).filter(x => x && x.no && x.on !== false);
   const sum = ap ? [['姓名', `${ap.last || ''}${ap.first || ''}${ap.en ? `（${ap.en}）` : ''}`], ['證件', `${ap.idType || ''} ${apMask(ap.idNo)}`], ['生日', ap.birth ? slash(ap.birth) : ''],
-    ['手機', ap.mobile], ['戶籍地址', ap.addrReg], ['學歷／經歷／證照', `${(ap.edu || []).length}／${(ap.jobs || []).length}／${(ap.certs || []).length} 筆`]]
+    ['手機', ap.mobile], ['戶籍地址', ap.addrReg], ['學歷／經歷／證照', `${(ap.edu || []).length}／${(ap.jobs || []).length}／${(ap.certs || []).length} 筆`], ['健保眷屬', `${(ap.deps || []).length} 位`]]
     .map(([k, v]) => `<div class="k">${k}</div><div>${esc(v || '—')}</div>`).join('') : '';
   const exp = h.apExp ? `已在 ${fmtTime(h.apExp.at)} 匯出${h.apExp.by ? `（${esc(h.apExp.by)}）` : ''}` : '';
   const ready = !m.ap.length && !m.hr.length;
@@ -795,6 +795,19 @@ const INS = {msg:'', msgId:'', err:false, busy:false, coEdit:false};
 const insCo = () => { const c = (ST.get('tpl', '_cfg') || {}).ins; return c && typeof c === 'object' ? c : {}; };
 const offerWage = h => { const m = String((h.offer && h.offer.f.pay) || '').replace(/,/g, '').match(/月薪\D{0,4}(\d{4,6})/); return m ? m[1] : ''; };
 const insForeign = h => { const i = h.ins || {}; return typeof i.foreign === 'string' ? i.foreign : (h.ap && h.ap.nat && h.ap.nat !== '台灣' ? 'Y' : ''); };
+/** 健保眷屬（新人在報到連結填 h.ap.deps）還缺什麼：規則和雲端後端 apDepMissing_ 相同 */
+const DEP_ADULT = /^(子女|孫子女|外孫子女)$/;
+const ageOn = (b, on) => { if (!isDate(b || '') || !isDate(on || '')) return 0; const y = +on.slice(0, 4) - +b.slice(0, 4); return on.slice(5) < b.slice(5) ? y - 1 : y; };
+function depMiss(h){
+  const on = apStart(h) || today(), m = [];
+  ((h.ap && h.ap.deps) || []).forEach((d, i) => {
+    const p = `眷屬 ${i + 1}：`;
+    for (const [k, t] of [['rel', '稱謂'], ['name', '姓名'], ['idNo', '身分證號'], ['birth', '生日']]) if (!d[k]) m.push(p + t);
+    if (d.idNo && !/^[A-Z][12]\d{8}$/.test(d.idNo)) m.push(p + '身分證號格式不對（限本國籍）');
+    if (DEP_ADULT.test(d.rel || '') && ageOn(d.birth, on) >= 20 && !d.why) m.push(p + '滿 20 歲的加保原因');
+  });
+  return m;
+}
 /** 還缺什麼：規則和雲端後端 insMissing_ 相同 */
 function insMiss(h){
   const co = insCo(), ap = h.ap || {}, i = h.ins || {}, t = i.type === '2' ? '2' : '3', m = [];
@@ -809,11 +822,12 @@ function insMiss(h){
   if (t === '3' && !/^\d+$/.test(String(i.nhi || ''))) m.push('健保投保金額');
   if (t === '3' && insForeign(h)) m.push('外籍同仁要用二合一（健保另外向健保署申報）');
   if (!apStart(h)) m.push('報到日期');
+  if (t === '3') m.push(...depMiss(h));   // 三合一連健保眷屬一起加保
   return m;
 }
 function insHTML(h){
   if (!AP_STAGES.includes(h.stage) || h.stage === 'offer') return '';
-  const co = insCo(), i = h.ins || {}, ed = canEdit(), t = i.type === '2' ? '2' : '3', miss = insMiss(h);
+  const co = insCo(), i = h.ins || {}, ed = canEdit(), t = i.type === '2' ? '2' : '3', miss = insMiss(h), deps = (h.ap && h.ap.deps) || [];
   const opt = (list, v) => list.map(([k, n]) => `<option value="${esc(k)}"${k === v ? ' selected' : ''}>${esc(n)}</option>`).join('');
   const sel = (k, list, v) => `<select class="inp" id="ins-${k}" data-ins="${k}"${ed ? '' : ' disabled'}>${opt(list, v)}</select>`;
   const inp = (k, v, attrs = '') => `<input class="inp" id="ins-${k}" data-ins="${k}" value="${esc(v || '')}" ${attrs}${ed ? '' : ' disabled'}>`;
@@ -843,6 +857,8 @@ function insHTML(h){
       ${f('occ', '僅參加災保條件', sel('occ', INS_OCC, i.occ || ''))}
     </div>
     <p class="muted">勞退自願提繳率（新人在報到連結選）：${h.ap && h.ap.selfRate ? esc(h.ap.selfRate) + '%' : '還沒選（當 0%）'}。月薪資總額未達基本工資的部分工時人員，特殊身分別請選「部分工時人員」。</p>
+    ${deps.length ? `<p class="muted" id="ins-deps">健保眷屬（新人在報到連結填）：${esc(deps.map(d => `${d.rel || '稱謂？'} ${d.name || '姓名？'}`).join('、'))}。${t === '3' ? '匯出三合一會一起加健保（眷屬一人一列）。' : '二合一不含健保，眷屬的健保要另外申報。'}</p>`
+      : '<p class="muted" id="ins-deps">健保眷屬：新人沒有填。有家人要一起在公司加健保的話，請新人在報到連結的「健保眷屬」填。</p>'}
     ${miss.length ? `<p class="muted">還缺：${esc(miss.join('、'))}</p>` : ''}
     ${ex}
     ${INS.msg && INS.msgId === h.id ? `<p class="imp-msg${INS.err ? ' err' : ''}" role="status">${esc(INS.msg)}</p>` : ''}
@@ -889,7 +905,7 @@ async function insExport(id, all){
     const url = URL.createObjectURL(new Blob([arr], {type:j.mime})), a = document.createElement('a');
     a.href = url; a.download = j.name; document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
-    INS.msg = `已下載 ${j.name}（三合一 ${j.three} 位、二合一 ${j.two} 位）。到勞保局 e 化服務系統「批次申報」上傳，三合一、二合一要分開上傳。`;
+    INS.msg = `已下載 ${j.name}（三合一 ${j.three} 位、二合一 ${j.two} 位${j.deps ? `、健保眷屬 ${j.deps} 位` : ''}）。到勞保局 e 化服務系統「批次申報」上傳，三合一、二合一要分開上傳。`;
     ST.syncNow();
   } catch (e) {
     const miss = e.j && e.j.missing;
