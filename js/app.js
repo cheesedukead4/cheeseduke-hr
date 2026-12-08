@@ -5374,6 +5374,8 @@ $('#d-close').addEventListener('click', () => closeDrawer());
 const ofDraft = e => { const k = e.target.dataset && e.target.dataset.of; if (!k || !S.openId) return; (OF.drafts[S.openId] = OF.drafts[S.openId] || {})[k] = e.target.value; };
 $('#d-dyn').addEventListener('input', ofDraft);
 $('#d-dyn').addEventListener('change', ofDraft);
+// 勞健保加保：換「加保格式」「外籍別」就先存起來重畫（二合一不用填健保投保金額，「還缺」和匯出按鈕跟著更新）
+$('#d-dyn').addEventListener('change', e => { const k = e.target.dataset && e.target.dataset.ins; if ((k === 'type' || k === 'foreign') && S.openId && canEdit()) insSave(S.openId, true); });
 $('#obm').addEventListener('click', e => {
   if (e.target.closest('[data-ob-close]')) { closeOb(); return; }
   if (e.target.closest('#ob-send')) sendOb(false);
