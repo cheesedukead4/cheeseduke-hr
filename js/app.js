@@ -173,7 +173,7 @@ const S = {
   openId:null, creating:false, confirm:null, uploading:{}, pendingSlot:null, showId:false,
   rtEdit:{}, rtConfirm:null, imp:null,
   batch:false, sel:new Set(), batchConfirm:false, batchDate:'', jobs:[],
-  mnQ:'', mnOpen:new Set(), mnFocus:'', rtMn:new Set(), rtFocus:'', pipeJump:null, pipeOn:null, mnEdit:null, mnErr:'',   // 工作手冊：正在新增／修改的項目（{id, d: 草稿}）
+  mnQ:'', mnOpen:new Set(), mnFocus:'', mnTab:'list', rtMn:new Set(), rtFocus:'', pipeJump:null, pipeOn:null, mnEdit:null, mnErr:'',   // 工作手冊：正在新增／修改的項目（{id, d: 草稿}）
   lkEdit:null, lkErr:'',   // 工作手冊「常用連結」：正在新增／修改的連結（{id, title, url, note}）
   calMonth:'', calSel:'', calOff:new Set(), calEdit:null, calErr:'',   // 行事曆：顯示的月份、選的日期、關掉的類別、正在新增／修改的事項
   outbox:[], tpl:[], cfg:{company:'起士公爵', place:'', contactName:'', contactPhone:'', replyDays:3},
@@ -3910,8 +3910,26 @@ function lkDelete(){
 }
 function renderManual(){
   const root = $('#manual-view');
-  if (!root.querySelector('#mn-q')) root.innerHTML = `<div class="mn-top"><input class="inp" type="search" id="mn-q" placeholder="搜尋工作項目、說明、程序、路徑" aria-label="搜尋工作手冊"><span class="muted" id="mn-src"></span><span class="sp"></span><span id="mn-addw"></span></div><div id="mn-links"></div><div id="mn-body"></div>`;
+  if (!root.querySelector('#mn-q')) {
+    root.innerHTML = `<div class="pv-seg" id="mn-seg" role="tablist" aria-label="工作手冊"></div><div id="mn-map" role="tabpanel" aria-labelledby="mn-tab-map" hidden></div><div class="mn-top"><input class="inp" type="search" id="mn-q" placeholder="搜尋工作項目、說明、程序、路徑" aria-label="搜尋工作手冊"><span class="muted" id="mn-src"></span><span class="sp"></span><span id="mn-addw"></span></div><div id="mn-links"></div><div id="mn-body" role="tabpanel" aria-labelledby="mn-tab-list"></div>`;
+    if (window.HRWorkMap) HRWorkMap.bind($('#mn-map'), {
+      go: id => { S.mnFocus = id; S.mnOpen.add(id); renderManual(); },
+      spot: k => { if (spotOk(k)) goSpot(k); else toast('要有「例行工作」的權限才能打開'); }
+    });
+  }
+  if (S.mnFocus) S.mnTab = 'list';   // 從別的地方（總覽、水管圖）點某一項：回到工作清單打開那一項
+  const onMap = S.mnTab === 'map' && !!window.HRWorkMap;
+  $('#mn-seg').innerHTML = [['list', '工作清單'], ['map', '水管圖']].map(([k, t]) => `<button class="pv-tab" type="button" role="tab" id="mn-tab-${k}" aria-selected="${(k === 'map') === onMap}" tabindex="${(k === 'map') === onMap ? 0 : -1}" aria-controls="${k === 'map' ? 'mn-map' : 'mn-body'}" data-mn-tab="${k}">${t}</button>`).join('');
+  root.querySelector('.mn-top').hidden = onMap; $('#mn-body').hidden = onMap; $('#mn-map').hidden = !onMap;
   if (!$('#mn-links')) $('#mn-body').insertAdjacentHTML('beforebegin', '<div id="mn-links"></div>');
+  const mp = $('#mn-map');
+  if (onMap) {   // 同步時資料沒變就不重畫（不會把正在看的圓點、說明的焦點弄掉）
+    $('#mn-links').hidden = true;
+    const h = !S.loaded ? '<p class="rt-empty">讀取中…</p>' : !M.meta ? '<p class="rt-empty">還沒有工作手冊。</p>' : HRWorkMap.html(M.items);
+    if (mp._wm !== h) { mp.innerHTML = h; mp._wm = h; }
+    return;
+  }
+  $('#mn-links').hidden = false; mp.innerHTML = ''; mp._wm = '';
   if (S.mnEdit && !canManual()) S.mnEdit = null;
   if (S.lkEdit && !canLinks()) S.lkEdit = null;
   const a = document.activeElement, inBody = a && root.contains(a) && /^(mnf|lkf)-/.test(a.id || '') ? a.id : '';
@@ -5599,6 +5617,8 @@ function mnField(t){
 $('#manual-view').addEventListener('change', e => mnField(e.target));
 $('#manual-view').addEventListener('submit', e => { if (e.target.id === 'mn-form') { e.preventDefault(); mnSave(); } else if (e.target.id === 'lk-form') { e.preventDefault(); lkSave(); } });
 $('#manual-view').addEventListener('keydown', e => {
+  const tb = e.target.closest && e.target.closest('[data-mn-tab]');
+  if (tb && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); S.mnTab = S.mnTab === 'map' ? 'list' : 'map'; renderManual(); const b = document.getElementById('mn-tab-' + S.mnTab); if (b) b.focus(); return; }
   if (e.key === 'Escape' && S.mnEdit && e.target.closest('#mn-form')) { e.preventDefault(); mnStopEdit(); }
   else if (e.key === 'Escape' && S.lkEdit && e.target.closest('#lk-form')) { e.preventDefault(); lkStop(); }
 });
@@ -5613,6 +5633,8 @@ $('#manual-view').addEventListener('click', e => {
   else if (act === 'del') lkDelete();
 });
 $('#manual-view').addEventListener('click', e => {
+  const tb = e.target.closest('[data-mn-tab]');   // v111：工作清單｜水管圖
+  if (tb) { S.mnTab = tb.dataset.mnTab; renderManual(); const b = document.getElementById('mn-tab-' + S.mnTab); if (b) b.focus(); return; }
   const sp = e.target.closest('[data-spot]');   // 程序裡的看板位置、按鈕名稱
   if (sp) { goSpot(sp.dataset.spot, sp.dataset.spotBtn); return; }
   const rt = e.target.closest('[data-mn-rt]');   // 到例行工作打勾
