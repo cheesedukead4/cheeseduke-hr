@@ -2937,7 +2937,10 @@ function mwHTML(){
  * 身分（正職／兼職／工讀）照看板員工名單（班表 → 員工名單）的工號對，對不到就空白。 */
 const BD = {month:'', busy:false, prog:'', err:'', steps:[], msg:''};
 const BD_KEEP = 13;
-const bdNext = m => { const [y, mo] = m.split('-').map(Number), d = new Date(y, mo, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
+const bdAdd = (m, k) => { const [y, mo] = m.split('-').map(Number), d = new Date(y, mo - 1 + k, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
+const bdNext = m => bdAdd(m, 1);
+const BD_BACK = 6, BD_AHEAD = 12;   // v110：月份下拉選單從 6 個月前到 12 個月後，人資自己選
+const bdOk = m => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(m || ''));
 const bdMd = s => /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(String(s || ''));
 const bdDay = s => `${+s.slice(0, 2)}/${+s.slice(3)}`;
 const bdRows = r => (Array.isArray(r.rows) ? r.rows : []).filter(x => x && typeof x === 'object' && bdMd(x.md)).slice(0, 500)
@@ -2946,7 +2949,7 @@ function bdRec(m){ const r = ST.get('bday', m); return r && Array.isArray(r.rows
 async function bdFetch(){
   if (BD.busy) return;
   const month = BD.month;
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) { BD.err = '月份不對。'; BD.steps = []; renderApollo(); return; }
+  if (!bdOk(month)) { BD.err = '月份不對。'; BD.steps = []; renderApollo(); return; }
   BD.busy = true; BD.err = ''; BD.steps = []; BD.msg = ''; BD.prog = '找小幫手…'; renderApollo();
   const prog = x => { BD.prog = x; renderApollo(); };
   try {
@@ -2981,8 +2984,11 @@ async function bdCopy(){
 function bdHTML(){
   if (!canRoutine()) return '';
   const cm = curMonth(), nm = bdNext(cm);
-  if (!BD.month) BD.month = cm;
-  const m = BD.month, ml = `${+m.slice(5)} 月`, rec = bdRec(m), td = today(), y = m.slice(0, 4);
+  if (!bdOk(BD.month)) BD.month = cm;
+  const m = BD.month, y = m.slice(0, 4), ml = `${y === cm.slice(0, 4) ? '' : y + ' 年 '}${+m.slice(5)} 月`, rec = bdRec(m), td = today();
+  const opts = Array.from({length:BD_BACK + BD_AHEAD + 1}, (_, i) => bdAdd(cm, i - BD_BACK));
+  if (!opts.includes(m)) opts.push(m);
+  const optHTML = opts.map(v => `<option value="${v}"${v === m ? ' selected' : ''}>${v.slice(0, 4)} 年 ${+v.slice(5)} 月${v === cm ? '（本月）' : v === nm ? '（下個月）' : ''}${bdRec(v) ? '・讀過' : ''}</option>`).join('');
   const staff = new Map((ST.list('staff') || []).filter(s => s && s.no).map(s => [s.no, s])), kindOf = no => { const s = staff.get(no); return s && s.kind ? s.kind : ''; };
   const rows = rec ? rec.rows.filter(x => x && bdMd(x.md)) : [];
   const tbl = rows.length ? `<div class="mw-tw"><table class="mw-tbl bd-tbl"><thead><tr><th scope="col">生日</th><th scope="col">姓名</th><th scope="col">部門</th><th scope="col">身分</th></tr></thead><tbody>
@@ -2995,8 +3001,8 @@ function bdHTML(){
     <div class="cal-fa"><button class="btn sm" type="button" data-bd="copy">複製名單</button></div></div>`
     : `<p class="muted">${ml}還沒從 Apollo 讀過：按「從 Apollo 讀壽星」。</p>`;
   return `<section class="ov-card an-card bd-card" aria-labelledby="bd-h"><header class="ov-h"><h2 id="bd-h">本月壽星（Apollo）</h2></header>
-    <p class="muted">每月 10 號前「生日員福作業」：按「從 Apollo 讀壽星」，小幫手在你已登入的 Apollo 讀在職同仁的生日（只讀），列出這個月生日的人數和姓名，再跟排單人員確認蛋糕、看員福禮券額度夠不夠。看板只存姓名、部門和幾月幾號，不存出生年、身分證。要用裝了 104 小幫手（1.13.0 以上）的 Chrome。</p>
-    <div class="an-bar"><div class="an-q" role="group" aria-label="選月份">${[['m0', '本月', cm], ['m1', '下個月', nm]].map(([k, t, v]) => `<button class="btn sm" type="button" data-bd="${k}" aria-pressed="${m === v}">${t}（${+v.slice(5)} 月）</button>`).join('')}</div>
+    <p class="muted">每月 10 號前「生日員福作業」：先選月份（預設本月，也可以選之後或之前的月份），按「從 Apollo 讀壽星」，小幫手在你已登入的 Apollo 讀在職同仁的生日（只讀），列出那個月生日的人數和姓名，再跟排單人員確認蛋糕、看員福禮券額度夠不夠。看板只存姓名、部門和幾月幾號，不存出生年、身分證。要用裝了 104 小幫手（1.13.0 以上）的 Chrome。</p>
+    <div class="an-bar"><div class="an-q" role="group" aria-label="快速選月份">${[['m0', '本月', cm], ['m1', '下個月', nm]].map(([k, t, v]) => `<button class="btn sm" type="button" data-bd="${k}" aria-pressed="${m === v}"${BD.busy ? ' disabled' : ''}>${t}（${+v.slice(5)} 月）</button>`).join('')}</div><div class="f"><label for="bd-month">月份</label><select id="bd-month"${BD.busy ? ' disabled' : ''}>${optHTML}</select></div>
       <button class="btn primary" type="button" data-bd="fetch"${BD.busy ? ' disabled' : ''}>從 Apollo 讀壽星</button>${BD.busy && BD.prog ? `<span class="muted" role="status">${esc(BD.prog)}</span>` : ''}</div>
     ${BD.err ? `<div class="cal-err" role="alert"><p>${esc(BD.err)}</p>${BD.steps.length ? `<ol>${BD.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}</div>` : ''}
     ${body}${BD.msg ? `<p class="nf-ok" role="status">${esc(BD.msg)}</p>` : ''}</section>`;
@@ -5229,6 +5235,7 @@ av.addEventListener('change', e => {
   else if (t.id === 'an-target') AN.target = t.value;
   else if (t.id === 'ot-target') { OT.target = t.value; OT.sent = ''; }
   else if (t.id === 'ot-sel') { OT.sel = t.value; OT.del = ''; renderApollo(); const el = document.getElementById('ot-sel'); if (el) el.focus(); }
+  else if (t.id === 'bd-month') { if (bdOk(t.value)) { BD.month = t.value; BD.err = ''; BD.msg = ''; renderApollo(); const el = document.getElementById('bd-month'); if (el) el.focus(); } }
   else if (t.dataset && t.dataset.mwK) {   // 勾誰是移工：記在 MW.pick（整頁重畫時不會不見）
     if (!MW.pick) MW.pick = new Set();
     if (t.checked) MW.pick.add(t.dataset.mwK); else MW.pick.delete(t.dataset.mwK);
