@@ -4,6 +4,7 @@
  * 頁面（網址 #overview #cal #recruit #pipeline #routine #apollo #manual #sched #users）：總覽、行事曆、招募、新進人員・勞健保、例行工作、Apollo 相關工作、工作手冊、班表、管理（只有管理員）。
  *   「Apollo 相關工作」（2026-12-06）：要讀 Apollo 的三個工具（Apollo 出勤・簽核、加班補休時數、出缺勤異常）放在同一頁，不跟總覽、例行工作混在一起。
  *   「行事曆」把面試、報到、工作手冊的到期／週期事項、每週例行會議、LINE 定時通知、班表設定的國定假日排在月曆上（只是彙整，不另外存資料）。
+ *     v112（2026-12-10）：週／月／年三種檢視（像 Google 日曆）；國定假日加上政府辦公日曆表（js/tw-holidays.js）；工作手冊、例行工作的日子遇到六日或國定假日提前到前一個上班日（workBefore）。
  *   頁面之間的連動（2026-12-03 整理）：例行工作這一期打勾（rtCheckMap／rtInPeriod）→ 總覽、工作手冊的到期提醒不再出現，行事曆標「已完成」；
  *   總覽、行事曆、工作手冊點例行工作的項目 → 例行工作頁跳到那一項（S.rtFocus：rt:項目 id、nf LINE 定時通知；an 出缺勤異常、ot 加班補休時數、ap 出勤・簽核 是 Apollo 相關工作頁）；
  *   工作手冊「設 LINE 提醒」→ 例行工作頁的 LINE 定時通知帶入那一項（notify.mn 記得是哪一項，工作手冊顯示「LINE 提醒」）。
@@ -175,7 +176,7 @@ const S = {
   batch:false, sel:new Set(), batchConfirm:false, batchDate:'', jobs:[],
   mnQ:'', mnOpen:new Set(), mnFocus:'', mnTab:'list', rtMn:new Set(), rtFocus:'', pipeJump:null, pipeOn:null, mnEdit:null, mnErr:'',   // 工作手冊：正在新增／修改的項目（{id, d: 草稿}）
   lkEdit:null, lkErr:'',   // 工作手冊「常用連結」：正在新增／修改的連結（{id, title, url, note}）
-  calMonth:'', calSel:'', calOff:new Set(), calEdit:null, calErr:'',   // 行事曆：顯示的月份、選的日期、關掉的類別、正在新增／修改的事項
+  calMonth:'', calSel:'', calOff:new Set(), calEdit:null, calErr:'', calView:(() => { try { const v = localStorage.getItem('hr_calView'); return ['week','month','year'].includes(v) ? v : 'month'; } catch { return 'month'; } })(),   // v112：週／月／年   // 行事曆：顯示的月份、選的日期、關掉的類別、正在新增／修改的事項
   outbox:[], tpl:[], cfg:{company:'起士公爵', place:'', contactName:'', contactPhone:'', replyDays:3},
   chat:{unread:0, total:0, items:[]}, chatAll:false
 };
@@ -1116,8 +1117,9 @@ function rtDueIn(x, ym){
   if (x.freq === 'yearly' && (x.months || []).includes(m) && !(x.months || []).includes(m + 1)) return mdayOf(x, y, m);
   return '';
 }
-/** 這一次的最後完成日（每年：這一次最後一個月的 N 號） */
-function rtDeadline(r){
+/** 這一次的最後完成日（每年：這一次最後一個月的 N 號）；遇到放假日提前到前一個上班日 */
+function rtDeadline(r){ return workBefore(rtDeadlineRaw(r)); }
+function rtDeadlineRaw(r){
   const d = new Date();
   if (r.freq === 'weekly') {   // 每週：這週（週一到週日）的星期幾
     if (!(r.weekday >= 0)) return '';
@@ -1152,6 +1154,18 @@ function rtDueAlerts(){
 /** 到期提醒：下一次的日期（每年的日期過了 14 天就算明年的；每月幾號過了 3 天就算下個月的） */
 const dueGrace = d => d.type === 'date' ? 30 : d.type === 'mday' ? 3 : 14;
 const mdayOf = (d, y, m) => { const last = new Date(y, m, 0).getDate(); return `${y}-${pad(m)}-${pad(Math.min(d.day, last))}`; };   // m：1–12
+/* ---------- 放假日提前（v112，2026-12-10 使用者：「行事曆上有遇到六日及國定假日則提前」） ----------
+ * 放假日＝週六日、政府辦公日曆表的放假日（js/tw-holidays.js）、班表「每月設定」填的國定假日。
+ * 工作手冊的到期日、例行工作的最後完成日（含每週的）遇到放假日，提前到前一個上班日：行事曆、總覽提醒、例行工作、工作手冊、LINE 到期提醒都照提前後的日子。
+ * 「這一期打勾了沒」還是看原本的日子（例：1/1 的提前到 12/31，還是算 1 月那一期）。面試、報到、自訂事項、LINE 定時通知不動。 */
+const TWH = () => (window.HRHol && HRHol.names) || {};
+function schedHol(ym){ const h = obj(ST.get('sched', ym + '|_m')).hol; return Array.isArray(h) ? h.map(d => parseInt(d, 10)).filter(n => n >= 1 && n <= 31) : []; }
+const wdOf = x => new Date(x + 'T00:00:00').getDay();
+function isOffDay(x){ const w = wdOf(x); return w === 0 || w === 6 || !!TWH()[x] || schedHol(x.slice(0, 7)).includes(+x.slice(8, 10)); }
+const workBefore = x => { if (!isDate(x)) return x; let k = 0; while (k++ < 21 && isOffDay(x)) x = addDays(x, -1); return x; };
+const ymShift = (ym, k) => { const d = new Date(+ym.slice(0, 4), +ym.slice(5, 7) - 1 + k, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
+/** 提前的說明：原本 5/1（六・勞動節）放假，提前到這天 */
+function movedTxt(raw){ const w = wdOf(raw), n = TWH()[raw] || (w === 0 || w === 6 ? '' : '國定假日'); return `原本 ${md(raw)}（${WD7[w]}${n ? '・' + n : ''}）放假，提前到這天`; }
 function dueNext(d, t){
   if (d.type === 'date') return d.date;
   const y = +t.slice(0, 4);
@@ -1189,10 +1203,10 @@ function mnReminders(){
     const c = ck.get(i.id);
     for (const d of i.dues) {
       if (d.type === 'mday' && i.sec === 'routine' && mnDay(i)) continue;   // 例行工作有最後完成日：由例行工作提醒（打勾後就不提醒）
-      const date = dueNext(d, t), n = dayDiff(t, date);
-      if (c && c.st && rtInPeriod(c, date)) continue;   // 例行工作這一期已經打勾了
+      const raw = dueNext(d, t), date = workBefore(raw), n = dayDiff(t, date);   // date：遇到放假日提前後
+      if (c && c.st && rtInPeriod(c, raw)) continue;      // 例行工作這一期已經打勾了（期間看原本的日子）
       if (mnFinCovers(i, d, date)) continue;              // 不定期、專案性的工作打勾完成了
-      if (isFinite(n) && n <= d.lead && n >= -dueGrace(d)) out.push({i, d, date, n, c});
+      if (isFinite(n) && n <= d.lead && n >= -dueGrace(d)) out.push({i, d, date, raw, n, c});
     }
   }
   return out.sort((a, b) => a.n - b.n);
@@ -1207,7 +1221,7 @@ function mnFin(i){
   const fd = ymd(new Date(i.fin.at)), t = today();
   for (const d of i.dues) {   // 打勾之後，說明裡的另一個日期又進入提醒期間：算新的一次
     if (d.type === 'date' && d.date === i.due) continue;
-    const x = dueNext(d, t);
+    const x = workBefore(dueNext(d, t));
     if (dayDiff(fd, x) > d.lead && dayDiff(t, x) <= d.lead) return null;
   }
   return i.fin;
@@ -2558,9 +2572,9 @@ function rtToolHost(){
 function rtItemHTML(r, st){
   const checked = !!(st && st.at);
   const ck = ckOf(r), cid = esc(`chk-${r.freq}-${ck}`), mi = r.sheet ? M.byId.get(r.id) : null, open = !!mi && S.rtMn.has(r.id);
-  const dl = rtDeadline(r), n = dl ? dayDiff(today(), dl) : NaN, urgent = dl && !checked && n <= 3;
+  const dlRaw = rtDeadlineRaw(r), dl = workBefore(dlRaw), n = dl ? dayDiff(today(), dl) : NaN, urgent = dl && !checked && n <= 3;
   const sched = r.sheet ? ((r.freq === 'monthly' || r.freq === 'weekly') && dl ? '' : r.due) : (r.when || '');   // 工作手冊的週期文字；每週／每月有最後完成日就不用再寫
-  const dlTxt = dl ? `最後完成日 ${dayLabel(dl)}${checked ? '' : n < 0 ? `・已過 ${-n} 天` : n === 0 ? '・今天' : n <= 3 ? `・還有 ${n} 天` : ''}` : '';
+  const dlTxt = dl ? `最後完成日 ${dayLabel(dl)}${dl !== dlRaw ? `（${md(dlRaw)} 放假，提前）` : ''}${checked ? '' : n < 0 ? `・已過 ${-n} 天` : n === 0 ? '・今天' : n <= 3 ? `・還有 ${n} 天` : ''}` : '';
   const due = [sched, dlTxt].filter(Boolean).join('・'), note = r.sheet ? '' : r.due;
   return `<li class="rt-item${checked ? ' checked' : ''}" data-rt-id="${esc(r.id)}"><input type="checkbox" id="${cid}" data-rt="check" data-id="${esc(ck)}" data-freq="${r.freq}"${checked ? ' checked' : ''}>
     <label for="${cid}"><span class="rt-t">${esc(r.title)}</span>${due ? `<span class="rt-due${urgent ? ' urgent' : ''}">${esc(due)}</span>` : ''}${note ? `<span class="rt-note">${esc(note)}</span>` : ''}${checked ? `<span class="rt-by">${fmtTime(st.at)}${st.by ? '・' + esc(st.by) : ''}</span>` : ''}</label>
@@ -3436,10 +3450,10 @@ function duePlan(){
     const c = ck.get(i.id);
     for (const d of i.dues) {
       if (d.type === 'mday') continue;
-      const xs = new Set();
-      for (let k = 0; k <= 13; k++) { const x = dueInMonth(d, dueYm(k)); if (x && x >= t) xs.add(x); }
-      for (const x of xs) {
-        if ((c && c.st && rtInPeriod(c, x)) || mnFinCovers(i, d, x)) continue;   // 這一期打勾了、不定期的做完了
+      const xs = new Map();   // 提前後的到期日 → 原本的日子
+      for (let k = 0; k <= 13; k++) for (const o of duesInMonth(d, dueYm(k))) if (o.date >= t) xs.set(o.date, o.raw);
+      for (const [x, raw] of xs) {
+        if ((c && c.st && rtInPeriod(c, raw)) || mnFinCovers(i, d, x)) continue;   // 這一期打勾了、不定期的做完了
         for (const s of new Set([addDays(x, -d.lead), d.lead > 7 ? addDays(x, -7) : x, x])) {
           if (s < t || s > end) continue;
           if (!plan.has(s)) plan.set(s, []);
@@ -3740,7 +3754,7 @@ function mnCardHTML(i){
   const t = today(), c = MN_CK && MN_CK.get(i.id), nfs = nfList().filter(x => x.mn === i.id);
   const dlt = i.kind === 'daily' ? '' : mnDeadlineText(i), hasDay = !!mnDay(i);
   const f = mnFin(i), one = mnOneOff(i);
-  const dues = i.dues.filter(d => !(d.type === 'mday' && hasDay) && !(d.type === 'date' && d.date === i.due)).map(d => { const x = dueNext(d, t), n = dayDiff(t, x), lb = d.label || '到期', ok = (c && c.st && rtInPeriod(c, x)) || mnFinCovers(i, d, x), w = !ok && isFinite(n) && n <= d.lead && n >= -dueGrace(d); return {w, n:isFinite(n) && n >= 0 ? n : 9999, h:chip(d.type === 'date' && /\d/.test(lb) ? lb : `${lb}・${md(x)}`, w ? 'warn' : '')}; });
+  const dues = i.dues.filter(d => !(d.type === 'mday' && hasDay) && !(d.type === 'date' && d.date === i.due)).map(d => { const raw = dueNext(d, t), x = workBefore(raw), n = dayDiff(t, x), lb = d.label || '到期', ok = (c && c.st && rtInPeriod(c, raw)) || mnFinCovers(i, d, x), w = !ok && isFinite(n) && n <= d.lead && n >= -dueGrace(d); return {w, n:isFinite(n) && n >= 0 ? n : 9999, h:chip(d.type === 'date' && /\d/.test(lb) ? lb : `${lb}・${md(x)}`, w ? 'warn' : '')}; });
   const many = dues.length > 3, shown = many ? dues.map((d, k) => Object.assign({k}, d)).sort((a, b) => (b.w - a.w) || (a.n - b.n) || (a.k - b.k)).slice(0, 2).sort((a, b) => a.k - b.k) : dues;
   const chips = [chip(mnCycText(i)), dlt && chip(`最後完成日 ${dlt}`), i.owner && chip(i.owner), c && c.st && chip(`這一期已完成・${md(ymd(new Date(c.st.at)))}${c.st.by ? ' ' + c.st.by : ''}`, 'ok'),
     f && chip(`已完成・${md(ymd(new Date(f.at)))}${f.by ? ' ' + f.by : ''}`, 'ok'), one && !f && i.fin && chip(`上次完成・${md(ymd(new Date(i.fin.at)))}${i.fin.by ? ' ' + i.fin.by : ''}`)]
@@ -3780,7 +3794,7 @@ function mnParseText(d){
   if (!window.HRManualParse) return '';
   const raw = mnDraftRaw(d), x = cleanManual(Object.assign({id:'x'}, raw, {title:raw.title || 'x'}, mnDerive(raw)));
   const dl = x.kind === 'daily' ? '當天' : mnDeadlineText(x) || '還沒設定';
-  const t = today(), ds = x.dues.filter(u => !(u.type === 'mday' && mnDay(x))).map(u => md(dueNext(u, t)));
+  const t = today(), ds = x.dues.filter(u => !(u.type === 'mday' && mnDay(x))).map(u => md(workBefore(dueNext(u, t))));
   return `最後完成日：${dl}${x.kind === 'yearly' || x.kind === 'monthly' || x.kind === 'weekly' ? '（例行工作依這天排序，快到或過了還沒打勾會提醒）' : ''}${ds.length ? `；到期提醒 ${ds.length} 個（${ds.slice(0, 5).join('、')}${ds.length > 5 ? '…' : ''}）` : ''}`;
 }
 function mnFormHTML(){
@@ -3964,8 +3978,8 @@ function renderManual(){
 const CAL_KINDS = [['own','自訂事項'],['iv','面試'],['start','報到'],['due','工作手冊'],['wk','例行工作'],['nf','LINE 通知'],['hol','國定假日']];
 const CAL_LABEL = Object.fromEntries(CAL_KINDS), CAL_ORD = {hol:0, iv:1, own:2, start:3, due:4, wk:5, nf:6};
 const realDate = x => isDate(x) && new Date(x + 'T00:00:00').getDate() === +x.slice(8, 10);
-/** 工作手冊的一個提醒在 ym 這個月落在哪一天（沒有就回傳 ''） */
-function dueInMonth(d, ym){
+/** 工作手冊的一個提醒在 ym 這個月原本是哪一天（沒有就回傳 ''） */
+function dueRawIn(d, ym){
   const y = +ym.slice(0, 4), m = +ym.slice(5, 7);
   if (d.type === 'date') return d.date.startsWith(ym) ? d.date : '';
   if (d.type === 'md') { const x = `${y}-${d.md}`; return realDate(x) && x.startsWith(ym) ? x : ''; }
@@ -3973,6 +3987,14 @@ function dueInMonth(d, ym){
   if (d.month !== m) return '';
   return d.type === 'mstart' ? `${ym}-01` : ymd(new Date(y, m, 0));
 }
+/** 工作手冊的一個提醒遇到放假日提前後，落在 ym 這個月的日子：[{ date：提前後, raw：原本 }]（下個月月初的提前到這個月也算） */
+function duesInMonth(d, ym){
+  const out = [];
+  for (const k of [ym, ymShift(ym, 1)]) { const raw = dueRawIn(d, k); if (!raw) continue; const date = workBefore(raw); if (date.startsWith(ym) && !out.some(o => o.date === date)) out.push({date, raw}); }
+  return out;
+}
+/** ym 這個月的每一天，再加下個月前 14 天（那幾天遇到連假提前，可能落在這個月） */
+function calRawDays(ym){ const out = [], end = `${ymShift(ym, 1)}-14`; for (let x = `${ym}-01`; x <= end; x = addDays(x, 1)) out.push(x); return out; }
 function calEvents(ym){
   const ev = [], inM = d => realDate(d) && d.startsWith(ym);
   for (const h of S.hires.values()) {
@@ -3983,19 +4005,22 @@ function calEvents(ym){
     if (inM(st)) ev.push({k:'start', date:st, time:'', title:`報到 ${nm(h)}`, sub:[h.position, h.dept, '當天加勞保、就保'].filter(Boolean).join('・'), open:h.id});
   }
   if (R.meta) for (const r of extItems('x_booked', false)) if (inM(r.ivD)) ev.push({k:'iv', date:r.ivD, time:r.ivT || '', title:`面試 ${r.name}`, sub:[r.job, r.formFill === '已填寫' ? '人事表已填' : '人事表未填'].filter(Boolean).join('・'), go:'x_booked'});
-  const y = +ym.slice(0, 4), m = +ym.slice(5, 7), last = new Date(y, m, 0).getDate(), ck = rtCheckMap();
+  const y = +ym.slice(0, 4), m = +ym.slice(5, 7), last = new Date(y, m, 0).getDate(), ck = rtCheckMap(), days = calRawDays(ym);
   const st = (id, date) => { const c = ck.get(id); return c && rtInPeriod(c, date) ? {rt:id, done:!!c.st} : {}; };   // 這一期的例行工作：點了到例行工作那一項、打勾了標「已完成」
   if (M.meta) {
     for (const i of M.items) {
       for (const d of i.dues) {
         if (d.type === 'mday' && i.sec === 'routine' && mnDay(i)) continue;   // 有最後完成日的例行工作，下面另外放
-        const x = dueInMonth(d, ym); if (x) ev.push({k:'due', date:x, time:'', title:d.label || i.title, sub:`${i.title}・提前 ${d.lead} 天提醒`, mn:i.id, ...st(i.id, x), ...(mnFinCovers(i, d, x) ? {done:true} : {})});
+        for (const o of duesInMonth(d, ym)) ev.push({k:'due', date:o.date, time:'', title:d.label || i.title, sub:`${i.title}・提前 ${d.lead} 天提醒${o.raw !== o.date ? '・' + movedTxt(o.raw) : ''}`, mn:i.id, moved:o.raw !== o.date ? o.raw : '', ...st(i.id, o.raw), ...(mnFinCovers(i, d, o.date) ? {done:true} : {})});
       }
       if (i.sec === 'routine' && i.kind === 'weekly' && i.weekday >= 0)
-        for (let dd = 1; dd <= last; dd++) if (new Date(y, m - 1, dd).getDay() === i.weekday) { const x = `${ym}-${pad(dd)}`; ev.push({k:'wk', date:x, time:'', title:i.title, sub:`每週${WD7[i.weekday]}${i.owner ? '・' + i.owner : ''}`, mn:i.id, ...st(i.id, x)}); }
+        for (const raw of days) if (wdOf(raw) === i.weekday) { const x = workBefore(raw); if (x.startsWith(ym)) ev.push({k:'wk', date:x, time:'', title:i.title, sub:`每週${WD7[i.weekday]}${i.owner ? '・' + i.owner : ''}${x !== raw ? '・' + movedTxt(raw) : ''}`, mn:i.id, moved:x !== raw ? raw : '', ...st(i.id, raw)}); }
     }
   }
-  for (const x of rtWithDay()) { const d = rtDueIn(x, ym); if (d) ev.push({k:'wk', date:d, time:'', title:x.title, sub:`例行工作・最後完成日${x.note ? '・' + x.note : ''}`, ...(x.mn ? {mn:x.mn} : {go2:'routine'}), ...st(x.mn || x.id, d)}); }
+  for (const x of rtWithDay()) for (const k of [ym, ymShift(ym, 1)]) {
+    const raw = rtDueIn(x, k); if (!raw) continue;
+    const d = workBefore(raw); if (d.startsWith(ym)) ev.push({k:'wk', date:d, time:'', title:x.title, sub:`例行工作・最後完成日${x.note ? '・' + x.note : ''}${d !== raw ? '・' + movedTxt(raw) : ''}`, moved:d !== raw ? raw : '', ...(x.mn ? {mn:x.mn} : {go2:'routine'}), ...st(x.mn || x.id, raw)});
+  }
   for (const x of nfList()) {   // LINE 定時通知（每天的不排，太多）
     if (!x.on) continue;
     const add = d => ev.push({k:'nf', date:d, time:x.time, title:x.title, sub:`LINE 定時通知・${NF.st ? '發到' + nfTargetName(x.to) : nfWhen(x)}`, go2:'routine', focus:'nf'});
@@ -4004,8 +4029,11 @@ function calEvents(ym){
     else if (x.cyc === 'once' && x.date.startsWith(ym)) add(x.date);
   }
   for (const x of calOwnList()) if (x.date.startsWith(ym)) ev.push({k:'own', date:x.date, time:x.time, title:x.title, sub:[x.createdBy && `${x.createdBy} 新增`, x.updatedBy && x.updatedBy !== x.createdBy && `${x.updatedBy} 修改`].filter(Boolean).join('・'), note:x.note, ev:x.id});
-  const hol = obj(ST.get('sched', ym + '|_m')).hol;
-  if (Array.isArray(hol)) for (const d of hol) { const x = `${ym}-${pad(parseInt(d, 10))}`; if (realDate(x)) ev.push({k:'hol', date:x, time:'', title:'國定假日', sub:'班表「每月設定」填的國定假日'}); }
+  const names = TWH(), sh = new Set(schedHol(ym));   // 國定假日：政府辦公日曆表（有名稱）＋班表「每月設定」
+  for (let dd = 1; dd <= last; dd++) {
+    const x = `${ym}-${pad(dd)}`, hn = names[x], inS = sh.has(dd);
+    if (hn || inS) ev.push({k:'hol', date:x, time:'', title:hn || '國定假日', sub:hn ? `政府辦公日曆表${inS ? '・班表也設了國定假日' : ''}` : '班表「每月設定」填的國定假日'});
+  }
   const key = e => `${e.date}${CAL_ORD[e.k]}${e.time || '99:99'}`;
   return ev.filter(e => !S.calOff.has(e.k)).sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
 }
@@ -4015,9 +4043,11 @@ function calOwnList(){
     .map(r => ({id:String(r.id), date:r.date, time:/^\d{2}:\d{2}$/.test(r.time || '') ? r.time : '', title:r.title.slice(0, 60), note:typeof r.note === 'string' ? r.note.slice(0, 500) : '',
       createdAt:r.createdAt || 0, createdBy:typeof r.createdBy === 'string' ? r.createdBy : '', updatedBy:typeof r.updatedBy === 'string' ? r.updatedBy : ''}));
 }
-function calRowHTML(e){
-  const attr = e.ev ? (canEdit() ? `data-cal-edit="${esc(e.ev)}" aria-label="修改事項：${esc(e.title)}"` : '') : e.open && S.hires.has(e.open) ? `data-open="${esc(e.open)}"`
+/** 點事項要去哪裡（沒有就回傳 ''） */
+const calAttr = e => e.ev ? (canEdit() ? `data-cal-edit="${esc(e.ev)}" aria-label="修改事項：${esc(e.title)}"` : '') : e.open && S.hires.has(e.open) ? `data-open="${esc(e.open)}"`
     : e.rt ? `data-go="routine" data-focus="rt:${esc(e.rt)}"` : e.mn ? `data-mn-go="${esc(e.mn)}"` : e.go ? `data-go="recruit" data-tab="${e.go}"` : e.go2 ? `data-go="${e.go2}"${e.focus ? ` data-focus="${e.focus}"` : ''}` : '';
+function calRowHTML(e){
+  const attr = calAttr(e);
   const inner = `<span class="cal-mark k-${e.k}" aria-hidden="true"></span><span class="ov-who"><span class="ov-name">${esc(e.title)}</span>${e.sub ? `<span class="ov-sub">${esc(e.sub)}</span>` : ''}${e.note ? `<span class="cal-note">${lineHTML(e.note)}</span>` : ''}</span>${e.done ? chip('已完成', 'ok') : chip(e.time || CAL_LABEL[e.k])}`;
   return `<li>${attr ? `<button class="ov-row" type="button" ${attr}>${inner}</button>` : `<div class="ov-row cal-static">${inner}</div>`}</li>`;
 }
@@ -4073,44 +4103,108 @@ function calDelete(){
   renderCal();
   toast(`已刪除事項：${old.title}`, () => { ST.save('events', old); renderCal(); });
 }
+/* ---------- 週／月／年檢視（v112，2026-12-10 使用者：「參考 google 行事曆 年/周/月」） ----------
+ * 三種檢視右邊都是選的那一天的清單（新增、修改事項也在那裡）。S.calSel 一定在 S.calMonth 那個月；選的檢視存在這台裝置（hr_calView）。
+ * 週：選的那天所在的一週（週日到週六），每天列出全部事項，點了直接打開那一項；月：原本的月曆；年：12 個小月曆，有事的日子下面一個點，點月份打開那個月。
+ * 方向鍵：左右換一天、上下換一週（年曆只有選的那天可以 Tab 到）。 */
+const CAL_VIEWS = [['week', '週'], ['month', '月'], ['year', '年']];
+const calSaveView = () => { try { localStorage.setItem('hr_calView', S.calView); } catch {} };
+/** 這幾個月的事項，依日期分組 */
+function calBy(yms){
+  const by = new Map();
+  if (S.loaded) for (const ym of yms) for (const e of calEvents(ym)) { if (!by.has(e.date)) by.set(e.date, []); by.get(e.date).push(e); }
+  return by;
+}
+const calHolName = list => { const h = list.find(e => e.k === 'hol'); return h ? h.title : ''; };
+const calEvLabel = e => `${e.done ? '✓ ' : ''}${e.time ? `<b>${esc(e.time)}</b> ` : ''}${esc(e.title)}`;
+const calDayLabel = (date, t, hn, n) => `${+date.slice(5, 7)} 月 ${+date.slice(8, 10)} 日（${WD7[wdOf(date)]}）${date === t ? '，今天' : ''}${hn ? '，' + hn : ''}${n ? `，${n} 件事` : ''}`;
+function calWeekLabel(a, b){
+  const [ya, ma, da] = a.split('-').map(Number), [yb, mb, db] = b.split('-').map(Number);
+  return ya !== yb ? `${ya} 年 ${ma} 月 ${da} 日 – ${yb} 年 ${mb} 月 ${db} 日` : ma !== mb ? `${ya} 年 ${ma} 月 ${da} 日 – ${mb} 月 ${db} 日` : `${ya} 年 ${ma} 月 ${da} – ${db} 日`;
+}
+function calMonthHTML(ym, by, t){
+  const y = +ym.slice(0, 4), m = +ym.slice(5, 7), first = new Date(y, m - 1, 1).getDay(), last = new Date(y, m, 0).getDate(), cells = [];
+  for (let k = 0; k < first; k++) cells.push('<div class="cal-cell blank" aria-hidden="true"></div>');
+  for (let dd = 1; dd <= last; dd++) {
+    const date = `${ym}-${pad(dd)}`, list = by.get(date) || [], wd = (first + dd - 1) % 7, hn = calHolName(list), shown = list.filter(e => e.k !== 'hol');
+    const evs = shown.slice(0, 3).map(e => `<span class="cal-ev k-${e.k}${e.done ? ' done' : ''}" title="${esc(e.title)}${e.done ? '（已完成）' : ''}${e.moved ? `（原本 ${md(e.moved)}，放假提前）` : ''}">${calEvLabel(e)}</span>`).join('') + (shown.length > 3 ? `<span class="cal-more">還有 ${shown.length - 3} 件</span>` : '');
+    const dots = shown.slice(0, 4).map(e => `<i class="k-${e.k}"></i>`).join('');
+    cells.push(`<button type="button" class="cal-cell${date === t ? ' today' : ''}${date === S.calSel ? ' sel' : ''}${hn || wd === 0 || wd === 6 ? ' off' : ''}${hn ? ' hol' : ''}" data-cal-day="${date}" aria-pressed="${date === S.calSel}" aria-label="${calDayLabel(date, t, hn, shown.length)}"><span class="cal-n">${dd}</span>${hn ? `<span class="cal-hol">${esc(hn)}</span>` : ''}<span class="cal-evs">${evs}</span><span class="cal-dots" aria-hidden="true">${dots}</span></button>`);
+  }
+  while (cells.length % 7) cells.push('<div class="cal-cell blank" aria-hidden="true"></div>');
+  return `<div class="cal-grid" id="cal-main" role="tabpanel" aria-labelledby="cal-vw-month"><div class="cal-wd" aria-hidden="true">${[...WD7].map((w, i) => `<span${i === 0 || i === 6 ? ' class="off"' : ''}>${w}</span>`).join('')}</div><div class="cal-days">${cells.join('')}</div></div>`;
+}
+function calWeekHTML(days, by, t){
+  return `<div class="cal-grid cal-week" id="cal-main" role="tabpanel" aria-labelledby="cal-vw-week">${days.map(date => {
+    const list = by.get(date) || [], wd = wdOf(date), hn = calHolName(list), shown = list.filter(e => e.k !== 'hol');
+    const evs = shown.map(e => {
+      const a = calAttr(e), tip = esc(`${e.title}${e.sub ? '・' + e.sub : ''}${e.done ? '（已完成）' : ''}`);
+      const inner = `<span class="cw-t">${calEvLabel(e)}</span>${e.moved ? `<span class="cw-mv">原本 ${md(e.moved)}，放假提前</span>` : ''}`;
+      return `<li>${a ? `<button type="button" class="cw-ev k-${e.k}${e.done ? ' done' : ''}" ${a} title="${tip}">${inner}</button>` : `<div class="cw-ev k-${e.k}${e.done ? ' done' : ''} cal-static" title="${tip}">${inner}</div>`}</li>`;
+    }).join('');
+    return `<div class="cw-col${date === t ? ' today' : ''}${date === S.calSel ? ' sel' : ''}${hn || wd === 0 || wd === 6 ? ' off' : ''}${hn ? ' hol' : ''}"><button type="button" class="cw-h" data-cal-day="${date}" aria-pressed="${date === S.calSel}" aria-label="${calDayLabel(date, t, hn, shown.length)}"><span class="cw-wd">${WD7[wd]}</span><span class="cw-n">${+date.slice(8, 10)}</span></button>${hn ? `<span class="cal-hol">${esc(hn)}</span>` : ''}${evs ? `<ul class="cw-evs">${evs}</ul>` : ''}</div>`;
+  }).join('')}</div>`;
+}
+function calYearHTML(y, by, t){
+  const months = [];
+  for (let m = 1; m <= 12; m++) {
+    const ym = `${y}-${pad(m)}`, first = new Date(y, m - 1, 1).getDay(), last = new Date(y, m, 0).getDate(), cells = [];
+    for (let k = 0; k < first; k++) cells.push('<span aria-hidden="true"></span>');
+    for (let dd = 1; dd <= last; dd++) {
+      const date = `${ym}-${pad(dd)}`, list = by.get(date) || [], wd = (first + dd - 1) % 7, hn = calHolName(list), shown = list.filter(e => e.k !== 'hol');
+      cells.push(`<button type="button" class="cy-d${date === t ? ' today' : ''}${date === S.calSel ? ' sel' : ''}${hn || wd === 0 || wd === 6 ? ' off' : ''}${hn ? ' hol' : ''}${shown.length ? ' has k-' + shown[0].k : ''}" data-cal-day="${date}" tabindex="${date === S.calSel ? 0 : -1}" aria-pressed="${date === S.calSel}" aria-label="${calDayLabel(date, t, hn, shown.length)}"${hn ? ` title="${esc(hn)}"` : ''}>${dd}</button>`);
+    }
+    months.push(`<section class="cy-m" aria-label="${m} 月"><h3 class="cy-h"><button type="button" class="cy-go" data-cal-month="${ym}" aria-label="打開 ${y} 年 ${m} 月的月曆">${m} 月</button></h3><div class="cy-wd" aria-hidden="true">${[...WD7].map((w, i) => `<span${i === 0 || i === 6 ? ' class="off"' : ''}>${w}</span>`).join('')}</div><div class="cy-days">${cells.join('')}</div></section>`);
+  }
+  return `<div class="cal-year" id="cal-main" role="tabpanel" aria-labelledby="cal-vw-year">${months.join('')}</div>`;
+}
 function renderCal(){
   const root = $('#cal-view'), t = today();
   const a = document.activeElement, inRoot = a && root.contains(a);
-  const focusSel = inRoot ? (CAL_F[a.id] ? '#' + a.id : ['data-cal-day','data-cal','data-cal-k','data-cal-edit'].map(n => a.hasAttribute(n) ? `[${n}="${a.getAttribute(n)}"]` : '').find(Boolean)) : '';
+  const focusSel = inRoot ? (CAL_F[a.id] ? '#' + a.id : ['data-cal-day','data-cal','data-cal-k','data-cal-edit','data-cal-view','data-cal-month'].map(n => a.hasAttribute(n) ? `[${n}="${a.getAttribute(n)}"]` : '').find(Boolean)) : '';
   let caret = null;
   try { if (inRoot && CAL_F[a.id] && typeof a.selectionStart === 'number') caret = [a.selectionStart, a.selectionEnd]; } catch {}
   if (S.calEdit && !canEdit()) S.calEdit = null;
+  if (!CAL_VIEWS.some(([k]) => k === S.calView)) S.calView = 'month';
   if (!/^\d{4}-\d{2}$/.test(S.calMonth)) S.calMonth = curMonth();
-  const ym = S.calMonth, y = +ym.slice(0, 4), m = +ym.slice(5, 7);
-  if (!S.calSel.startsWith(ym)) S.calSel = t.startsWith(ym) ? t : `${ym}-01`;
-  const ev = S.loaded ? calEvents(ym) : [], by = new Map();
-  for (const e of ev) { if (!by.has(e.date)) by.set(e.date, []); by.get(e.date).push(e); }
-  const first = new Date(y, m - 1, 1).getDay(), last = new Date(y, m, 0).getDate(), cells = [];
-  for (let k = 0; k < first; k++) cells.push('<div class="cal-cell blank" aria-hidden="true"></div>');
-  for (let dd = 1; dd <= last; dd++) {
-    const date = `${ym}-${pad(dd)}`, list = by.get(date) || [], wd = (first + dd - 1) % 7, isHol = list.some(e => e.k === 'hol');
-    const shown = list.filter(e => e.k !== 'hol');
-    const evs = shown.slice(0, 3).map(e => `<span class="cal-ev k-${e.k}${e.done ? ' done' : ''}" title="${esc(e.title)}${e.done ? '（已完成）' : ''}">${e.done ? '✓ ' : ''}${e.time ? `<b>${esc(e.time)}</b> ` : ''}${esc(e.title)}</span>`).join('') + (shown.length > 3 ? `<span class="cal-more">還有 ${shown.length - 3} 件</span>` : '');
-    const dots = shown.slice(0, 4).map(e => `<i class="k-${e.k}"></i>`).join('');
-    cells.push(`<button type="button" class="cal-cell${date === t ? ' today' : ''}${date === S.calSel ? ' sel' : ''}${isHol || wd === 0 || wd === 6 ? ' off' : ''}${isHol ? ' hol' : ''}" data-cal-day="${date}" aria-pressed="${date === S.calSel}" aria-label="${m} 月 ${dd} 日（${WD7[wd]}）${date === t ? '，今天' : ''}${list.length ? `，${list.length} 件事` : ''}"><span class="cal-n">${dd}</span>${isHol ? '<span class="cal-hol">國定假日</span>' : ''}<span class="cal-evs">${evs}</span><span class="cal-dots" aria-hidden="true">${dots}</span></button>`);
-  }
-  while (cells.length % 7) cells.push('<div class="cal-cell blank" aria-hidden="true"></div>');
+  const ym = S.calMonth, y = +ym.slice(0, 4), m = +ym.slice(5, 7), view = S.calView;
+  if (!realDate(S.calSel) || !S.calSel.startsWith(ym)) S.calSel = t.startsWith(ym) ? t : `${ym}-01`;
+  let by, main, lab, years = [y];
+  if (view === 'week') {
+    const s0 = addDays(S.calSel, -wdOf(S.calSel)), days = Array.from({length:7}, (_, k) => addDays(s0, k));
+    by = calBy([...new Set(days.map(d => d.slice(0, 7)))]); main = calWeekHTML(days, by, t); lab = calWeekLabel(days[0], days[6]);
+    years = [...new Set(days.map(d => +d.slice(0, 4)))];
+  } else if (view === 'year') {
+    by = calBy(Array.from({length:12}, (_, k) => `${y}-${pad(k + 1)}`)); main = calYearHTML(y, by, t); lab = `${y} 年`;
+  } else { by = calBy([ym]); main = calMonthHTML(ym, by, t); lab = `${y} 年 ${m} 月`; }
+  const noHol = years.filter(yy => !(window.HRHol && HRHol.years.includes(yy)));
   const sel = by.get(S.calSel) || [], sd = new Date(S.calSel + 'T00:00:00');
   const agenda = S.calEdit ? calFormHTML() : !S.loaded ? '<p class="rt-empty">讀取中…</p>' : sel.length ? `<ul class="ov-list">${sel.map(calRowHTML).join('')}</ul>` : '<p class="rt-empty">這天沒有排定的事項。</p>';
   const agH = S.calEdit ? (S.calEdit.id ? '修改事項' : '新增事項') : `${sd.getMonth() + 1}/${sd.getDate()}（${WD7[sd.getDay()]}）${S.calSel === t ? '・今天' : ''}`;
+  const nav = {week:['上一週', '下一週', '週'], month:['上個月', '下個月', '月份'], year:['前一年', '下一年', '年份']}[view];
   root.innerHTML = `<div class="cal-top">
-      <div class="month" role="group" aria-label="行事曆月份"><button class="btn icon" type="button" data-cal="prev" aria-label="上個月">‹</button><span class="m-label">${y} 年 ${m} 月</span><button class="btn icon" type="button" data-cal="next" aria-label="下個月">›</button></div>
-      <button class="btn" type="button" data-cal="today"${ym === curMonth() && S.calSel === t ? ' disabled' : ''}>今天</button>
+      <div class="month" role="group" aria-label="切換${nav[2]}"><button class="btn icon" type="button" data-cal="prev" aria-label="${nav[0]}">‹</button><span class="m-label">${lab}</span><button class="btn icon" type="button" data-cal="next" aria-label="${nav[1]}">›</button></div>
+      <button class="btn" type="button" data-cal="today"${S.calSel === t ? ' disabled' : ''}>今天</button>
+      <div class="pv-seg cal-vw" role="tablist" aria-label="行事曆檢視">${CAL_VIEWS.map(([k, l]) => `<button class="pv-tab" type="button" role="tab" id="cal-vw-${k}" data-cal-view="${k}" aria-selected="${k === view}" tabindex="${k === view ? 0 : -1}" aria-controls="cal-main">${l}</button>`).join('')}</div>
       ${canEdit() ? `<button class="btn primary" type="button" data-cal="add"${S.calEdit && !S.calEdit.id ? ' disabled' : ''}>＋ 新增事項</button>` : ''}
       <span class="sp"></span>
       <div class="cal-legend" role="group" aria-label="顯示哪些事項"><span class="cal-lg-h" aria-hidden="true">顯示</span>${CAL_KINDS.map(([k, l]) => `<button type="button" class="cal-lg" data-cal-k="${k}" aria-pressed="${!S.calOff.has(k)}"><i class="k-${k}" aria-hidden="true"></i>${l}</button>`).join('')}</div>
     </div>
-    <div class="cal-wrap">
-      <div class="cal-grid"><div class="cal-wd" aria-hidden="true">${[...WD7].map((w, i) => `<span${i === 0 || i === 6 ? ' class="off"' : ''}>${w}</span>`).join('')}</div><div class="cal-days">${cells.join('')}</div></div>
+    ${noHol.length ? `<p class="cal-warn">${noHol.join('、')} 年的政府辦公日曆表還沒放進看板：國定假日只看班表「每月設定」，遇到六日照樣提前。</p>` : ''}
+    <div class="cal-wrap cal-v-${view}">
+      ${main}
       <section class="ov-card cal-agenda" id="cal-agenda" aria-labelledby="cal-ag-h" aria-live="polite"><header class="ov-h"><h2 id="cal-ag-h">${agH}</h2><span class="muted">${!S.calEdit && sel.length ? `${sel.length} 件` : ''}</span></header>${agenda}</section>
     </div>
-    <div class="foot-note">${hint('cal', '點事項會打開那一項；上面的分類可以點，關掉不想看的。', `「自訂事項」是在這裡新增的，大家都看得到${canEdit() ? '，點清單裡的事項可以修改或刪除' : '（有人事資料編輯權限的人可以新增、修改）'}；面試、報到來自看板上的人和「已約面試」；工作手冊、例行工作的事項來自${M.local ? '「工作手冊」的週期和最後完成日' : '「HR工作清冊」寫的到期日和週期'}（點了會打開那一項；這一期的例行工作打勾後標「已完成」，提醒會提前出現在總覽和工作手冊）；LINE 通知是「例行工作 → LINE 定時通知」設定的發送時間；國定假日來自班表的「每月設定」。${M.meta ? '' : '工作清冊還沒連結，所以看不到工作手冊的事項。'}`)}</div>`;
+    <div class="foot-note">${hint('cal', '點事項會打開那一項；上面的分類可以點，關掉不想看的；週、月、年可以切換。', `「自訂事項」是在這裡新增的，大家都看得到${canEdit() ? '，點清單裡的事項可以修改或刪除' : '（有人事資料編輯權限的人可以新增、修改）'}；面試、報到來自看板上的人和「已約面試」；工作手冊、例行工作的事項來自${M.local ? '「工作手冊」的週期和最後完成日' : '「HR工作清冊」寫的到期日和週期'}（點了會打開那一項；這一期的例行工作打勾後標「已完成」，提醒會提前出現在總覽和工作手冊）；工作手冊、例行工作的日子遇到週六日或國定假日，會提前到前一個上班日，清單裡會寫原本是哪天；LINE 通知是「例行工作 → LINE 定時通知」設定的發送時間（不提前）；國定假日來自政府辦公日曆表和班表的「每月設定」。年曆點月份打開那個月；方向鍵可以換日子。${M.meta ? '' : '工作清冊還沒連結，所以看不到工作手冊的事項。'}`)}</div>`;
   if (focusSel) { const f = root.querySelector(focusSel); if (f) { f.focus(); if (caret) try { f.setSelectionRange(caret[0], caret[1]); } catch {} } }
+}
+/** 選一天（點日子、方向鍵）：正在填表單就改成那一天 */
+function calPick(date, focus){
+  if (!realDate(date)) return;
+  S.calSel = date; S.calMonth = date.slice(0, 7);
+  if (S.calEdit) { S.calEdit.date = date; S.calErr = ''; }
+  renderCal();
+  if (focus) { const b = $(`#cal-view [data-cal-day="${date}"]`); if (b) b.focus(); }
 }
 function toggleCheck(freq, itemId, on){
   if (!FREQ_KEYS.includes(freq)) return;
@@ -5270,16 +5364,24 @@ $('#cal-view').addEventListener('click', e => {
   if (ce) { calStartEdit(ce.dataset.calEdit); return; }
   if (c) {
     if (c.dataset.cal === 'today') { S.calMonth = curMonth(); S.calSel = today(); }
-    else { const [y, m] = S.calMonth.split('-').map(Number), d = new Date(y, m - 1 + (c.dataset.cal === 'prev' ? -1 : 1), 1); S.calMonth = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; S.calSel = ''; }
+    else if (c.dataset.cal === 'prev' || c.dataset.cal === 'next') {
+      const dir = c.dataset.cal === 'prev' ? -1 : 1, cur = realDate(S.calSel) ? S.calSel : today();
+      if (S.calView === 'week') { S.calSel = addDays(cur, 7 * dir); S.calMonth = S.calSel.slice(0, 7); }
+      else if (S.calView === 'year') { const [y, m, d] = cur.split('-').map(Number); S.calSel = `${y + dir}-${pad(m)}-${pad(Math.min(d, new Date(y + dir, m, 0).getDate()))}`; S.calMonth = S.calSel.slice(0, 7); }
+      else { const [y, m] = S.calMonth.split('-').map(Number), d = new Date(y, m - 1 + dir, 1); S.calMonth = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; S.calSel = ''; }
+    }
     renderCal(); return;
   }
+  const vw = e.target.closest('[data-cal-view]');
+  if (vw) { S.calView = vw.dataset.calView; calSaveView(); renderCal(); const b = $('#cal-vw-' + S.calView); if (b) b.focus(); return; }
+  const cm = e.target.closest('[data-cal-month]');
+  if (cm) { const x = cm.dataset.calMonth, t = today(); S.calView = 'month'; calSaveView(); calPick(t.startsWith(x) ? t : `${x}-01`, true); return; }
   const k = e.target.closest('[data-cal-k]');
   if (k) { const x = k.dataset.calK; if (S.calOff.has(x)) S.calOff.delete(x); else S.calOff.add(x); renderCal(); return; }
   const dc = e.target.closest('[data-cal-day]');
   if (dc) {
-    S.calSel = dc.dataset.calDay;
-    if (S.calEdit) { S.calEdit.date = S.calSel; S.calErr = ''; }   // 正在填表單時點日期 → 改成那一天
-    renderCal(); if (matchMedia('(max-width:760px)').matches) $('#cal-agenda').scrollIntoView({block:'nearest'}); return;
+    calPick(dc.dataset.calDay);   // 正在填表單時點日期 → 改成那一天
+    if (matchMedia('(max-width:760px)').matches) $('#cal-agenda').scrollIntoView({block:'nearest'}); return;
   }
   const mg = e.target.closest('[data-mn-go]');
   if (mg) { S.mnFocus = mg.dataset.mnGo; S.mnOpen.add(S.mnFocus); setView('manual'); return; }
@@ -5290,7 +5392,15 @@ $('#cal-view').addEventListener('click', e => {
 });
 $('#cal-view').addEventListener('input', e => { const k = CAL_F[e.target.id]; if (k && S.calEdit) S.calEdit[k] = e.target.value; });
 $('#cal-view').addEventListener('submit', e => { if (e.target.id === 'cal-form') { e.preventDefault(); calSave(); } });
-$('#cal-view').addEventListener('keydown', e => { if (e.key === 'Escape' && S.calEdit && e.target.closest('#cal-form')) { e.preventDefault(); calStopEdit(); } });
+$('#cal-view').addEventListener('keydown', e => {
+  if (e.key === 'Escape' && S.calEdit && e.target.closest('#cal-form')) { e.preventDefault(); calStopEdit(); return; }
+  const step = {ArrowLeft:-1, ArrowRight:1, ArrowUp:-7, ArrowDown:7}[e.key];
+  if (!step || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const vw = e.target.closest('[data-cal-view]');   // 週｜月｜年 頁籤
+  if (vw && step * step === 1) { e.preventDefault(); const k = CAL_VIEWS.findIndex(([v]) => v === S.calView); S.calView = CAL_VIEWS[(k + step + 3) % 3][0]; calSaveView(); renderCal(); const b = $('#cal-vw-' + S.calView); if (b) b.focus(); return; }
+  const dc = e.target.closest('[data-cal-day]');    // 日子：左右一天、上下一週
+  if (dc) { e.preventDefault(); calPick(addDays(dc.dataset.calDay, step), true); }
+});
 const rv = $('#routine-view');
 rv.addEventListener('click', e => {
   const b = e.target.closest('button[data-rt]'); if (!b) return;

@@ -1041,3 +1041,63 @@ details[open] > .ob-sum::before{content:'▾'}
 @media (prefers-reduced-motion: reduce){ .wm-g{transition:none} }
 @media (prefers-color-scheme: dark){ :root:not([data-theme="light"]) .wm{--wm-pipe:#E8E0C8;--wm-track:rgba(245,237,216,.07)} }
 :root[data-theme="dark"] .wm{--wm-pipe:#E8E0C8;--wm-track:rgba(245,237,216,.07)}
+
+/* v112 行事曆：週／月／年檢視（像 Google 日曆）；工作手冊、例行工作的日子遇到放假日提前 */
+.cal-top .cal-vw{margin:0;gap:4px}
+.cal-top .cal-vw .pv-tab{height:34px;padding:0 15px}
+.cal-top .pv-tab:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.cal-warn{margin:-2px 0 10px;font-size:13px;color:var(--ink-2)}
+.cal-v-week .m-label{min-width:11em}
+/* 週：七欄，每天列出全部事項 */
+.cal-week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.cw-col{display:flex;flex-direction:column;gap:6px;padding:6px 5px 12px;border-right:1px solid var(--line);min-height:440px;min-width:0}
+.cw-col:last-child{border-right:0}
+.cw-col.off{background:color-mix(in srgb,var(--col) 45%,var(--surface))}
+.cw-h{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px 0 6px;border-radius:8px}
+.cw-h:hover{background:var(--accent-soft)}
+.cw-h:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.cw-col.sel .cw-h{box-shadow:inset 0 0 0 2px var(--accent)}
+.cw-wd{font-size:12px;color:var(--ink-2)}
+.cw-n{font-family:var(--mono);font-size:18px;line-height:34px;min-width:34px;height:34px;text-align:center;border-radius:17px;color:var(--ink);font-variant-numeric:tabular-nums}
+.cw-col.hol .cw-n{background:var(--kho-bg);color:var(--kho-ink)}
+.cw-col.today .cw-n{background:var(--accent);color:var(--accent-ink);font-weight:500}
+.cw-col .cal-hol{align-self:center}
+.cw-evs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.cw-ev{all:unset;box-sizing:border-box;display:flex;flex-direction:column;gap:1px;width:100%;font-size:12.5px;line-height:1.4;padding:4px 6px;border-radius:6px;background:var(--k-bg);color:var(--k-ink);cursor:pointer;overflow-wrap:anywhere}
+.cw-ev.k-own{box-shadow:inset 0 0 0 1px var(--line-2)}
+.cw-ev.cal-static{cursor:default}
+.cw-ev.done{opacity:.7}
+.cw-ev.done .cw-t{text-decoration:line-through}
+button.cw-ev:hover{box-shadow:inset 0 0 0 1px var(--k-ink)}
+.cw-ev:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.cw-t b{font-weight:500;font-variant-numeric:tabular-nums}
+.cw-mv{font-size:11px}
+/* 年：12 個小月曆 */
+.cal-year{display:grid;grid-template-columns:repeat(auto-fill,minmax(196px,1fr));gap:16px 20px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px;min-width:0}
+.cy-h{margin:0 0 4px}
+.cy-go{all:unset;cursor:pointer;font-family:var(--head);font-weight:700;font-size:15px;color:var(--accent);padding:2px 6px;border-radius:6px}
+.cy-go:hover{background:var(--accent-soft)}
+.cy-go:focus-visible{outline:2px solid var(--accent)}
+.cy-wd,.cy-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center}
+.cy-wd{font-size:11px;color:var(--ink-3);padding-bottom:2px}
+.cy-d{all:unset;box-sizing:border-box;cursor:pointer;position:relative;font-family:var(--mono);font-size:12px;font-variant-numeric:tabular-nums;height:28px;line-height:27px;text-align:center;border-radius:14px;color:var(--ink)}
+.cy-d.off{color:var(--ink-3)}
+.cy-d.hol{background:var(--kho-bg);color:var(--kho-ink)}
+.cy-d.today{background:var(--accent);color:var(--accent-ink);font-weight:500}
+.cy-d:not(.today):not(.hol):hover{background:var(--accent-soft)}
+.cy-d.sel{box-shadow:inset 0 0 0 2px var(--accent)}
+.cy-d.today.sel{box-shadow:inset 0 0 0 2px var(--accent),inset 0 0 0 4px var(--surface)}
+.cy-d:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.cy-d.has::after{content:"";position:absolute;left:50%;bottom:1px;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--k-dot)}
+.cy-d.today.has::after{background:var(--accent-ink)}
+@media (max-width:760px){
+  .cal-week{grid-template-columns:minmax(0,1fr)}
+  .cw-col{min-height:0;flex-direction:row;flex-wrap:wrap;align-items:flex-start;border-right:0;border-bottom:1px solid var(--line);padding:6px}
+  .cw-col:last-child{border-bottom:0}
+  .cw-h{flex-direction:row;gap:6px;padding:2px 6px}
+  .cw-n{font-size:15px;line-height:30px;min-width:30px;height:30px}
+  .cal-week .cal-hol{display:inline-block;align-self:center}
+  .cw-evs{flex:1 1 100%}
+  .cal-year{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));padding:12px}
+  .cal-v-week .m-label{min-width:0}
+}
