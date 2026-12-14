@@ -5,6 +5,7 @@
  *   「Apollo 相關工作」（2026-12-06）：要讀 Apollo 的三個工具（Apollo 出勤・簽核、加班補休時數、出缺勤異常）放在同一頁，不跟總覽、例行工作混在一起。
  *   「行事曆」把面試、報到、工作手冊的到期／週期事項、每週例行會議、LINE 定時通知、班表設定的國定假日排在月曆上（只是彙整，不另外存資料）。
  *     v112（2026-12-10）：週／月／年三種檢視（像 Google 日曆）；國定假日加上政府辦公日曆表（js/tw-holidays.js）；工作手冊、例行工作的日子遇到六日或國定假日提前到前一個上班日（workBefore）。
+ *   v113（2026-12-14，使用者：頁面更簡單好上手）：管理頁改左邊頁籤（跟 Apollo 相關工作同一套）、例行工作分「打勾清單｜LINE 通知」兩個頁籤；帶過去的連結先換頁籤（apwReveal）。
  *   頁面之間的連動（2026-12-03 整理）：例行工作這一期打勾（rtCheckMap／rtInPeriod）→ 總覽、工作手冊的到期提醒不再出現，行事曆標「已完成」；
  *   總覽、行事曆、工作手冊點例行工作的項目 → 例行工作頁跳到那一項（S.rtFocus：rt:項目 id、nf LINE 定時通知；an 出缺勤異常、ot 加班補休時數、ap 出勤・簽核 是 Apollo 相關工作頁）；
  *   工作手冊「設 LINE 提醒」→ 例行工作頁的 LINE 定時通知帶入那一項（notify.mn 記得是哪一項，工作手冊顯示「LINE 提醒」）。
@@ -174,7 +175,7 @@ const S = {
   openId:null, creating:false, confirm:null, uploading:{}, pendingSlot:null, showId:false,
   rtEdit:{}, rtConfirm:null, imp:null,
   batch:false, sel:new Set(), batchConfirm:false, batchDate:'', jobs:[],
-  mnQ:'', mnOpen:new Set(), mnFocus:'', mnTab:'list', rtMn:new Set(), rtFocus:'', pipeJump:null, pipeOn:null, mnEdit:null, mnErr:'',   // 工作手冊：正在新增／修改的項目（{id, d: 草稿}）
+  mnQ:'', mnOpen:new Set(), mnFocus:'', mnTab:'list', rtTab:'list', rtMn:new Set(), rtFocus:'', pipeJump:null, pipeOn:null, mnEdit:null, mnErr:'',   // 工作手冊：正在新增／修改的項目（{id, d: 草稿}）
   lkEdit:null, lkErr:'',   // 工作手冊「常用連結」：正在新增／修改的連結（{id, title, url, note}）
   calMonth:'', calSel:'', calOff:new Set(), calEdit:null, calErr:'', calView:(() => { try { const v = localStorage.getItem('hr_calView'); return ['week','month','year'].includes(v) ? v : 'month'; } catch { return 'month'; } })(),   // v112：週／月／年   // 行事曆：顯示的月份、選的日期、關掉的類別、正在新增／修改的事項
   outbox:[], tpl:[], cfg:{company:'起士公爵', place:'', contactName:'', contactPhone:'', replyDays:3},
@@ -3400,6 +3401,7 @@ function nfStart(id){
   NF.msg = ''; NF.err = false;
   if (!id) { const tg = nfTargets(); NF.edit = {id:'', title:'', to:tg.length ? tg[0][0] : '', cyc:'monthly', wd:2, dd:25, date:'', time:'09:00', text:'', on:true}; }
   else { const x = nfList().find(r => r.id === id); if (!x) return; NF.edit = Object.assign({}, x); }
+  S.rtTab = 'nf';
   renderRoutine();
   const el = $('#nff-title'); if (el) { el.focus(); el.closest('.nf-card').scrollIntoView({block:'nearest'}); }
 }
@@ -3542,8 +3544,11 @@ function renderRoutine(){
   const vals = {};
   root.querySelectorAll('.inp').forEach(i => { if (i.id) vals[i.id] = i.value; });
   RT_HOST = rtToolHost();
+  if (S.rtFocus === 'nf') S.rtTab = 'nf'; else if (S.rtFocus.startsWith('rt:') || S.pipeJump) S.rtTab = 'list';   // 從別的地方點過來：打開那一項所在的頁籤
+  const nf = nfHTML(), tab = nf && S.rtTab === 'nf' ? 'nf' : 'list';
   root.innerHTML = `<div class="rt-intro">${hint('rt', '做完打勾；打勾後，總覽和工作手冊的提醒就不再出現。', `勾選紀錄依期間自動重新開始：每日於午夜、每週於週一、每月於 1 日、每年於 1 月 1 日（每年的項目只在要處理的月份出現）。每個人都可以打勾，會記下時間和打勾的人。${M.local ? '項目來自「工作手冊」（要改週期、最後完成日請到工作手冊），按「步驟」看說明與程序；也可以在這裡另外新增。' : '項目來自「HR工作清冊」試算表，按「步驟」看說明與程序；也可以在 App 裡另外新增。'}`)}</div>
-    ${(cols => `<div class="rt-grid${cols.includes('class="rt-col wide"') ? ' stack' : ''}">${cols}</div>`)(FREQS.map(rtColHTML).join(''))}${nfHTML()}`;   // 出缺勤異常、加班補休時數 2026-12-06 搬到「Apollo 相關工作」頁
+    ${rtSegHTML(nf, tab)}
+    ${(cols => `<div class="rt-grid${cols.includes('class="rt-col wide"') ? ' stack' : ''}" id="rt-p-list" role="tabpanel" aria-labelledby="rt-tab-list" data-rt-panel="list"${tab === 'list' ? '' : ' hidden'}>${cols}</div>`)(FREQS.map(rtColHTML).join(''))}${nf.replace('<section class="ov-card nf-card"', `<section class="ov-card nf-card" id="rt-p-nf" role="tabpanel" data-rt-panel="nf"${tab === 'nf' ? '' : ' hidden'}`)}`;   // 出缺勤異常、加班補休時數 2026-12-06 搬到「Apollo 相關工作」頁
   for (const [id, v] of Object.entries(vals)) { const el = document.getElementById(id); if (el && root.contains(el)) el.value = v; }
   if (aid) {
     const el = document.getElementById(aid);
@@ -3688,7 +3693,26 @@ function apwSetTab(k, focus){
 /** 要帶過去的地方在還沒打開的頁籤：先換到那一項（回傳有沒有換） */
 function apwReveal(el){
   const p = el && el.closest ? el.closest('[data-apw-panel]') : null;
-  return !!(p && p.hidden && apwSetTab(p.dataset.apwPanel));
+  if (p && p.hidden && apwSetTab(p.dataset.apwPanel)) return true;
+  const q = el && el.closest ? el.closest('[data-rt-panel]') : null;   // 例行工作的「LINE 通知」頁籤
+  if (q && q.hidden && rtSetTab(q.dataset.rtPanel)) return true;
+  return !!(window.HRSched && typeof HRSched.reveal === 'function' && HRSched.reveal(el));   // 班表頁的頁籤（v113，sched-board.js）
+}
+/* ---------- 例行工作頁的頁籤（v113，2026-12-14 使用者：「頁面可以更簡單好上手、更直覺」）：打勾清單｜LINE 通知 ----------
+ * 原本 LINE 定時通知、到期提醒接在四欄打勾清單下面，頁面很長；分成兩個頁籤。換頁籤不整頁重畫（打到一半的字還在）。沒有權限的人只有打勾清單、不顯示頁籤。 */
+function rtSegHTML(nf, tab){
+  if (!nf) return '';
+  const on = nfList().filter(x => x.on).length;
+  return `<div class="pv-seg rt-seg" role="tablist" aria-label="例行工作">${[['list', '打勾清單', ''], ['nf', 'LINE 通知', on ? String(on) : '']].map(([k, t, n]) => `<button class="pv-tab" type="button" role="tab" id="rt-tab-${k}" data-rt-tab="${k}" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}" aria-controls="rt-p-${k}">${t}${n ? `<span>${n}</span>` : ''}</button>`).join('')}</div>`;
+}
+function rtSetTab(k, focus){
+  if (k !== 'list' && k !== 'nf') return false;
+  S.rtTab = k;
+  const root = $('#routine-view');
+  root.querySelectorAll('[data-rt-tab]').forEach(b => { const on = b.dataset.rtTab === k; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; });
+  root.querySelectorAll('[data-rt-panel]').forEach(p => { p.hidden = p.dataset.rtPanel !== k; });
+  if (focus) { const b = $('#rt-tab-' + k); if (b) b.focus(); }
+  return true;
 }
 /** 正在做的那一項：{k:放在哪個工具上面（''＝頁面最上面）, html}；那一項沒有步驟在這一頁就不放 */
 function apwStep(){
@@ -3951,7 +3975,7 @@ function renderManual(){
   try { if (inBody && typeof a.selectionStart === 'number') caret = [a.selectionStart, a.selectionEnd]; } catch {}
   const when = ms => { const d = new Date(ms); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
   $('#mn-src').textContent = !M.meta ? '' : M.local
-    ? `共 ${M.items.length} 項・在看板編輯（${when(M.local.at)} 從「${M.local.from}」試算表搬過來）${canManual() ? '' : '・要修改請找有「例行工作設定」權限的人'}`
+    ? `共 ${M.items.length} 項${canManual() ? '' : '・要修改請找有「例行工作設定」權限的人'}`   // v113：不再寫從試算表搬過來的日期（使用者：頁面更簡單）
     : `來源：「HR工作清冊」試算表的「${M.meta.sheet || '工作清冊'}」分頁・共 ${M.items.length} 項・要修改請改試算表`;
   $('#mn-addw').innerHTML = canManual() ? `<button class="btn primary" type="button" data-mn-act="add"${S.mnEdit && !S.mnEdit.id ? ' disabled' : ''}>＋ 新增工作</button>` : '';
   const q = S.mnQ.toLowerCase();
@@ -4237,7 +4261,25 @@ async function loadUsers(){
   U.loading = false; renderUsers();
 }
 /* 管理頁排版（2026-12-03）：寬螢幕兩欄；每一段標題可以收合，標題旁寫狀態；104 自動送出預設收起來（很長） */
-const ADM_SEC = {};   // 段落 key → true＝收起來（使用者點過的）；沒點過用預設
+const ADM_SEC = {};   // 段落 key → true＝收起來（使用者點過的）；沒點過用預設（v113 起管理頁改左邊頁籤，不再用）
+/* 管理頁左邊頁籤（v113，2026-12-14 使用者：「頁面可以更簡單好上手、更直覺」）：原本六張卡片分兩欄、各自收合，改成跟「Apollo 相關工作」一樣，點左邊一項才打開那一項。
+ * 選的那一項存在這台裝置（hr_admTab）；換頁籤不整頁重畫（打到一半的字還在）。 */
+const ADM = {tab:''};
+/** 管理頁的一項：長的說明收進「說明」 */
+function admPane(key, html, hn){
+  let h = html.replace('<section class="ov-card"', `<section class="ov-card adm-sec" data-adm="${key}"`);
+  if (hn) h = h.replace(/<p class="muted">([\s\S]*?)<\/p>/, (m, inner) => inner.replace(/<[^>]+>/g, '').length > 60 ? `<div class="adm-hint">${hint('adm-' + key, '', inner)}</div>` : m);
+  return h;
+}
+function admSetTab(k, focus){
+  const root = $('#users-view');
+  if (!root.querySelector(`[data-adm-tab="${k}"]`)) return;
+  ADM.tab = k;
+  try { localStorage.setItem('hr_admTab', k); } catch {}
+  root.querySelectorAll('[data-adm-tab]').forEach(b => { const on = b.dataset.admTab === k; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; b.classList.toggle('on', on); });
+  root.querySelectorAll('[data-adm-panel]').forEach(p => { p.hidden = p.dataset.admPanel !== k; });
+  if (focus) { const b = $('#adm-t-' + k); if (b) b.focus(); }
+}
 function admSec(key, html, st, o){
   o = o || {};
   const closed = key in ADM_SEC ? ADM_SEC[key] : !!o.closed;
@@ -4247,7 +4289,7 @@ function admSec(key, html, st, o){
   return h;
 }
 function renderUsers(){
-  const root = $('#users-view');
+  const root = $('#users-view'), act = document.activeElement, aid = act && root.contains(act) && act.id ? act.id : '';
   if (!isAdmin()) { root.innerHTML = '<div class="adm"><p class="rt-empty">只有管理員可以看這一頁。</p></div>'; return; }
   if (!U.list && !U.loading && !U.error) setTimeout(loadUsers, 0);
   const when = ms => ms ? new Date(ms).toLocaleString('zh-TW', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'}) : '還沒登入過';
@@ -4275,21 +4317,19 @@ function renderUsers(){
   const mcSt = MC.local ? '已搬到看板編輯' : MC.configured ? '已連結試算表' : FS.loaded ? '尚未連結' : '';
   const obSt = '104 小幫手：' + (!RN.configured ? '還沒設定' : !RN.lastSeen ? '還沒連線過' : rnOnline() ? '執行中' : '沒有在執行');
   const flSt = !FS.loaded ? '' : FS.configured ? '已連結' : '尚未連結';
+  const secs = [['us', '人員與權限', peopleSec, U.list ? `${U.admins.length + U.list.length} 人（含管理員）` : ''], ['jb', '職缺條件', jobsSectionHTML(), `${S.jobs.length} 個職缺`],
+    ['ob', '104 自動送出', obAdminHTML(), obSt.replace('104 小幫手：', '小幫手')], ['rc', '履歷收件', recruitSectionHTML(), rcSt, true],
+    ['fl', '人事資料表匯入', formSectionHTML(), flSt, true], ['mc', '工作清冊', manualSectionHTML(), mcSt, true]];
+  if (!secs.some(x => x[0] === ADM.tab)) { let t = ''; try { t = localStorage.getItem('hr_admTab') || ''; } catch {} ADM.tab = secs.some(x => x[0] === t) ? t : 'us'; }
+  const tab = ADM.tab;
   root.innerHTML = `<div class="adm">
     <h1>管理</h1>
-    <div class="adm-cols">
-      <div class="adm-col">
-        ${admSec('us', peopleSec, U.list ? `${U.admins.length + U.list.length} 人（含管理員）` : '')}
-        ${admSec('jb', jobsSectionHTML(), `${S.jobs.length} 個職缺`)}
-        ${admSec('ob', obAdminHTML(), obSt, {closed:true})}
-      </div>
-      <div class="adm-col">
-        ${admSec('rc', recruitSectionHTML(), rcSt, {hint:true})}
-        ${admSec('fl', formSectionHTML(), flSt, {hint:true})}
-        ${admSec('mc', manualSectionHTML(), mcSt, {hint:true})}
-      </div>
+    <div class="apw-wrap adm-wrap">
+      <div class="apw-tabs" role="tablist" aria-orientation="vertical" aria-label="管理">${secs.map(([k, t, , st]) => `<button type="button" role="tab" class="apw-tab${k === tab ? ' on' : ''}" id="adm-t-${k}" aria-controls="adm-p-${k}" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}" data-adm-tab="${k}">${t}${st ? `<span class="apw-ts">${esc(st)}</span>` : ''}</button>`).join('')}</div>
+      <div class="apw">${secs.map(([k, , html, , hn]) => `<div class="apw-p" role="tabpanel" id="adm-p-${k}" aria-labelledby="adm-t-${k}" data-adm-panel="${k}"${k === tab ? '' : ' hidden'}>${admPane(k, html, hn)}</div>`).join('')}</div>
     </div>
   </div>`;
+  if (aid) { const el = document.getElementById(aid); if (el && root.contains(el)) el.focus({preventScroll:true}); }
 }
 
 /* ---------- 工作清冊：連結「HR工作清冊」試算表（只讀） ---------- */
@@ -5402,6 +5442,11 @@ $('#cal-view').addEventListener('keydown', e => {
   if (dc) { e.preventDefault(); calPick(addDays(dc.dataset.calDay, step), true); }
 });
 const rv = $('#routine-view');
+rv.addEventListener('click', e => { const t = e.target.closest('[data-rt-tab]'); if (t) rtSetTab(t.dataset.rtTab); });   // 打勾清單｜LINE 通知
+rv.addEventListener('keydown', e => {
+  const t = e.target.closest && e.target.closest('[data-rt-tab]');
+  if (t && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) { e.preventDefault(); rtSetTab(e.key === 'Home' ? 'list' : e.key === 'End' ? 'nf' : t.dataset.rtTab === 'nf' ? 'list' : 'nf', true); }
+});
 rv.addEventListener('click', e => {
   const b = e.target.closest('button[data-rt]'); if (!b) return;
   const act = b.dataset.rt;
@@ -5477,7 +5522,17 @@ rv.addEventListener('click', e => {
   }
 });
 
+$('#users-view').addEventListener('keydown', e => {   // 左邊頁籤：上下（左右）鍵換一項、Home／End
+  const b = e.target.closest && e.target.closest('[data-adm-tab]');
+  if (!b) return;
+  const ks = [...$('#users-view').querySelectorAll('[data-adm-tab]')].map(x => x.dataset.admTab), i = ks.indexOf(b.dataset.admTab), n = {ArrowDown:i + 1, ArrowRight:i + 1, ArrowUp:i - 1, ArrowLeft:i - 1, Home:0, End:ks.length - 1}[e.key];
+  if (n === undefined) return;
+  e.preventDefault();
+  admSetTab(ks[(n + ks.length) % ks.length], true);
+});
 $('#users-view').addEventListener('click', e => {
+  const at = e.target.closest('[data-adm-tab]');
+  if (at) { admSetTab(at.dataset.admTab); return; }
   const tg = e.target.closest('[data-adm-tg]');
   if (tg) {   // 段落收合／展開
     const k = tg.dataset.admTg, sec = tg.closest('.adm-sec');
