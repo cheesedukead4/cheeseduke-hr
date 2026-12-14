@@ -396,3 +396,62 @@ details.sc-card[open] > .sc-sum{margin-bottom:10px}
 .sc-ren .sc-warn,.sc-ren .sc-sub{margin:4px 0}
 .sc-ren td > *{position:sticky;left:8px;max-width:min(680px, calc(100vw - 72px))}   /* 手機：表格左右捲動時輸入列留在畫面裡 */
 .sc-alias{margin:4px 0;padding-left:20px;font-size:13px}
+
+/* ===== 班表頁頁籤（2026-12-14：使用者要「更簡單好上手、更直覺」，九個區塊改成頁籤，一次看一項） ===== */
+.sc-tabs{margin:14px 0 0}
+.sc-top{margin:12px 0}
+h2.sc-sum{cursor:auto;margin:0}
+.sc-p:focus{outline:none}
+.sc-p > .sc-card:last-child{margin-bottom:0}
+/* 「匯出 ▾」「更多 ▾」選單 */
+.sc-dd{position:relative;display:inline-block}
+.sc-dd > summary{list-style:none}
+.sc-dd > summary::-webkit-details-marker{display:none}
+.sc-dd[open] > summary{background:var(--cd-bg);border-color:var(--cd-green)}
+.sc-dd-m{position:absolute;right:0;top:calc(100% + 4px);z-index:20;display:flex;flex-direction:column;gap:4px;min-width:240px;padding:6px;background:var(--surface);border:1px solid var(--line-2);border-radius:10px;box-shadow:0 8px 24px rgba(30,22,14,.16)}
+.sc-dd-m .btn{width:100%;height:auto;min-height:40px;padding:6px 10px;flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;text-align:left;white-space:normal}
+.sc-dd-m .btn span{font-size:12px;font-weight:400;color:var(--ink-3)}
+.sc-dd-m .btn.danger span{color:inherit}
+/* 表格裡的「更多」：寬螢幕表格不用捲動，選單浮在下面；窄螢幕表格外框會捲動，選單改成在格子裡往下展開 */
+@media (min-width:900px){ #sc-depts .sc-tw{overflow:visible} }
+@media (max-width:899.98px){ .sc-rowdd .sc-dd-m{position:static;min-width:0;margin-top:6px;box-shadow:none} }
+@media (max-width:640px){ .sc-dd-m{min-width:200px} .sc-tabs .pv-tab{padding:0 12px} }
+/* 手機：各部門班表一個部門一張卡（不用左右捲才看得到按鈕） */
+@media (max-width:640px){
+  #sc-depts .sc-tw{overflow:visible}
+  #sc-depts .sc-t thead{display:none}
+  #sc-depts .sc-t,#sc-depts .sc-t tbody{display:block}
+  #sc-depts .sc-t tr{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:12px 0;border-bottom:1px solid var(--line)}
+  #sc-depts .sc-t th,#sc-depts .sc-t td{border:0;padding:0;white-space:normal}
+  #sc-depts .sc-t th{flex:1 0 100%;font-size:15px}
+  #sc-depts .sc-t td[data-l]::before{content:attr(data-l) "：";font-size:12px;color:var(--ink-3)}
+  #sc-depts .sc-t td.sc-acts{flex:1 0 100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+  #sc-depts .sc-t tr.sc-ren td{flex:1 0 100%}
+}
+/* 部門填寫頁：怎麼排（3 步） */
+.sp-steps{margin:0 0 12px;padding:10px 14px;border:1px solid var(--line);border-left:4px solid var(--cd-gold);border-radius:12px;background:var(--surface)}
+.sp-steps > summary{cursor:pointer;font-weight:700;font-size:14px;color:var(--accent)}
+.sp-steps ol{margin:8px 0 6px;padding-left:1.4em;font-size:14px;line-height:1.7;color:var(--ink)}
+.sp-steps .sp-sub{margin:0}
+/* 班表格子下面：整個月還沒排的人併成一行；表格右邊的「還沒排」 */
+.sg-todo{margin:6px 0 0;font-size:13px;color:var(--ink-2)}
+.sg-flag:not(.err):not(.warn):not(.ok){background:var(--col);color:var(--ink-2)}
+/* LINE 改班填寫表：部門、人用一顆一顆的按鈕（手機點一下就好） */
+.lf-pick2{display:flex;flex-direction:column;gap:10px;margin:14px 0 8px}
+.lf-pk{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--ink-2)}
+.lf-pkl{font-size:13px;color:var(--ink-2)}
+.lf-chips{display:flex;flex-wrap:wrap;gap:8px}
+.lf-chips button{min-height:44px;padding:4px 14px;border-radius:999px;border:1px solid var(--control);background:var(--surface);color:var(--ink);font:inherit;font-size:15px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.lf-chips button small{font-size:12px;color:var(--ink-3)}
+.lf-chips button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700}
+.lf-chips button[aria-pressed="true"] small{color:inherit;opacity:.85}
+.lf-chips button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.lf-who .sg-btn{margin-left:auto;align-self:center}
+.lf-pick2{padding-bottom:12px;border-bottom:1px solid var(--line)}
+/* 部門填寫頁：手機上底下那條改兩行（提示一行；填寫人、儲存、送出給人資一行），班表看得到的地方比較多 */
+@media (max-width:640px){
+  .sp-save{gap:6px 8px;padding-top:8px}
+  .sp-save .sp-msg{order:-1;flex:1 1 100%;font-size:13px}
+  .sp-save .sp-who{flex:1 1 0;min-width:0}
+  .sp-save .sp-who input{width:auto;flex:1 1 0;min-width:4.5em}
+}

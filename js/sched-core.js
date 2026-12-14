@@ -350,7 +350,7 @@ function Grid(root, opt){
       const r = G.checks[st.id], errs = r.issues.filter(i => i.sev === 'err').length, warns = r.issues.length - errs;
       for (const k of Object.keys(tot)) tot[k] += r.sum[k];
       const tgt = usesTarget(st) && o.target ? `<small>/ ${fmtH(o.target)}</small>` : '';
-      const flag = errs ? `<a class="sg-flag err" href="#sg-i-${esc(st.id)}">${errs} 個問題</a>` : warns ? `<a class="sg-flag warn" href="#sg-i-${esc(st.id)}">${warns} 項確認</a>` : '<span class="sg-flag ok">符合</span>';
+      const flag = isEmpty(st.id) ? '<span class="sg-flag">還沒排</span>' : errs ? `<a class="sg-flag err" href="#sg-i-${esc(st.id)}">${errs} 個問題</a>` : warns ? `<a class="sg-flag warn" href="#sg-i-${esc(st.id)}">${warns} 項確認</a>` : '<span class="sg-flag ok">符合</span>';
       const nm = `<span>${esc(st.name)}</span>${st.title || st.kind ? `<small>${esc([st.kind, st.title].filter(Boolean).join('・'))}</small>` : ''}`;
       return `<tr><th scope="row" class="sg-name">${ro ? `<div>${nm}</div>` : `<button type="button" data-qf="${esc(st.id)}" title="整個月快速填入">${nm}</button>`}</th>${dds.map(dd => cellHTML(st, dd)).join('')}
         ${sumCells(r.sum)}<td class="sg-sum s4"><b>${fmtH(r.sum.total)}</b>${tgt}${flag}</td></tr>`;
@@ -363,6 +363,11 @@ function Grid(root, opt){
     sc.scrollLeft = keepX; sc.scrollTop = keepY;
     renderSelBar(); renderIssues();
   }
+  /** 這個人整個月都還沒排（只有「還有 N 天沒排」這一項提醒） */
+  function isEmpty(id){
+    const r = G.checks[id];
+    return !!r && r.sum.blank >= ddList(G.opt.month).length && r.issues.every(i => i.sev === 'warn' && /天沒排/.test(i.text));
+  }
   function renderSelBar(){
     const b = $('.sg-selbar');
     b.hidden = !G.multi;
@@ -370,10 +375,14 @@ function Grid(root, opt){
     b.innerHTML = `<span>已選 ${G.sel.size} 格</span><button type="button" class="sg-btn" data-g="clear"${G.sel.size ? '' : ' disabled'}>全部取消</button><button type="button" class="sg-btn primary" data-g="edit"${G.sel.size ? '' : ' disabled'}>設定選取的 ${G.sel.size} 格</button>`;
   }
   function renderIssues(){
-    const list = G.opt.staff.filter(st => G.checks[st.id].issues.length);
+    // 整個月都還沒排的人（2026-12-14 使用者要更直覺）：不要每個人各列一行「還有 31 天沒排」，併成一行「還沒排：…」
+    const empty = G.opt.staff.filter(st => isEmpty(st.id)), emptyIds = new Set(empty.map(st => st.id));
+    const list = G.opt.staff.filter(st => !emptyIds.has(st.id) && G.checks[st.id].issues.length);
     const errN = list.reduce((n, st) => n + G.checks[st.id].issues.filter(i => i.sev === 'err').length, 0);
-    const head = errN ? `<p class="sg-ihead err">工時檢查：${errN} 個問題要修正</p>` : list.length ? '<p class="sg-ihead warn">工時檢查：沒有違規，有幾項請確認</p>' : '<p class="sg-ihead ok">工時檢查：全部符合四週變形工時規定</p>';
-    $('.sg-issues').innerHTML = head + (list.length ? '<ul>' + list.map(st => `<li id="sg-i-${esc(st.id)}"><b>${esc(st.name)}</b><ul>${G.checks[st.id].issues.map(i => `<li class="${i.sev}">${i.sev === 'err' ? '✕ ' : '△ '}${esc(i.text)}</li>`).join('')}</ul></li>`).join('') + '</ul>' : '')
+    const head = errN ? `<p class="sg-ihead err">工時檢查：${errN} 個問題要修正</p>` : list.length ? '<p class="sg-ihead warn">工時檢查：沒有違規，有幾項請確認</p>'
+      : empty.length ? `<p class="sg-ihead warn">工時檢查：${empty.length === G.opt.staff.length ? '還沒開始排' : '排好的人都符合規定'}</p>` : '<p class="sg-ihead ok">工時檢查：全部符合四週變形工時規定</p>';
+    const emptyLine = empty.length ? `<p class="sg-todo">還沒排：${empty.map(st => esc(st.name)).join('、')}${G.opt.readOnly ? '' : '。點左邊員工姓名，可以整個月一次快速填入'}</p>` : '';
+    $('.sg-issues').innerHTML = head + emptyLine + (list.length ? '<ul>' + list.map(st => `<li id="sg-i-${esc(st.id)}"><b>${esc(st.name)}</b><ul>${G.checks[st.id].issues.map(i => `<li class="${i.sev}">${i.sev === 'err' ? '✕ ' : '△ '}${esc(i.text)}</li>`).join('')}</ul></li>`).join('') + '</ul>' : '')
       + `<p class="sg-rule">規則（四週變形工時）：每 4 週正常工時不超過 ${LIMITS.cycle} 小時、例假＋休息日至少 ${LIMITS.off} 天、每 2 週至少 ${LIMITS.rest2w} 天例假；每天正常工時不超過 ${LIMITS.day} 小時、含加班不超過 ${LIMITS.dayAll} 小時。4 週週期從 ${md(isDate(G.opt.anchor) ? G.opt.anchor : DEFAULT_ANCHOR)}（${(isDate(G.opt.anchor) ? G.opt.anchor : DEFAULT_ANCHOR).slice(0, 4)} 年）起算，跨月的週期會連同上、下個月的班表一起檢查。公差也算工時。</p>
       <p class="sg-rule">最後四欄：班表＝上班時數（扣掉上班中的公差）；公差＝整天公差＋上班中的公差；加班；班表＋公差（正職要等於應排時數，補／特休不算在內）。</p>`;
   }

@@ -61,6 +61,7 @@ function render(){
     <div class="sp-months" role="group" aria-label="選月份">${o.months.map(mm => `<button type="button" data-m="${mm}" aria-pressed="${mm === o.month}">${+mm.slice(5)} 月</button>`).join('')}</div>
     ${o.lock ? '<p class="sp-locked">人資已經鎖定這個月的班表，只能查看；需要調整請聯絡人資。</p>' : ''}
     ${info ? `<p class="sp-info">${info}</p>` : ''}
+    ${o.lock ? '' : stepsHTML()}
     ${o.lock ? '' : `<details class="sp-spd" id="sp-spd"${st.spOpen ? ' open' : ''}><summary>標示門市的特殊日（節慶、會議）</summary><div id="sp-spbody"></div></details>`}
     <div id="sp-grid"></div>
     ${o.lock ? '' : `<div class="sp-save" id="sp-save"></div>`}`;
@@ -72,6 +73,15 @@ function render(){
     onToast: toast
   });
   renderSave();
+}
+/* 怎麼排（2026-12-14 使用者要「更簡單好上手、更直覺」）：三個步驟放在班表上面；收起來會記在這支手機／電腦 */
+function stepsHTML(){
+  const open = lsGet('sch_steps') !== 'closed';
+  return `<details class="sp-steps" id="sp-steps"${open ? ' open' : ''}><summary>怎麼排班（3 步）</summary><ol>
+      <li><b>點員工姓名</b>：整個月一次填好（固定上班時間、每週休哪幾天）。</li>
+      <li><b>點某一天的格子</b>：改那一天（請假、換班、公差）。要改好幾天就按「多選幾天一起設定」。</li>
+      <li>填好按最下面的<b>「送出給人資」</b>。還沒填完可以先按「儲存」，下次打開連結接著排。</li>
+    </ol><p class="sp-sub">下面「工時檢查」會自動檢查四週變形工時；有紅色 ✕ 的請先改好再送出。</p></details>`;
 }
 /* 特殊日：人資標的（全公司）＋這個部門自己標的；部門自己標的在這裡新增、刪除，馬上存 */
 const spAll = o => SC.cleanSp(o.spCo, o.month).concat(SC.cleanSp(o.spOwn, o.month).map(x => Object.assign(x, {who:'本部門'}))).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
@@ -168,7 +178,7 @@ $('#sp').addEventListener('click', e => {
     saveSp(own, `已刪除 ${+x.d} 日「${x.t}」`);
   }
 });
-$('#sp').addEventListener('toggle', e => { if (e.target.id === 'sp-spd') st.spOpen = e.target.open; }, true);
+$('#sp').addEventListener('toggle', e => { if (e.target.id === 'sp-spd') st.spOpen = e.target.open; else if (e.target.id === 'sp-steps') lsSet('sch_steps', e.target.open ? '' : 'closed'); }, true);
 $('#sp').addEventListener('change', e => { if (e.target.id === 'sp-who') lsSet('sch_who', e.target.value.trim()); });
 window.addEventListener('beforeunload', e => { if (dirtyN()) { e.preventDefault(); e.returnValue = ''; } });
 window.addEventListener('hashchange', () => location.reload());

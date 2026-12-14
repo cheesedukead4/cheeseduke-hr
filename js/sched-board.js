@@ -27,6 +27,7 @@ const B = {
   shDept:'', shQ:'', shOnly:false, shAll:false,  // 班別設定：「選部門、勾班別」選的部門、搜尋、只看已勾
   stQ:'', stDept:'', stEmpty:false, stEmptySet:null,   // 班別時間：搜尋、部門、只看還沒填時間的（勾的那一刻的清單）
   ren:null,   // 部門改名：{ from, to, err }
+  tab:'', menu:'', tabAuto:false,   // 頁籤（2026-12-14）：目前打開哪一頁；各部門班表哪一列的「更多」打開著（部門名稱）；tabAuto＝還沒有員工名單自動停在員工名單（名單讀進來就換回去）
   shChk:null, lv:null, pc:null   // 小幫手 1.9.0：適用班次（{at, res}，5 分鐘內再送不重讀）、假單帶進班表、打卡對照
 };
 const toast = m => { if (B.ctx.toast) B.ctx.toast(m); };
@@ -149,26 +150,100 @@ function keep(el, fn){   // 重畫一個區塊，保留正在輸入的欄位（�
   if (inside) { const i = document.getElementById(inside); if (i && el.contains(i)) { i.focus(); if (sel) try { i.setSelectionRange(sel[0], sel[1]); } catch {} } }
 }
 const hint = (k, short, long) => window.cdHint ? window.cdHint(k, short, long) : `<p class="sc-sub">${short} ${long}</p>`;
+/* ---------- 頁籤（2026-12-14）----------
+ * 使用者：「讓頁面可以更簡單好上手、更直覺」。以前九個區塊疊成一長頁，現在跟看板其他頁一樣用頁籤，一次只看一項。
+ * 頁籤用 pv-seg／pv-tab（新進人員、工作手冊、行事曆同一種），不用左邊直排：部門班表（31 天）要整個寬度。
+ * 選哪一頁記在這個瀏覽器；從工作手冊程序、例行工作點過來（app.js goSpot 讓按鈕閃一下）會自己換到那一頁。 */
+const TABS = [   // [key, 名稱, 要不要月份列]
+  ['dept', '各部門班表', true], ['month', '本月設定', true], ['apx', '假單、打卡對照', true],
+  ['staff', '員工名單', false], ['shift', '班別', false], ['year', '全年應排時數', false],
+  ['line', 'LINE 改班', false], ['set', '班表設定', false]
+];
+const TAB_KEY = 'cd_sc_tab';
+const tabOk = k => TABS.some(t => t[0] === k);
+const tabNeedsMonth = k => (TABS.find(t => t[0] === k) || [])[2];
+/** 頁籤上的小字：還沒做的事情多少（空字串＝不顯示） */
+function tabBadge(k){
+  try {
+    const m = B.month, c = can();
+    if (k === 'dept') { const n = deptNames().filter(x => { const st = statusRec(m, deptRec(x)); return st && st.st === 'sent' && !st.lock; }).length; return n ? `${n} 待確認` : ''; }
+    if (k === 'month') return c && !monthCfg(m).target ? '未填時數' : '';
+    if (k === 'staff') return String(staffAll().filter(s => s.on !== false).length || '');
+    if (k === 'shift') return String(shiftsAll().length || '');
+    if (k === 'year') { const y = +m.slice(0, 4); return `${Array.from({length:12}, (_, i) => `${y}-${pad(i + 1)}`).filter(x => monthCfg(x).target).length}/12`; }
+  } catch {}
+  return '';
+}
+const tabLabel = k => k === 'month' ? `${+B.month.slice(5)} 月設定` : (TABS.find(t => t[0] === k) || [])[1];
+function renderTabs(){
+  const box = document.getElementById('sc-tabs'); if (!box) return;
+  box.innerHTML = TABS.filter(([k]) => k !== 'line' || can()).map(([k]) => {
+    const on = k === B.tab, b = tabBadge(k);
+    return `<button class="pv-tab" type="button" role="tab" id="sc-t-${k}" aria-controls="sc-p-${k}" aria-selected="${on}" tabindex="${on ? 0 : -1}" data-sc-tab="${k}">${esc(tabLabel(k))}${b ? `<span>${esc(b)}</span>` : ''}</button>`;
+  }).join('');
+}
+/** 換頁籤：不重畫內容，只切換顯示（正在輸入的東西不會不見） */
+function setTab(k, opt){
+  if (!tabOk(k) || (k === 'line' && !can())) return false;
+  const o = opt || {};
+  B.tab = k; B.menu = '';
+  if (!o.noSave) { B.tabAuto = false; try { localStorage.setItem(TAB_KEY, k); } catch {} }
+  document.querySelectorAll('#sched-view [data-sc-panel]').forEach(p => { p.hidden = p.dataset.scPanel !== k; });
+  document.querySelectorAll('#sched-view [data-sc-tab]').forEach(b => { const on = b.dataset.scTab === k; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; });
+  const top = document.getElementById('sc-top');
+  if (top) keep(top, renderTop);
+  if (k === 'line' && !LN.data && !LN.busy && can()) lineCall('lineStatus');   // 打開才向雲端讀 LINE 設定
+  if (o.focus) { const b = document.getElementById('sc-t-' + k); if (b) b.focus(); }
+  return true;
+}
+/** el 在沒打開的頁籤裡：換到那一頁（goSpot 閃按鈕、別的頁面帶過來時用） */
+function reveal(el){
+  const p = el && el.closest ? el.closest('[data-sc-panel]') : null;
+  return !!(p && p.hidden && setTab(p.dataset.scPanel, {noSave:true}));
+}
+/** app.js 的 goSpot（工作手冊程序、例行工作的連結）找到按鈕後加 .flash 閃一下：按鈕在沒打開的頁籤裡就換過去再捲到它 */
+function observeFlash(root){
+  if (!window.MutationObserver) return;
+  new MutationObserver(list => {
+    for (const r of list) {
+      const el = r.target;
+      if (el.classList && el.classList.contains('flash') && reveal(el)) { el.scrollIntoView({block:'center'}); return; }
+    }
+  }).observe(root, {subtree:true, attributes:true, attributeFilter:['class']});
+}
+/** 頁籤之間的連結（說明文字裡的「員工名單」）：<button data-sc="tab|staff"> */
+const tabLink = (k, text) => `<button type="button" class="link" data-sc="tab|${k}">${esc(text || tabLabel(k))}</button>`;
 function render(){
   const root = document.getElementById('sched-view');
   if (!root) return;
+  if (!tabOk(B.tab) || B.tabAuto) {
+    // 雲端資料可能晚一點才到：一開始沒有員工名單先停在員工名單，名單到了就換回上次停的頁（或各部門班表）
+    let t = ''; try { t = localStorage.getItem(TAB_KEY) || ''; } catch {}
+    B.tabAuto = !staffAll().length && can();
+    const nt = B.tabAuto ? 'staff' : tabOk(t) ? t : 'dept';
+    if (nt !== B.tab) { if (root.dataset.ready) setTab(nt, {noSave:true}); else B.tab = nt; }
+  }
+  if (B.tab === 'line' && !can()) B.tab = 'dept';
   if (!root.dataset.ready) {
     root.dataset.ready = '1';
-    // 排版（2026-12-03）：各部門班表（每天看）→ 部門班表 → 本月設定 → 總表（今年從這個月起還有沒填的才打開）→ 其他設定
-    const y0 = B.month.slice(0, 4), m0 = +B.month.slice(5);
-    const yOpen = Array.from({length:12 - m0 + 1}, (_, i) => `${y0}-${pad(m0 + i)}`).some(m => !monthCfg(m).target);
-    root.innerHTML = `<div class="sc-top" id="sc-top"></div>
-      <section class="ov-card sc-card" id="sc-depts" aria-label="各部門班表"></section>
-      <section class="ov-card sc-card" id="sc-gridsec" aria-label="部門班表" hidden></section>
-      <section class="ov-card sc-card" id="sc-month" aria-label="每月設定"></section>
-      <details class="ov-card sc-card" id="sc-apx"><summary class="sc-sum"></summary><div id="sc-apx-body"></div></details>
-      <details class="ov-card sc-card" id="sc-year"${yOpen ? ' open' : ''}><summary class="sc-sum"></summary><div id="sc-year-body"></div></details>
-      <details class="ov-card sc-card" id="sc-shift"><summary class="sc-sum"></summary><div id="sc-shift-body"></div></details>
-      <details class="ov-card sc-card" id="sc-staff"><summary class="sc-sum"></summary><div id="sc-staff-body"></div></details>
-      <details class="ov-card sc-card" id="sc-line"><summary class="sc-sum">LINE 群組改班表</summary><div id="sc-line-body"></div></details>
-      <details class="ov-card sc-card" id="sc-set"><summary class="sc-sum">班表設定</summary><div id="sc-set-body"></div></details>`;
+    const P = (k, inner) => `<div class="sc-p" role="tabpanel" id="sc-p-${k}" aria-labelledby="sc-t-${k}" data-sc-panel="${k}" tabindex="-1"${k === B.tab ? '' : ' hidden'}>${inner}</div>`;
+    const S = (id, label) => `<section class="ov-card sc-card" id="${id}" aria-labelledby="${id}-h"><div class="ov-h"><h2 class="sc-sum" id="${id}-h">${label}</h2></div><div id="${id}-body"></div></section>`;
+    root.innerHTML = `<div class="pv-seg sc-tabs" id="sc-tabs" role="tablist" aria-label="班表"></div>
+      <div class="sc-top" id="sc-top"></div>
+      ${P('dept', `<section class="ov-card sc-card" id="sc-depts" aria-label="各部門班表"></section>
+        <section class="ov-card sc-card" id="sc-gridsec" aria-label="部門班表" hidden></section>`)}
+      ${P('month', '<section class="ov-card sc-card" id="sc-month" aria-label="每月設定"></section>')}
+      ${P('apx', S('sc-apx', '假單、打卡對照'))}
+      ${P('staff', S('sc-staff', '員工名單'))}
+      ${P('shift', S('sc-shift', '班別設定'))}
+      ${P('year', S('sc-year', '全年應排時數'))}
+      ${P('line', S('sc-line', 'LINE 群組改班表'))}
+      ${P('set', S('sc-set', '班表設定'))}`;
     bind(root);
+    observeFlash(root);
+    if (B.tab === 'line' && !LN.data && !LN.busy && can()) setTimeout(() => lineCall('lineStatus'), 0);
   }
+  renderTabs();
   keep(document.getElementById('sc-top'), renderTop);
   keep(document.getElementById('sc-depts'), renderDepts);
   renderGrid();
@@ -181,15 +256,21 @@ function render(){
   keep(document.getElementById('sc-set'), renderSet);
 }
 function renderTop(){
-  const [y, m] = B.month.split('-'), mc = monthCfg(B.month), c = can();
-  document.getElementById('sc-top').innerHTML = `
+  const [y, m] = B.month.split('-'), mc = monthCfg(B.month), c = can(), top = document.getElementById('sc-top');
+  top.hidden = !tabNeedsMonth(B.tab) && !B.ap && !B.expMsg;   // 員工名單、班別、設定這些頁跟月份無關：不放月份列（送 Apollo 進行中、匯出結果還在時照樣顯示）
+  // 匯出三種檔收進「匯出 ▾」選單：平常只看到「送到 Apollo」一個主要按鈕
+  const exp = `<details class="sc-dd" id="sc-exp-dd"><summary class="btn">匯出<span aria-hidden="true"> ▾</span></summary><div class="sc-dd-m" role="group" aria-label="匯出">
+      <button class="btn" type="button" data-sc="exp-apollo"><b>Apollo 匯入檔（.xlsx）</b><span>小幫手不能用時，到 Apollo「班表匯入」手動匯入</span></button>
+      <button class="btn" type="button" data-sc="exp-detail"><b>明細 CSV</b><span>一人一天一列</span></button>
+      <button class="btn" type="button" data-sc="exp-matrix"><b>總表 CSV</b><span>跟原本的 Excel 班表一樣</span></button></div></details>`;
+  top.innerHTML = `
     <div class="month" role="group" aria-label="班表月份">
       <button class="btn icon" type="button" data-sc="prev" aria-label="上個月">‹</button>
       <span class="m-label">${+y} 年 ${+m} 月</span>
       <button class="btn icon" type="button" data-sc="next" aria-label="下個月">›</button>
     </div>
     <span class="sp"></span>
-    ${c ? `<button class="btn primary" type="button" data-sc="ap-open"${apBusy() ? ' disabled' : ''}>送到 Apollo</button><button class="btn" type="button" data-sc="exp-apollo">匯出 Apollo 匯入檔</button><button class="btn" type="button" data-sc="exp-detail">明細 CSV</button><button class="btn" type="button" data-sc="exp-matrix">總表 CSV</button>` : ''}
+    ${c ? `<button class="btn primary" type="button" data-sc="ap-open"${apBusy() ? ' disabled' : ''}>送到 Apollo</button>${exp}` : ''}
     ${c ? apLastHTML() : ''}
     ${c && B.ap ? apHTML() : ''}
     ${B.expMsg ? `<div class="sc-exp" role="status">${B.expMsg}<button type="button" class="btn icon" data-sc="exp-close" aria-label="關閉匯出結果">✕</button></div>` : ''}`;
@@ -225,7 +306,7 @@ function renderYear(){
   const el = document.getElementById('sc-year'), c = can(), y = B.year || +B.month.slice(0, 4);
   const months = Array.from({length:12}, (_, i) => `${y}-${pad(i + 1)}`);
   const filled = months.filter(m => monthCfg(m).target).length;
-  el.querySelector('.sc-sum').textContent = `每月應排時數總表（${y} 年已填 ${filled}／12 個月）`;
+  el.querySelector('.sc-sum').textContent = `全年應排時數（${y} 年已填 ${filled}／12 個月）`;
   const rows = months.map(m => {
     const mc = monthCfg(m), hol = (mc.hol || []).map(Number), hs = new Set(mc.hol || []);
     const wd = SC.ddList(m).filter(dd => { const w = SC.wday(SC.dateOf(m, dd)); return w >= 1 && w <= 5 && !hs.has(dd); }).length;
@@ -237,7 +318,7 @@ function renderYear(){
   }).join('');
   document.getElementById('sc-year-body').innerHTML = `
     <div class="sc-row"><div class="month" role="group" aria-label="總表年份"><button class="btn icon" type="button" data-sc="y-prev" aria-label="上一年">‹</button><span class="m-label">${y} 年</span><button class="btn icon" type="button" data-sc="y-next" aria-label="下一年">›</button></div>
-    <span class="sc-sub">一次填好每個月的正職應排時數和國定假日；填完按 Tab 就存。和上面「X 月設定」是同一份資料。</span></div>
+    <span class="sc-sub">一次填好每個月的正職應排時數和國定假日；填完按 Tab 就存。和「X 月設定」是同一份資料。</span></div>
     <div class="sc-tw"><table class="sc-t sc-year"><thead><tr><th scope="col">月份</th><th scope="col">正職應排時數</th><th scope="col">國定假日（日期）</th><th scope="col">參考</th></tr></thead><tbody>${rows}</tbody></table></div>
     <p class="foot-note">「參考」是週一到週五扣掉國定假日的天數，只供對照；應排時數照公司的規定填。點月份可以切換到那個月的班表。</p>`;
 }
@@ -256,29 +337,32 @@ function renderDepts(){
   const el = document.getElementById('sc-depts'), c = can(), names = deptNames(), all = staffAll();
   const noDept = all.filter(s => needSched(s) && !s.dept).length, sk = [...skipSet()], noNeed = all.filter(s => s.on !== false && s.nosched && !skipSet().has(s.dept)).length;
   if (!all.length) {
-    el.innerHTML = `<div class="ov-h"><h2>各部門班表</h2></div><p class="sc-empty">還沒有員工名單。${c ? '先在下面「員工名單」貼上從 Apollo 匯出的員工資料，就會依部門列出來，再產生各部門的填寫連結。' : '請有「班表管理」權限的人匯入員工名單。'}</p>`;
+    el.innerHTML = `<div class="ov-h"><h2>各部門班表</h2></div><p class="sc-empty">還沒有員工名單。${c ? `先到${tabLink('staff', '「員工名單」')}按「從 Apollo 讀員工名單」，就會依部門列出來，再產生各部門的填寫連結。` : '請有「班表管理」權限的人匯入員工名單。'}</p>`;
     return;
   }
   const rows = names.map(name => {
     const d = deptRec(name), s = deptSummary(name, B.month), st = statusRec(B.month, d), live = d && d.t && d.on !== false, id = d ? d.id : '';
     const chk = !s.started ? '<span class="chip">—</span>' : s.errs ? `<span class="chip danger">${s.errs} 個問題</span>` : s.warns ? `<span class="chip warn">${s.warns} 項確認</span>` : '<span class="chip ok">符合</span>';
     const link = !c ? (live ? '已開放' : '未開放')
-      : live ? `<button type="button" class="btn" data-sc="copy" data-d="${esc(name)}">複製連結</button>${confirmBtn('regen|' + id, '換新連結', '舊連結會失效，確定？')}${confirmBtn('off|' + id, '停用', '確定停用？')}`
+      : live ? `<button type="button" class="btn" data-sc="copy" data-d="${esc(name)}">複製連結</button>`
       : `<button type="button" class="btn" data-sc="make" data-d="${esc(name)}">產生填寫連結</button>`;
     const lockBtn = !c || !s.staff.length ? '' : st && st.lock ? `<button type="button" class="btn" data-sc="unlock" data-d="${esc(name)}">解除鎖定</button>` : `<button type="button" class="btn" data-sc="lock" data-d="${esc(name)}" title="鎖定後部門連結只能看、不能改">鎖定</button>`;
-    const renBtn = c ? `<button type="button" class="btn" data-sc="ren" data-d="${esc(name)}" aria-expanded="${!!(B.ren && B.ren.from === name)}">改名</button>` : '';
+    // 不常用的（換新連結、停用、改名）收進「更多 ▾」：每一列平常只看到 複製連結／開啟班表／鎖定
+    const renBtn = !c ? '' : `<details class="sc-dd sc-rowdd" data-menu="${esc(name)}"${B.menu === name ? ' open' : ''}><summary class="btn">更多<span aria-hidden="true"> ▾</span></summary><div class="sc-dd-m" role="group" aria-label="${esc(name)} 更多">
+        ${live ? `${confirmBtn('regen|' + id, '換新連結（連結外流時）', '舊連結會失效，確定？')}${confirmBtn('off|' + id, '停用填寫連結', '確定停用？')}` : ''}
+        <button type="button" class="btn" data-sc="ren" data-d="${esc(name)}" aria-expanded="${!!(B.ren && B.ren.from === name)}">部門改名</button></div></details>`;
     return `<tr${B.dept === name ? ' class="on"' : ''}>
       <th scope="row"><button type="button" class="link" data-sc="open" data-d="${esc(name)}">${esc(name)}</button></th>
-      <td>${s.staff.length} 人</td><td>${s.staff.length ? `${s.full}/${s.staff.length} 人排滿` : '—'}</td>
-      <td>${statusChip(name, B.month)}</td><td>${chk}</td>
-      <td class="sc-acts">${link}</td>
+      <td data-l="人數">${s.staff.length} 人</td><td data-l="排班進度">${s.staff.length ? `${s.full}/${s.staff.length} 人排滿` : '—'}</td>
+      <td data-l="狀態">${statusChip(name, B.month)}</td><td data-l="工時檢查">${chk}</td>
+      <td class="sc-acts" data-l="填寫連結">${link}</td>
       <td class="sc-acts"><button type="button" class="btn${B.dept === name ? ' primary' : ''}" data-sc="open" data-d="${esc(name)}">${B.dept === name ? '班表在下面' : '開啟班表'}</button>${lockBtn}${renBtn}</td></tr>${c && B.ren && B.ren.from === name ? renRowHTML(name) : ''}`;
   }).join('');
   el.innerHTML = `<div class="ov-h"><h2>各部門班表</h2><span class="sc-sub">${+B.month.slice(5)} 月・部門送出後確認、鎖定、匯出</span></div>
-    ${noDept ? `<p class="sc-warn">有 ${noDept} 位在職員工沒有部門，班表連結看不到他們；請在下面「員工名單」填上部門。</p>` : ''}
+    ${noDept ? `<p class="sc-warn">有 ${noDept} 位在職員工沒有部門，班表連結看不到他們；請到${tabLink('staff', '「員工名單」')}填上部門。</p>` : ''}
     <div class="sc-tw"><table class="sc-t"><thead><tr><th scope="col">部門</th><th scope="col">人數</th><th scope="col">排班進度</th><th scope="col">狀態</th><th scope="col">工時檢查</th><th scope="col">填寫連結</th><th scope="col"><span class="sr-only">動作</span></th></tr></thead><tbody>${rows}</tbody></table></div>
-    ${sk.length || noNeed ? `<p class="foot-note">${sk.length ? `不需要班表的部門：${sk.map(esc).join('、')}（在「班表設定」改）。` : ''}${noNeed ? `另有 ${noNeed} 位員工設成不需要班表（在「員工名單」的「要排班」改）。` : ''}</p>` : ''}
-    ${c ? hint('sc-depts', '', '部門主管用填寫連結填好後按「送出給人資」，你在這裡確認沒問題再鎖定、匯出。「複製連結」後用 LINE 或 Email 傳給部門主管；連結不用登入、只看得到自己部門。連結外流時按「換新連結」，舊的就不能用了。') : ''}`;
+    ${sk.length || noNeed ? `<p class="foot-note">${sk.length ? `不需要班表的部門：${sk.map(esc).join('、')}（在${tabLink('set', '「班表設定」')}改）。` : ''}${noNeed ? `另有 ${noNeed} 位員工設成不需要班表（在${tabLink('staff', '「員工名單」')}的「要排班」改）。` : ''}</p>` : ''}
+    ${c ? hint('sc-depts', '', '部門主管用填寫連結填好後按「送出給人資」，你在這裡確認沒問題再鎖定、匯出。「複製連結」後用 LINE 或 Email 傳給部門主管；連結不用登入、只看得到自己部門。連結外流時在「更多」按「換新連結」，舊的就不能用了；部門名稱錯了也在「更多」改名。') : ''}`;
 }
 /** 「改名」打開的那一列：輸入新名稱；新名稱已經有了要再按一次確認（合併） */
 function renRowHTML(name){
@@ -859,12 +943,13 @@ function onAct(act, el){
     case 'y-go': B.month = el.dataset.ym; B.grid = null; B.gridKey = ''; render(); window.scrollTo({top:0, behavior:'smooth'}); break;
     case 'open': B.dept = B.dept === name ? '' : name; render(); if (B.dept) setTimeout(() => { const s = document.getElementById('sc-gridsec'); if (s) s.scrollIntoView({behavior:'smooth', block:'start'}); }, 30); break;
     case 'close': B.dept = ''; render(); break;
+    case 'tab': if (setTab(arg)) { const t = document.getElementById('sc-tabs'); if (t && t.getBoundingClientRect().top < 0) t.scrollIntoView({block:'start'}); } break;   // 說明文字裡的頁籤連結
     case 'ren': {
-      B.ren = B.ren && B.ren.from === name ? null : {from:name, to:name, err:''}; B.confirm = ''; render();
+      B.ren = B.ren && B.ren.from === name ? null : {from:name, to:name, err:''}; B.confirm = ''; B.menu = ''; render();
       if (B.ren) setTimeout(() => { const i = document.getElementById('sc-ren-in'); if (i) { i.focus(); i.select(); } }, 30);
       break;
     }
-    case 'ren-x': { const f = B.ren && B.ren.from; B.ren = null; B.confirm = ''; render(); const b = f && [...document.querySelectorAll('#sc-depts [data-sc="ren"]')].find(x => x.dataset.d === f); if (b) b.focus(); break; }
+    case 'ren-x': { const f = B.ren && B.ren.from; B.ren = null; B.confirm = ''; render(); const b = f && [...document.querySelectorAll('#sc-depts details[data-menu] > summary')].find(x => x.parentElement.dataset.menu === f); if (b) b.focus(); break; }   // 焦點回到那一列的「更多」
     case 'ren-go': {
       if (!B.ren || !can()) return;
       const i = document.getElementById('sc-ren-in'), from = B.ren.from, to = cleanDept(i ? i.value : B.ren.to);
@@ -890,7 +975,7 @@ function onAct(act, el){
       const d = deptRecs().find(x => x.id === arg); if (!d) return;
       if (kind === 'regen') { ST.save('depts', Object.assign({}, d, {t:newToken(), on:true, at:Date.now(), by:me()})); copyLink(d.name); }
       else { ST.save('depts', Object.assign({}, d, {t:'', on:false, at:Date.now(), by:me()})); toast(`已停用「${d.name}」的填寫連結`); }
-      render(); break;
+      B.menu = ''; render(); break;
     }
     case 'lock': setStatus(name, {lock:true, lockAt:Date.now(), lockBy:me()}); toast(`已鎖定「${name}」${+B.month.slice(5)} 月班表，部門連結只能看`); render(); break;
     case 'unlock': setStatus(name, {lock:false}); toast(`已解除鎖定，「${name}」可以再修改`); render(); break;
@@ -994,7 +1079,26 @@ function onAct(act, el){
   }
 }
 function bind(root){
-  root.addEventListener('click', e => { const b = e.target.closest('[data-sc]'); if (b && root.contains(b) && !b.closest('.sg')) onAct(b.dataset.sc, b); });
+  root.addEventListener('click', e => {
+    const tb = e.target.closest('[data-sc-tab]');
+    if (tb && root.contains(tb)) { setTab(tb.dataset.scTab); return; }
+    root.querySelectorAll('details.sc-dd[open]').forEach(d => { if (!d.contains(e.target)) d.open = false; });   // 點別的地方就收起「匯出」「更多」選單
+    const b = e.target.closest('[data-sc]');
+    if (!b || !root.contains(b) || b.closest('.sg')) return;
+    const dd = b.closest('details.sc-dd');
+    if (dd && !/^(regen|off)\|/.test(b.dataset.sc)) dd.open = false;   // 選了就收起來（換新連結、停用要按兩次，留著）
+    onAct(b.dataset.sc, b);
+  });
+  root.addEventListener('keydown', e => {
+    const tb = e.target.closest && e.target.closest('[data-sc-tab]');
+    if (tb) {   // 頁籤：左右（上下）鍵換一項、Home／End 第一項／最後一項
+      const ks = [...root.querySelectorAll('[data-sc-tab]')].map(x => x.dataset.scTab), i = ks.indexOf(tb.dataset.scTab);
+      const n = {ArrowRight:i + 1, ArrowDown:i + 1, ArrowLeft:i - 1, ArrowUp:i - 1, Home:0, End:ks.length - 1}[e.key];
+      if (n == null) return;
+      e.preventDefault(); setTab(ks[(n + ks.length) % ks.length], {focus:true}); return;
+    }
+    if (e.key === 'Escape') { const d = e.target.closest && e.target.closest('details.sc-dd[open]'); if (d) { d.open = false; const s = d.querySelector('summary'); if (s) s.focus(); } }
+  });
   root.addEventListener('change', e => {
     const t = e.target;
     if (t.id === 'sc-target') saveMonthCfg({target:parseTarget(t.value)});
@@ -1061,7 +1165,7 @@ function bind(root){
     if (t.classList && t.classList.contains('sc-impd')) B.impOpen = t.open;
     else if (t.classList && t.classList.contains('sc-stpd')) B.stPaste = t.open;
     else if (t.classList && t.classList.contains('sc-lnd')) LN.helpOpen = t.open;
-    else if (t.id === 'sc-line' && t.open && !LN.data && !LN.busy && can()) lineCall('lineStatus');   // 打開才向雲端讀 LINE 設定
+    else if (t.classList && t.classList.contains('sc-rowdd')) { if (t.open) B.menu = t.dataset.menu; else if (B.menu === t.dataset.menu) B.menu = ''; }
   }, true);
 }
 
@@ -1144,7 +1248,7 @@ async function exportApollo(){
  * 打卡 { t:'punches', from, to } → rows:[{ no, name, dept, date, in:'HH:mm', out, inAt, outAt }]；只拿來和班表比，不存。 */
 const apxBusy = () => (B.lv && B.lv.st === 'busy') || (B.pc && B.pc.st === 'busy');
 function apxRefresh(){ const el = document.getElementById('sc-apx'); if (el) keep(el, renderApx); }
-function apxOpen(){ const el = document.getElementById('sc-apx'); if (el) el.open = true; }
+function apxOpen(){ if (B.tab !== 'apx') setTab('apx'); }
 /** 小幫手 1.9.0 的讀取：先確認有小幫手、版本夠，再送；失敗一律回 {ok:false, message, steps} */
 async function ap19Call(msg, mins, onProg){
   const pong = await extCall({t:'ping'}, 2500);
@@ -1372,7 +1476,7 @@ function pcHTML(){
 }
 function renderApx(){
   const el = document.getElementById('sc-apx'), c = can(), mm = +B.month.slice(5), busy = apxBusy();
-  el.querySelector('summary').textContent = `Apollo 假單、打卡對照（${mm} 月）`;
+  el.querySelector('.sc-sum').textContent = `Apollo 假單、打卡對照（${mm} 月）`;
   document.getElementById('sc-apx-body').innerHTML = `${hint('sc-apx', '從 Apollo 讀這個月核准的假單、上下班打卡，和看板班表對照。', '要用裝了 104 小幫手 1.9.0 以上的 Chrome，並在同一個 Chrome 登入 Apollo；只讀 Apollo，不會改 Apollo。假單不會自動蓋掉班表：列出來讓你勾選，按「套用勾選的」才改看板班表，改了要再送一次 Apollo 班表。打卡只到昨天，列出沒打卡、和班表差 1 小時以上、沒排班卻有打卡的人，不存打卡紀錄。')}
     ${c ? `<div class="sc-ap-btns"><button class="btn" type="button" data-sc="lv-read"${busy ? ' disabled' : ''}>讀 ${mm} 月核准的假單</button><button class="btn" type="button" data-sc="pc-read"${busy ? ' disabled' : ''}>對照 ${mm} 月打卡</button></div>` : '<p class="sc-sub">你沒有「班表管理」權限，不能從 Apollo 讀。</p>'}
     ${c ? lvHTML() + pcHTML() : ''}`;
@@ -1652,7 +1756,9 @@ window.HRSched = {
         ap:(Array.isArray(ap) ? ap : []).filter(x => x && x.at).slice(-3), staff:sa && sa.at ? {at:sa.at, by:sa.by || '', n:sa.n || 0} : null, month:B.month};
     } catch { return null; }
   },
-  open: (m, dept) => { if (!SC.isMonth(m)) return; if (B.month !== m && B.ap && B.ap.st !== 'busy') B.ap = null; B.month = m; B.dept = dept || ''; B.grid = null; B.gridKey = ''; },
+  open: (m, dept) => { if (!SC.isMonth(m)) return; if (B.month !== m && B.ap && B.ap.st !== 'busy') B.ap = null; B.month = m; B.dept = dept || ''; B.grid = null; B.gridKey = ''; if (dept) { B.tab = 'dept'; B.tabAuto = false; } },
+  reveal,   // 頁籤（2026-12-14）：el 在沒打開的班表頁籤裡就換過去；app.js goSpot 之後可以直接呼叫（現在靠 .flash 觀察）
+  tab: k => setTab(k),
   _test: {parseStaff, parseCSV, staffFromApollo, renameDept, renameErr, deptAlias, kindOf, ltOf, shCheck, lvPlan, pcCompare, skipHit, staffSkip}
 };
 })();

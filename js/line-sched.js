@@ -11,7 +11,7 @@ const URL_ = ((window.HR_CLOUD || {}).url || '').trim();
 const T = new URLSearchParams(location.hash.slice(1)).get('t') || '';
 const SC = window.SchedCore, esc = SC.esc, fmtH = SC.fmtH, tShow = SC.tShow;
 const $ = s => document.querySelector(s);
-const st = {info:null, view:null, dept:'', sid:'', m:'', edits:{}, open:'', busy:'', err:'', result:'', bad:{}};
+const st = {info:null, view:null, dept:'', sid:'', m:'', edits:{}, open:'', busy:'', err:'', result:'', bad:{}, pick:false};   // pick：選好人之後又按「換人」
 const lsGet = k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 const pad = n => String(n).padStart(2, '0');
@@ -80,17 +80,23 @@ function render(){
   if (st.err) { main.innerHTML = `<div class="ap-done"><h1>打不開</h1><p>${esc(st.err)}</p></div>`; return; }
   const I = st.info;
   if (!I) { main.innerHTML = '<p class="ap-loading">讀取中…</p>'; return; }
+  if (I.depts.length === 1 && !st.dept) st.dept = I.depts[0].name;   // 只有一個部門：直接選好
   const dept = I.depts.find(d => d.name === st.dept) || null, v = st.view;
   main.innerHTML = `
     <div class="lf-head"><h1>改班表</h1><p class="lf-sub">${esc(I.who || 'LINE')} 打開・${when(I.exp)} 前有效</p></div>
-    <div class="lf-pick">
-      <label>部門<select id="lf-dept"><option value="">選部門</option>${I.depts.map(d => `<option${d.name === st.dept ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select></label>
-      <label>人<select id="lf-sid"${dept ? '' : ' disabled'}><option value="">${dept ? '選人' : '先選部門'}</option>${dept ? dept.staff.map(s => `<option value="${esc(s.id)}"${s.id === st.sid && v ? ' selected' : ''}>${esc(s.name)}${s.title ? '（' + esc(s.title) + '）' : ''}</option>`).join('') : ''}</select></label>
-    </div>
+    ${!v || st.pick ? pickHTML(I, dept, v) : ''}
     <div class="sp-months lf-months" role="group" aria-label="月份">${I.months.map(mm => `<button type="button" data-m="${mm}" aria-pressed="${mm === st.m}">${+mm.slice(5)} 月</button>`).join('')}</div>
-    ${st.busy === 'load' ? '<p class="ap-loading">讀取中…</p>' : v ? viewHTML(v) : '<p class="lf-empty">選好部門和人，整個月的班表就會列在下面。</p>'}
+    ${st.busy === 'load' ? '<p class="ap-loading">讀取中…</p>' : v ? viewHTML(v) : `<p class="lf-empty">${dept ? '點要改的人，整個月的班表就會列在下面。' : '先點部門，再點要改的人。'}</p>`}
     ${st.result ? `<div class="lf-result" role="status"><pre>${esc(st.result)}</pre><button type="button" class="sg-btn" data-a="close-result">關閉</button></div>` : ''}`;
   renderBar();
+}
+/** 選部門、選人（2026-12-14 使用者要更直覺）：用一顆一顆的按鈕，手機點一下就好；部門很多才用下拉選單 */
+function pickHTML(I, dept, v){
+  const deptCtl = I.depts.length > 12
+    ? `<label class="lf-pk">部門<select id="lf-dept"><option value="">選部門</option>${I.depts.map(d => `<option${d.name === st.dept ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select></label>`
+    : `<div class="lf-pk"><span class="lf-pkl" id="lf-pkd">部門</span><div class="lf-chips" role="group" aria-labelledby="lf-pkd">${I.depts.map(d => `<button type="button" data-pd="${esc(d.name)}" aria-pressed="${d.name === st.dept}">${esc(d.name)}</button>`).join('')}</div></div>`;
+  const ppl = dept ? `<div class="lf-pk"><span class="lf-pkl" id="lf-pkp">${esc(dept.name)}：點要改的人</span><div class="lf-chips" role="group" aria-labelledby="lf-pkp">${dept.staff.map(s => `<button type="button" data-ps="${esc(s.id)}" aria-pressed="${s.id === st.sid && !!v}">${esc(s.name)}${s.title ? `<small>${esc(s.title)}</small>` : ''}</button>`).join('') || '<span class="lf-sub">這個部門沒有要排班的人</span>'}</div></div>` : '';
+  return `<div class="lf-pick2">${deptCtl}${ppl}${v ? '<div><button type="button" class="sg-btn" data-a="pick">不換了</button></div>' : ''}</div>`;
 }
 function viewHTML(v){
   const chk = SC.checkStaff({month:st.m, days:allDays(), anchor:v.anchor, target:v.target});
@@ -111,7 +117,7 @@ function viewHTML(v){
     </li>`;
   }).join('');
   return `
-    <div class="lf-who"><b>${esc(v.name)}</b>${v.title ? `<span>${esc(v.title)}</span>` : ''}<span>${esc(v.dept)}</span></div>
+    <div class="lf-who"><b>${esc(v.name)}</b>${v.title ? `<span>${esc(v.title)}</span>` : ''}<span>${esc(v.dept)}</span>${st.pick ? '' : '<button type="button" class="sg-btn" data-a="pick">換人</button>'}</div>
     ${v.lock ? '<p class="sp-locked">人資已經鎖定這個月的班表，只能查看；需要調整請聯絡人資。</p>' : '<p class="lf-tip">點日期就可以改，改好按最下面的「儲存」，一次存好。</p>'}
     <div class="lf-sums" aria-label="這個月的加總">
       <div><span>班表</span><b>${fmtH(s.work)}</b></div><div><span>公差</span><b>${fmtH(s.bt)}</b></div><div><span>加班</span><b>${fmtH(s.ot)}</b></div>
@@ -207,6 +213,10 @@ main.addEventListener('click', e => {
   const t = e.target;
   const mb = t.closest('[data-m]');
   if (mb) { if (mb.dataset.m !== st.m && confirmLeave()) load(mb.dataset.m); return; }
+  const pd = t.closest('[data-pd]');
+  if (pd) { st.dept = pd.dataset.pd; lsSet('lf_dept', st.dept); render(); const f = document.querySelector('[data-ps]'); if (f) f.focus(); return; }
+  const ps = t.closest('[data-ps]');
+  if (ps) { if (ps.dataset.ps === st.sid && st.view) { st.pick = false; render(); return; } if (!confirmLeave()) return; st.pick = false; load(st.m, ps.dataset.ps); return; }
   const row = t.closest('.lf-row');
   if (row) { st.open = st.open === row.dataset.dd ? '' : row.dataset.dd; rerenderKeepScroll(`#lf-d${row.dataset.dd} .lf-row`); return; }
   const ed = t.closest('[data-ed]'), dd = ed && ed.dataset.ed;
@@ -218,14 +228,14 @@ main.addEventListener('click', e => {
   if (cp && dd) { copyDay(dd, cp.dataset.copy); rerenderKeepScroll(); return; }
   const a = t.closest('[data-a]');
   if (a) {
-    if (a.dataset.a === 'done') { st.open = ''; rerenderKeepScroll(`#lf-d${dd} .lf-row`); }
+    if (a.dataset.a === 'pick') { st.pick = !st.pick; render(); const f = document.querySelector(st.pick ? '.lf-pick2 button' : '.lf-who .sg-btn'); if (f) f.focus(); }
+    else if (a.dataset.a === 'done') { st.open = ''; rerenderKeepScroll(`#lf-d${dd} .lf-row`); }
     else if (a.dataset.a === 'close-result') { st.result = ''; render(); }
   }
 });
 main.addEventListener('change', e => {
   const t = e.target;
-  if (t.id === 'lf-dept') { if (!confirmLeave()) { t.value = st.dept; return; } st.dept = t.value; st.view = null; st.sid = ''; st.edits = {}; lsSet('lf_dept', st.dept); render(); return; }
-  if (t.id === 'lf-sid') { if (!confirmLeave()) { t.value = st.sid; return; } if (t.value) load(st.m, t.value); return; }
+  if (t.id === 'lf-dept') { st.dept = t.value; lsSet('lf_dept', st.dept); render(); return; }   // 部門很多時的下拉選單；換人時才問要不要放棄修改
   const ed = t.closest('[data-ed]');
   if (ed && t.dataset.f) { changeField(ed.dataset.ed, t.dataset.f, t.value); rerenderKeepScroll(`#lf-d${ed.dataset.ed} [data-f="${t.dataset.f}"]`); }
 });
