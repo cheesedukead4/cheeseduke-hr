@@ -1122,3 +1122,13 @@ button.cw-ev:hover{box-shadow:inset 0 0 0 1px var(--k-ink)}
 .stat .k{font-size:13px}
 .stat .v{font-size:20px;line-height:1.3;margin:0}
 .stat .s{flex-basis:100%;font-size:11.5px;line-height:1.4}
+/* v115 管理頁「履歷篩選條件」 */
+.rs-list{display:flex;flex-direction:column;gap:8px}
+.rs-ed textarea{min-height:56px}
+.rs-ages{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end}
+.rs-test-in{grid-template-columns:minmax(0,2fr) minmax(90px,1fr)}
+.rs-cfg-b{justify-content:flex-end;align-items:flex-start}
+.rs-w{margin-left:6px;color:var(--ink-3);font-size:11.5px}
+.rs-note{margin:-4px 0 0;font-size:12px}
+.rs-res{margin-top:6px}
+@media (max-width:760px){ .rs-test-in{grid-template-columns:minmax(0,1fr)} }
