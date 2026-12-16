@@ -1660,7 +1660,7 @@ function apHTML(){
     if (!a.ext) {
       const e = a.extErr;
       const steps = e && e.steps && e.steps.length ? e.steps : ['用裝了「起士公爵 104 小幫手」1.5.0 以上的 Chrome 打開看板（小幫手剛裝或剛更新，要重新整理這一頁）。', '在同一個 Chrome 登入 Apollo。', '再按一次「送到 Apollo」。'];
-      return box('need', `${head}${sum}<p><b>${e && e.message ? esc(e.message) : '這個瀏覽器找不到小幫手，沒辦法直接送到 Apollo。'}</b></p><ol>${steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol><p class="sc-sub">也可以按「匯出 Apollo 匯入檔」，到 Apollo 的 Attendance →「班表匯入」手動匯入。</p>`);
+      return box('need', `${head}${sum}<p><b>${e && e.message ? esc(e.message) : '這個瀏覽器找不到小幫手，沒辦法直接送到 Apollo。'}</b></p><ol>${steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol><p class="sc-sub">也可以按「匯出 ▾」→「Apollo 匯入檔」，到 Apollo 的 Attendance →「班表匯入」手動匯入。</p>`);
     }
     const ext = a.ext, lg = ext.login === 'ok' ? `Apollo ${when(ext.loginAt)} 確認有登入` : ext.login === 'logged_out' ? 'Apollo 上次發現沒有登入（送出時會打開 Apollo 讓你登入）' : 'Apollo 登入狀態還不確定（沒登入時會打開 Apollo 讓你登入）';
     return box(a.sh && !a.sh.err && (a.sh.bad.length || a.sh.missing.length || a.sh.noCode.length) ? 'need' : '', `${head}${sum}${warnList(d.warn)}${shHTML(a.sh)}${note}<p class="sc-sub">小幫手 ${esc(ext.version || '')} 已連上・${lg}${ext.busy ? '・正在送另一份' : ''}${verN(ext.version) < verN(AP19) ? '・小幫手更新到 1.9.0 後，送出前會先對照每個人的適用班次' : ''}。</p>${goBtns}`);
