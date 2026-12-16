@@ -6,7 +6,8 @@
  *   「行事曆」把面試、報到、工作手冊的到期／週期事項、每週例行會議、LINE 定時通知、班表設定的國定假日排在月曆上（只是彙整，不另外存資料）。
  *     v112（2026-12-10）：週／月／年三種檢視（像 Google 日曆）；國定假日加上政府辦公日曆表（js/tw-holidays.js）；工作手冊、例行工作的日子遇到六日或國定假日提前到前一個上班日（workBefore）。
  *   v113（2026-12-14，使用者：頁面更簡單好上手）：管理頁改左邊頁籤（跟 Apollo 相關工作同一套）、例行工作分「打勾清單｜LINE 通知」兩個頁籤；帶過去的連結先換頁籤（apwReveal）。
- *   v115（2026-12-15，使用者：「履歷篩選可以把條件列讓人事自己調整」）：管理頁「履歷篩選條件」頁籤（RS、rsSectionHTML）；條件存資料類別 rsrules，雲端後端第 48 版收履歷時照這個評分。
+ *   v115（2026-12-15，使用者：「履歷篩選可以把條件列讓人事自己調整」）：履歷篩選條件（RS、rsBodyHTML）；條件存資料類別 rsrules，雲端後端第 48 版收履歷時照這個評分。
+ *   v116（2026-12-16，使用者：「我要做在招募頁」）：履歷篩選條件從管理頁搬到招募頁工具列「篩選條件」（跳出視窗 #rsm，有人事資料編輯權限就能用）。
  *   頁面之間的連動（2026-12-03 整理）：例行工作這一期打勾（rtCheckMap／rtInPeriod）→ 總覽、工作手冊的到期提醒不再出現，行事曆標「已完成」；
  *   總覽、行事曆、工作手冊點例行工作的項目 → 例行工作頁跳到那一項（S.rtFocus：rt:項目 id、nf LINE 定時通知；an 出缺勤異常、ot 加班補休時數、ap 出勤・簽核 是 Apollo 相關工作頁）；
  *   工作手冊「設 LINE 提醒」→ 例行工作頁的 LINE 定時通知帶入那一項（notify.mn 記得是哪一項，工作手冊顯示「LINE 提醒」）。
@@ -1900,6 +1901,7 @@ function renderToolbar(){
   $('#m-next').disabled = S.month >= curMonth();
   $('#q').placeholder = rec ? '搜尋姓名、職缺' : '搜尋姓名、職位、部門';
   $('#slot-btn').hidden = !canW || !rec;
+  $('#rs-btn').hidden = !canW || !rec;
   const bb = $('#batch-btn');
   bb.hidden = !canW || !rec;
   bb.classList.toggle('on', S.batch);
@@ -4318,7 +4320,7 @@ function renderUsers(){
   const mcSt = MC.local ? '已搬到看板編輯' : MC.configured ? '已連結試算表' : FS.loaded ? '尚未連結' : '';
   const obSt = '104 小幫手：' + (!RN.configured ? '還沒設定' : !RN.lastSeen ? '還沒連線過' : rnOnline() ? '執行中' : '沒有在執行');
   const flSt = !FS.loaded ? '' : FS.configured ? '已連結' : '尚未連結';
-  const secs = [['us', '人員與權限', peopleSec, U.list ? `${U.admins.length + U.list.length} 人（含管理員）` : ''], ['jb', '職缺條件', jobsSectionHTML(), `${S.jobs.length} 個職缺`], ['rs', '履歷篩選條件', rsSectionHTML(), rsTabSt()],
+  const secs = [['us', '人員與權限', peopleSec, U.list ? `${U.admins.length + U.list.length} 人（含管理員）` : ''], ['jb', '職缺條件', jobsSectionHTML(), `${S.jobs.length} 個職缺`],
     ['ob', '104 自動送出', obAdminHTML(), obSt.replace('104 小幫手：', '小幫手')], ['rc', '履歷收件', recruitSectionHTML(), rcSt, true],
     ['fl', '人事資料表匯入', formSectionHTML(), flSt, true], ['mc', '工作清冊', manualSectionHTML(), mcSt, true]];
   if (!secs.some(x => x[0] === ADM.tab)) { let t = ''; try { t = localStorage.getItem('hr_admTab') || ''; } catch {} ADM.tab = secs.some(x => x[0] === t) ? t : 'us'; }
@@ -4619,6 +4621,8 @@ function jobsSectionHTML(){
 }
 
 /* ---------- 履歷篩選條件（v115，2026-12-15 使用者：「履歷篩選可以把條件列讓人事自己調整」；雲端後端第 48 版） ----------
+ * v116（2026-12-16 使用者：「我要做在招募頁」）：從管理頁搬到招募頁工具列「篩選條件」（跟「面試時段」一樣跳出視窗 #rsm），
+ *   有「人事資料編輯」權限的人都能用（雲端後端第 49 版；第 48 版只有管理員讀得到條件）。
  * hr@ 的履歷篩選程式送來的履歷，雲端後端照這裡的條件找關鍵字評分（免費，不用 AI）。條件存在資料類別 rsrules（一個職缺一筆＋_cfg 分數門檻），
  * 不在公開的網站檔案裡。還沒存過時顯示雲端後端原本的條件（rsRules）；第一次儲存職缺會把全部職缺一起存（雲端後端只要存過職缺就只用存的）。
  * 加減分方式（每命中一個加幾分、最多幾分）只顯示，不能改。改了只影響之後收到的履歷，已經評過的不會重算（履歷全文沒有存）。 */
@@ -4648,10 +4652,11 @@ function rsCheck(o){
 function rsLoad(){
   if (RS.loading) return;
   RS.loading = true; RS.err = '';
-  AU.api('rsRules').then(j => { RS.info = j; RS.old = false; }, e => { if (e.code === 'unknown_action') RS.old = true; else RS.err = e.message; })
-    .then(() => { RS.loading = false; if (S.view === 'users') renderUsers(); });
+  AU.api('rsRules').then(j => { RS.info = j; RS.old = false; }, e => {
+    if (e.code === 'unknown_action') RS.old = true;
+    else RS.err = e.code === 'forbidden' && !isAdmin() ? '雲端後端要更新到第 49 版，有「人事資料編輯」權限的人才能用（現在只有管理員可以）。' : e.message;
+  }).then(() => { RS.loading = false; rsRender(); });
 }
-const rsTabSt = () => RS.old ? '雲端後端要更新' : rsSaved().length ? `已調整・${rsSaved().length} 個職缺` : RS.info ? '原本的條件' : '';
 function rsJobHTML(r, groups){
   const id = esc(r.id), d = RS.drafts[r.id] || {}, v = k => { const x = d[k] != null ? d[k] : r[k]; return Array.isArray(x) ? x.join('、') : x == null ? '' : String(x); };
   const keys = rsSplit(v('keys')), n = RS_LIST_KEYS.reduce((a, k) => a + rsSplit(v(k)).length, 0);
@@ -4685,12 +4690,10 @@ function rsTestHTML(){
     ${r ? `<dl class="fd rs-res" role="status"><dt>分級</dt><dd><b>${esc(r.tier)}</b>・${esc(r.score)} 分（推薦面試 ${esc(r.cfg.recommend)} 分以上、可評估 ${esc(r.cfg.evaluate)} 分以上）</dd><dt>套用職缺</dt><dd>${esc(r.rule || '對不上任何職缺（一般評分）')}</dd>
       <dt>命中</dt><dd>${esc((r.labels || []).join('；') || '沒有')}</dd>${(r.pen || []).length ? `<dt>扣分的字</dt><dd>${esc(r.pen.join('、'))}</dd>` : ''}${(r.hard || []).length ? `<dt>不推薦的字</dt><dd>${esc(r.hard.join('、'))}</dd>` : ''}<dt>理由</dt><dd>${esc(r.why)}</dd></dl>` : ''}`;
 }
-function rsSectionHTML(){
-  if (!RS.info && !RS.loading && !RS.err && !RS.old) setTimeout(rsLoad, 0);
-  const head = `<section class="ov-card" aria-labelledby="rs-h"><header class="ov-h"><h2 id="rs-h">履歷篩選條件</h2><span class="sp"></span>${RS.info ? '<button class="btn" type="button" data-rs="add">＋ 新增職缺</button>' : ''}</header>
-    <p class="muted">hr@ 信箱收到的 104 履歷，看板照這裡的條件自動評分（找履歷裡有沒有這些字，不用 AI）。改了只影響之後收到的履歷，已經評過的不會重算。條件存在雲端，不在公開的網站檔案裡。</p>`;
-  if (RS.old) return head + '<p class="imp-msg err">雲端後端還是舊版：要更新到第 48 版，才能在這裡調整履歷篩選條件。</p></section>';
-  if (!RS.info) return head + (RS.err ? `<p class="imp-msg err">讀不到條件：${esc(RS.err)}</p><div class="fl-row"><button class="btn sm" type="button" data-rs="reload">重試</button></div>` : '<p class="rt-empty">讀取中…</p>') + '</section>';
+function rsBodyHTML(){
+  const head = `<p class="muted">hr@ 信箱收到的 104 履歷，看板照這裡的條件自動評分（找履歷裡有沒有這些字，不用 AI）。改了只影響之後收到的履歷，已經評過的不會重算。條件存在雲端，不在公開的網站檔案裡。</p>`;
+  if (RS.old) return head + '<p class="imp-msg err">雲端後端還是舊版：要更新到第 48 版，才能在這裡調整履歷篩選條件。</p>';
+  if (!RS.info) return head + (RS.err ? `<p class="imp-msg err">讀不到條件：${esc(RS.err)}</p><div class="fl-row"><button class="btn sm" type="button" data-rs="reload">重試</button></div>` : '<p class="rt-empty">讀取中…</p>');
   const groups = RS.info.groups || [], cfg = RS.cfg || rsCfgNow(), saved = rsSaved().length > 0;
   const reset = !saved ? '<p class="muted">現在用的是原本的條件；任何一個職缺按「儲存」以後，就改用這裡的條件。</p>'
     : RS.confirm === '_reset' ? `<div class="fl-row"><span class="confirm-q" style="width:auto">確定還原成原本的條件？這裡改過的職缺條件都會刪掉。</span><button class="btn sm danger-solid" type="button" data-rs="reset-yes">還原</button><button class="btn sm ghost" type="button" data-rs="cancel">取消</button></div>`
@@ -4701,25 +4704,36 @@ function rsSectionHTML(){
     <div class="rs-ages rs-cfg"><div class="f"><label for="rs-rec">推薦面試：幾分以上</label><input id="rs-rec" class="rs-cfg-in" data-rsc="recommend" type="number" min="1" max="100" inputmode="numeric" value="${esc(cfg.recommend)}"></div>
       <div class="f"><label for="rs-eva">可評估：幾分以上（更低是不推薦）</label><input id="rs-eva" class="rs-cfg-in" data-rsc="evaluate" type="number" min="0" max="100" inputmode="numeric" value="${esc(cfg.evaluate)}"></div>
       <div class="f rs-cfg-b"><button class="btn sm" type="button" data-rs="cfg-save">儲存門檻</button></div></div>
-    <h3 class="fm-h">各職缺的條件</h3>
+    <div class="rs-h"><h3 class="fm-h">各職缺的條件</h3><button class="btn sm" type="button" data-rs="add">＋ 新增職缺</button></div>
     <p class="muted">應徵職稱比對：看哪個職缺的「應徵職稱」字最長、出現在 104 的應徵職缺裡，就用那個職缺；都對不上用一般評分。</p>
     <div class="rs-list">${rsBase().map(r => rsJobHTML(r, groups)).join('') || '<p class="rt-empty">還沒有職缺。</p>'}</div>
     ${reset}
     ${RS.msg ? `<p class="imp-msg${RS.msgErr ? ' err' : ''}" role="status">${esc(RS.msg)}</p>` : ''}
-    ${rsTestHTML()}
-  </section>`;
+    ${rsTestHTML()}`;
+}
+function rsRender(){ const root = $('#rs-body'); if (root && !$('#rsm').hidden) root.innerHTML = rsBodyHTML(); }
+function openRs(){
+  if (!canEdit()) return;
+  RS.msg = ''; RS.confirm = '';
+  $('#rsm').hidden = false; document.documentElement.classList.add('lock');
+  if (!RS.info || RS.old || RS.err) { RS.old = false; RS.err = ''; rsLoad(); }
+  rsRender();
+}
+function closeRs(){
+  if (Object.keys(RS.drafts).length) toast('有還沒儲存的修改，再打開「篩選條件」還在');
+  $('#rsm').hidden = true; if ($('#drawer').hidden) document.documentElement.classList.remove('lock');
 }
 function rsSay(m, err){ RS.msg = m; RS.msgErr = !!err; }
 function rsSaveJob(id){
   const base = rsBase(), r = base.find(x => x.id === id);
   if (!r) return;
   const item = rsClean(rsWithDraft(r)), bad = rsCheck(item);
-  if (bad) { rsSay(bad, true); renderUsers(); return; }
+  if (bad) { rsSay(bad, true); rsRender(); return; }
   if (rsSaved().length) ST.save('rsrules', item);
   else ST.saveMany('rsrules', base.map(x => x.id === id ? item : rsClean(x)));   // 第一次存：全部職缺一起存
   delete RS.drafts[id];
   rsSay(`已儲存「${item.title}」，之後收到的履歷照新條件評分。`);
-  renderUsers();
+  rsRender();
 }
 function rsAction(b){
   const a = b.dataset.rs, id = b.dataset.id;
@@ -4758,17 +4772,17 @@ function rsAction(b){
     Promise.resolve(ST.syncNow ? ST.syncNow() : null).catch(() => {}).then(() => { RS.loading = false; rsLoad(); });
     rsSay('已還原成原本的條件。');
   } else if (a === 'test') { rsTest(); return; }
-  renderUsers();
+  rsRender();
 }
 async function rsTest(){
   const t = RS.t;
-  if (!t.text.trim() && !t.job.trim()) { t.err = '請貼履歷內容或填應徵職缺。'; t.res = null; renderUsers(); return; }
+  if (!t.text.trim() && !t.job.trim()) { t.err = '請貼履歷內容或填應徵職缺。'; t.res = null; rsRender(); return; }
   const c = RS.cfg || rsCfgNow();
   const rules = rsBase().map(r => rsClean(rsWithDraft(r))).concat([{id:'_cfg', recommend:Number(c.recommend), evaluate:Number(c.evaluate)}]);
-  t.busy = true; t.err = ''; t.res = null; renderUsers();
+  t.busy = true; t.err = ''; t.res = null; rsRender();
   try { t.res = await AU.api('rsTest', {job:t.job, text:t.text, age:t.age, rules}); }
   catch (e) { t.err = e.code === 'unknown_action' ? '雲端後端還是舊版：要更新到第 48 版才能試評分。' : e.message; }
-  t.busy = false; renderUsers();
+  t.busy = false; rsRender();
 }
 
 /* ---------- 招募流程：連結「履歷篩選」試算表（只讀） ---------- */
@@ -5381,10 +5395,11 @@ function render(){
   else if (S.view === 'manual') renderManual();
   else if (S.view === 'cal') renderCal();
   else if (S.view === 'sched' && window.HRSched) HRSched.render();
-  else if (S.view === 'users') { if (!(document.activeElement && document.activeElement.closest && document.activeElement.closest('.job-ed, .tpl-ed, .ob-cfg, #at-text, .rs-ed, .rs-cfg-in, .rs-test'))) renderUsers(); } // 正在編輯職缺條件時不重畫
+  else if (S.view === 'users') { if (!(document.activeElement && document.activeElement.closest && document.activeElement.closest('.job-ed, .tpl-ed, .ob-cfg, #at-text'))) renderUsers(); } // 正在編輯職缺條件時不重畫
   if (S.openId && !S.creating) refreshDrawer();
   if (S.imp && S.imp.rows.length) renderImportPreview();
   if (!$('#slm').hidden && !(document.activeElement && document.activeElement.closest && document.activeElement.closest('#sl-body input, #sl-body select'))) renderSlots();   // 正在填時段時不重畫
+  if (!$('#rsm').hidden && !(document.activeElement && document.activeElement.closest && document.activeElement.closest('#rs-body input, #rs-body textarea'))) rsRender();   // 正在改篩選條件時不重畫
   pipeMark();
 }
 function viewFromHash(){ const h = location.hash.slice(1); return VIEWS.includes(h) && (h !== 'users' || isAdmin()) ? h : 'overview'; }
@@ -5676,14 +5691,18 @@ rv.addEventListener('click', e => {
   }
 });
 
-$('#users-view').addEventListener('click', e => { const b = e.target.closest('[data-rs]'); if (b && !b.disabled) rsAction(b); });   // 履歷篩選條件
-$('#users-view').addEventListener('input', e => {
+$('#rs-btn').addEventListener('click', openRs);   // 招募頁「篩選條件」
+$('#rsm').addEventListener('click', e => {
+  if (e.target.closest('[data-rs-close]')) { closeRs(); return; }
+  const b = e.target.closest('[data-rs]'); if (b && !b.disabled) rsAction(b);
+});
+$('#rsm').addEventListener('input', e => {
   const t = e.target, ds = t.dataset || {};
   if (ds.rsf && ds.id) (RS.drafts[ds.id] = RS.drafts[ds.id] || {})[ds.rsf] = t.value;
   else if (ds.rst) RS.t[ds.rst] = t.value;
   else if (ds.rsc) (RS.cfg = RS.cfg || rsCfgNow())[ds.rsc] = t.value;
 });
-$('#users-view').addEventListener('toggle', e => { const d = e.target; if (d.matches && d.matches('details.rs-ed')) { if (d.open) RS.open = d.dataset.rsJob; else if (RS.open === d.dataset.rsJob) RS.open = ''; } }, true);
+$('#rsm').addEventListener('toggle', e => { const d = e.target; if (d.matches && d.matches('details.rs-ed')) { if (d.open) RS.open = d.dataset.rsJob; else if (RS.open === d.dataset.rsJob) RS.open = ''; } }, true);
 $('#users-view').addEventListener('keydown', e => {   // 左邊頁籤：上下（左右）鍵換一項、Home／End
   const b = e.target.closest && e.target.closest('[data-adm-tab]');
   if (!b) return;
@@ -6051,6 +6070,7 @@ document.addEventListener('keydown', e => {
   else if (!$('#umodal').hidden) closeUserForm();
   else if (!$('#obm').hidden) closeOb();
   else if (!$('#slm').hidden) closeSlots();
+  else if (!$('#rsm').hidden) closeRs();
   else if (!$('#imp').hidden) closeImport();
   else if (!$('#drawer').hidden) closeDrawer();
 });

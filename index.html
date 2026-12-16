@@ -61,6 +61,7 @@
         <input class="inp" type="search" id="q" placeholder="搜尋姓名、職位、部門" aria-label="搜尋">
         <span class="sp"></span>
         <button class="btn" id="slot-btn" type="button">面試時段</button>
+        <button class="btn" id="rs-btn" type="button" hidden>篩選條件</button>
         <button class="btn" id="batch-btn" type="button" aria-pressed="false">批次整理</button>
       </div>
       <section class="stats" id="stats" aria-label="本月統計"></section>
@@ -192,6 +193,17 @@
       <button class="btn icon" type="button" data-sl-close="1" aria-label="關閉">✕</button>
     </div>
     <div class="m-body" id="sl-body"></div>
+  </div>
+</div>
+
+<div class="modal" id="rsm" hidden>
+  <div class="scrim" data-rs-close="1"></div>
+  <div class="m-panel rs-panel" role="dialog" aria-modal="true" aria-labelledby="rs-title">
+    <div class="p-head">
+      <div class="p-title"><h2 id="rs-title">履歷篩選條件</h2></div>
+      <button class="btn icon" type="button" data-rs-close="1" aria-label="關閉">✕</button>
+    </div>
+    <div class="m-body" id="rs-body"></div>
   </div>
 </div>
 

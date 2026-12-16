@@ -1122,7 +1122,10 @@ button.cw-ev:hover{box-shadow:inset 0 0 0 1px var(--k-ink)}
 .stat .k{font-size:13px}
 .stat .v{font-size:20px;line-height:1.3;margin:0}
 .stat .s{flex-basis:100%;font-size:11.5px;line-height:1.4}
-/* v115 管理頁「履歷篩選條件」 */
+/* v115 履歷篩選條件；v116 搬到招募頁「篩選條件」跳出視窗 */
+.rs-panel{width:min(900px,100%)}
+.rs-h{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.rs-h .fm-h{margin:0}
 .rs-list{display:flex;flex-direction:column;gap:8px}
 .rs-ed textarea{min-height:56px}
 .rs-ages{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end}
