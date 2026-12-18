@@ -566,12 +566,12 @@ function renderStaff(){
   const el = document.getElementById('sc-staff'), all = staffAll(), on = all.filter(s => s.on !== false).length, c = can();
   const need = all.filter(s => needSched(s) && !skipSet().has(s.dept)).length;
   el.querySelector('.sc-sum').textContent = `員工名單（在職 ${on} 人，要排班 ${need} 人${all.length > on ? `，離職 ${all.length - on} 人` : ''}）`;
-  const q = B.q.toLowerCase(), list = all.filter(s => !q || [s.no, s.name, s.dept, s.title, s.kind].some(x => String(x || '').toLowerCase().includes(q))).sort(byNo);
+  const q = B.q.toLowerCase(), list = all.filter(s => !q || [s.no, s.name, s.dept, s.title, s.kind].concat(c ? [s.phone, s.tel] : []).some(x => String(x || '').toLowerCase().includes(q))).sort(byNo);   // 電話只有班表管理權限的人看得到、搜得到
   const depts = [...new Set(all.map(s => s.dept).filter(Boolean))];
   const ap = cfg().staffAp, busy = B.apSt && B.apSt.st === 'busy';
   const imp = c ? `<div class="sc-imp">
       <div class="sc-row"><button type="button" class="btn primary" data-sc="ap-staff"${busy ? ' disabled' : ''}>${busy ? '讀取中…' : '從 Apollo 讀員工名單'}</button>${ap && ap.at ? `<span class="sc-sub">上次從 Apollo 更新：${when(ap.at)} ${esc(ap.by || '')}</span>` : ''}<span class="sp"></span><button type="button" class="btn" data-sc="add-staff">手動新增一位</button></div>
-      ${hint('sc-staff-ap', '只讀 Apollo；讀完先列出差異，按「匯入」才會改看板。', '小幫手到這台電腦已經登入的 Apollo 讀員工清單，不會改 Apollo。讀完先列出要新增、更新、標成離職的人，新增的人可以取消勾選；不想加進看板的人（例如不用排班的執行長、Apollo 的測試帳號）按「以後都不匯入」，會記在「不匯入名單」，以後讀名單都不會再列。按「匯入」才會改看板。用員工編號對應：已經有的人更新姓名、部門；新進的人加入；Apollo 在職名單裡沒有的人（離職、留職停薪）一個一個列出來，勾了的人才會標成離職。小幫手 1.9.0 起也會讀身分（Apollo 的身份類別：含「部分工時」→兼職、「工讀」→工讀、其他全職→正職）、到職日、職稱；Apollo 沒讀到的欄位不會蓋掉看板原本填的。只存員工編號、姓名、部門、職稱、身分、到職日，身分證、生日等不會存。要用裝了 104 小幫手（1.8.0 以上，1.9.0 才有身分、到職日、職稱）的 Chrome。')}
+      ${hint('sc-staff-ap', '只讀 Apollo；讀完先列出差異，按「匯入」才會改看板。', '小幫手到這台電腦已經登入的 Apollo 讀員工清單，不會改 Apollo。讀完先列出要新增、更新、標成離職的人，新增的人可以取消勾選；不想加進看板的人（例如不用排班的執行長、Apollo 的測試帳號）按「以後都不匯入」，會記在「不匯入名單」，以後讀名單都不會再列。按「匯入」才會改看板。用員工編號對應：已經有的人更新姓名、部門；新進的人加入；Apollo 在職名單裡沒有的人（離職、留職停薪）一個一個列出來，勾了的人才會標成離職。小幫手 1.9.0 起也會讀身分（Apollo 的身份類別：含「部分工時」→兼職、「工讀」→工讀、其他全職→正職）、到職日、職稱，1.14.0 起也讀手機、市話；Apollo 沒讀到的欄位不會蓋掉看板原本填的。只存員工編號、姓名、部門、職稱、身分、到職日、手機、市話，身分證、生日、地址、緊急聯絡人等不會存；電話只有「班表管理」權限的人看得到。要用裝了 104 小幫手（1.8.0 以上，1.9.0 才有身分、到職日、職稱，1.14.0 才有電話）的 Chrome。')}
       ${apStaffHTML()}
       <details class="sc-stpd"${B.stPaste || (B.imp && B.imp.src !== 'apollo') ? ' open' : ''}><summary>小幫手不能用時：從 Apollo 匯出 Excel 貼上</summary>
         <p class="sc-sub">從 Apollo 匯出員工清單（Excel），<b>整張表連標題列一起複製</b>貼到下面（或選 CSV 檔）。會找「員工編號、姓名、部門、職稱、員工類別、到職日、離職日」這幾欄，其他欄位（身分證、生日等）不會存。</p>
@@ -588,12 +588,13 @@ function renderStaff(){
       <td>${c ? `<input class="inp" data-sid="${esc(s.id)}" data-f="title" value="${esc(s.title || '')}" maxlength="40" aria-label="${esc(s.name)} 職稱">` : esc(s.title || '')}</td>
       <td>${c ? `<input class="inp" data-sid="${esc(s.id)}" data-f="kind" value="${esc(s.kind || '')}" maxlength="20" list="sc-kl" aria-label="${esc(s.name)} 身分">` : esc(s.kind || '')}</td>
       <td>${c ? `<input class="inp sc-start" type="date" data-sid="${esc(s.id)}" data-f="start" value="${esc(s.start || '')}" aria-label="${esc(s.name)} 到職日">` : esc(s.start || '')}</td>
+      ${c ? `<td class="sc-tel"><input class="inp" type="tel" data-sid="${esc(s.id)}" data-f="phone" value="${esc(s.phone || '')}" maxlength="20" aria-label="${esc(s.name)} 手機"><input class="inp" type="tel" data-sid="${esc(s.id)}" data-f="tel" value="${esc(s.tel || '')}" maxlength="20" placeholder="市話" aria-label="${esc(s.name)} 市話"></td>` : ''}
       <td>${c ? `<label class="sc-on"><input type="checkbox" data-sid="${esc(s.id)}" data-f="on" aria-label="${esc(s.name)} 在職"${s.on !== false ? ' checked' : ''}>在職</label>` : s.on !== false ? '在職' : '離職'}</td>
       <td>${skipSet().has(s.dept) ? '<span class="sc-sub">部門不需要</span>' : c ? `<label class="sc-on"><input type="checkbox" data-sid="${esc(s.id)}" data-f="sched" aria-label="${esc(s.name)} 要排班"${s.nosched ? '' : ' checked'}>要排班</label>` : s.nosched ? '不需要' : '要'}</td>
       <td>${c ? confirmBtn('del|' + s.id, '刪除', '確定刪除？', 'sm') : ''}</td></tr>`).join('');
   document.getElementById('sc-staff-body').innerHTML = `${imp}
-    ${all.length ? `<div class="sc-row"><input class="inp" id="sc-q" type="search" placeholder="搜尋編號、姓名、部門" aria-label="搜尋員工" value="${esc(B.q)}"></div>
-    <div class="sc-tw"><table class="sc-t sc-staff"><thead><tr><th scope="col">員工編號</th><th scope="col">姓名</th><th scope="col">部門</th><th scope="col">職稱</th><th scope="col">身分</th><th scope="col">到職日</th><th scope="col">在職</th><th scope="col">班表</th><th scope="col"><span class="sr-only">刪除</span></th></tr></thead><tbody>${rows || '<tr><td colspan="9">找不到符合的員工</td></tr>'}</tbody></table></div>
+    ${all.length ? `<div class="sc-row"><input class="inp" id="sc-q" type="search" placeholder="${c ? '搜尋編號、姓名、部門、電話' : '搜尋編號、姓名、部門'}" aria-label="搜尋員工" value="${esc(B.q)}"></div>
+    <div class="sc-tw"><table class="sc-t sc-staff"><thead><tr><th scope="col">員工編號</th><th scope="col">姓名</th><th scope="col">部門</th><th scope="col">職稱</th><th scope="col">身分</th><th scope="col">到職日</th>${c ? '<th scope="col">手機／市話</th>' : ''}<th scope="col">在職</th><th scope="col">班表</th><th scope="col"><span class="sr-only">刪除</span></th></tr></thead><tbody>${rows || '<tr><td colspan="9">找不到符合的員工</td></tr>'}</tbody></table></div>
     <datalist id="sc-dl">${depts.map(d => `<option value="${esc(d)}">`).join('')}</datalist><datalist id="sc-kl"><option value="正職"><option value="兼職"><option value="工讀"></datalist>
     <p class="foot-note">取消「要排班」的人不會出現在部門班表、不會匯出（例如不用排班的主管、辦公室同仁）；重新匯入名單不會改掉這個設定。身分寫「正職」（或空白）的人會和「正職應排」時數比對；兼職、工讀不比對。離職的人班表連結看不到，已經排的班表會留著。搜尋框打部門名稱可以只看那個部門。</p>` : ''}`;
 }
@@ -605,8 +606,17 @@ const COLS = [   // Apollo 匯出的標題 → 欄位（依序找，先找到的
   ['title', [/^職稱(名稱)?$/, /職稱(?!.*(代號|代碼))/, /^職務$|^職位$/]],
   ['kind',  [/員工類別|員工身[分份]別?$|[雇僱聘]用類別|聘僱類別|員工型態|任用類別|身[分份]類別/]],
   ['start', [/^到職日(期)?$/, /到職(日|日期)/]],
-  ['end',   [/離職日/]]
+  ['end',   [/離職日/]],
+  ['phone', [/^(手機|行動電話)(號碼)?$/, /^(?!.*(緊急|聯絡人|家屬|親屬|公司|公務|分機)).*(手機|行動電話)/]],   // 緊急聯絡人、公務手機不算
+  ['tel',   [/^(市話|住家電話|家用電話|聯絡電話|電話)(號碼)?$/, /^(?!.*(緊急|聯絡人|家屬|親屬|公司|公務|分機|手機|行動|傳真)).*(市話|電話)/]]
 ];
+/** 電話：只留數字和 + - ( ) # 空白，最多 20 字；Excel 吃掉開頭 0 的手機（912345678）補回 0；數字不到 6 碼當作沒填 */
+function telOf(v){
+  let t = String(v == null ? '' : v).replace(/[^\d+#\-() ]/g, '').replace(/\s+/g, ' ').trim();
+  if (/^9\d{8}$/.test(t)) t = '0' + t;
+  t = t.slice(0, 20);
+  return t.replace(/\D/g, '').length >= 6 ? t : '';
+}
 function parseCSV(text){
   const rows = [[]]; let cur = '', q = false;
   for (let i = 0; i < text.length; i++) {
@@ -638,7 +648,7 @@ function parseStaff(text){
     const name = g('name');
     if (!name) continue;
     const end = ymdOf(g('end'));
-    out.push({no:g('no').slice(0, 20), name:name.slice(0, 40), dept:g('dept').slice(0, 40), title:g('title').slice(0, 40), kind:g('kind').slice(0, 20), start:ymdOf(g('start')), on: !(end && end <= today)});
+    out.push({no:g('no').slice(0, 20), name:name.slice(0, 40), dept:g('dept').slice(0, 40), title:g('title').slice(0, 40), kind:g('kind').slice(0, 20), start:ymdOf(g('start')), phone:telOf(g('phone')), tel:telOf(g('tel')), on: !(end && end <= today)});
   }
   if (!out.length) return {err:'標題列下面沒有資料'};
   return {rows:out, cols:Object.keys(map).filter(f => f !== 'end' || map.end != null), head:Object.fromEntries(Object.entries(map).map(([f, i]) => [f, rows[hi][i]]))};
@@ -673,7 +683,7 @@ function skipListHTML(){
     <p class="sc-sub">從 Apollo 讀員工名單、貼上 Excel 時，這些人不會列進「新增」；假單、打卡對照也不會把他們列成「看板找不到的人」。已經在看板上的人不受影響。</p>
     <ul class="sc-chg">${l.map(x => `<li>${esc(x.name || '')}${x.no ? `<span class="sc-sub">・${esc(x.no)}</span>` : ''}<span class="sc-sub">　${when(x.at)} ${esc(x.by || '')}</span> <button type="button" class="btn sm" data-sc="stskip-del" data-no="${esc(x.no || '')}" data-nm="${esc(x.name || '')}">移出名單</button></li>`).join('')}</ul></details>`;
 }
-const ST_F = [['no', '員工編號'], ['name', '姓名'], ['dept', '部門'], ['title', '職稱'], ['kind', '身分'], ['start', '到職日']];
+const ST_F = [['no', '員工編號'], ['name', '姓名'], ['dept', '部門'], ['title', '職稱'], ['kind', '身分'], ['start', '到職日'], ['phone', '手機'], ['tel', '市話']];
 /** 一個人哪裡改了：['部門 研發部 → 營業部', '離職', …] */
 function staffDiff(s, n){
   const v = (o, f) => String(o[f] || ''), out = [];
@@ -686,7 +696,7 @@ function impPlan(){
   for (const r of rows) {
     const s = matchStaff(r, all, rows);
     if (!s) { if (r.on === false) plan.gone++; else if (skipHit(sl, r.no, r.name)) plan.skip.push(r); else plan.add.push(r); continue; }   // 已經離職、看板也沒有的人不加；不匯入名單的人不加
-    const next = Object.assign({}, s, {no:r.no || s.no || '', name:r.name, dept:r.dept || s.dept || '', title:r.title || s.title || '', kind:r.kind || s.kind || '', start:r.start || s.start || '', on:r.on});   // 讀不到（空白）的欄位不蓋掉看板原本的
+    const next = Object.assign({}, s, {no:r.no || s.no || '', name:r.name, dept:r.dept || s.dept || '', title:r.title || s.title || '', kind:r.kind || s.kind || '', start:r.start || s.start || '', phone:r.phone || s.phone || '', tel:r.tel || s.tel || '', on:r.on});   // 讀不到（空白）的欄位不蓋掉看板原本的
     const d = staffDiff(s, next);
     if (d.length) { plan.upd.push(next); plan.chg.push({no:next.no, name:next.name, d}); } else plan.same++;
   }
@@ -698,7 +708,7 @@ function impPlan(){
 function impPreview(){
   if (!B.imp) return '';
   if (B.imp.err) return `<p class="sc-warn" role="alert">${esc(B.imp.err)}</p>`;
-  const p = impPlan(), ap = B.imp.src === 'apollo', L = {no:'員工編號', name:'姓名', dept:'部門', title:'職稱', kind:'身分', start:'到職日', end:'離職日'};
+  const p = impPlan(), ap = B.imp.src === 'apollo', L = {no:'員工編號', name:'姓名', dept:'部門', title:'職稱', kind:'身分', start:'到職日', end:'離職日', phone:'手機', tel:'市話'};
   const gone = (p.gone ? `；已經離職、看板也沒有的 ${p.gone} 位不加入` : '') + (p.skip.length ? `；略過 ${p.skip.length} 位（不匯入名單）` : '');
   const head = ap
     ? `從 Apollo 讀到${B.imp.activeOnly ? '在職' : ''} <b>${B.imp.rows.length}</b> 位${B.imp.nOff ? `（在職 ${B.imp.rows.length - B.imp.nOff}、已離職 ${B.imp.nOff}）` : ''}：新增 <b>${p.add.length}</b>、更新 <b>${p.upd.length}</b>、沒變 ${p.same}${gone}。${B.imp.truncated ? '<br><b>Apollo 的人太多，小幫手只讀到一部分</b>：這次不會把其他人標成離職。' : ''}${apFieldsNote(B.imp)}`
@@ -717,11 +727,12 @@ function impPreview(){
     <div class="sc-row"><button type="button" class="btn primary" data-sc="import"${p.add.length + p.upd.length || p.off.length ? '' : ' disabled'}>匯入</button><button type="button" class="btn" data-sc="imp-cancel">取消</button></div></div>`;
 }
 /* ---------- 員工名單從 Apollo 讀（小幫手 1.8.0 起）----------
- * 看板 → 小幫手 { cdApollo:1, id, t:'staff', titles } → r＝{ ok, stage:'staff', rows:[{ no, name, dept, title, kind, start, end（離職日，在職＝''）, on }], total, truncated, activeOnly, fields, message }；
+ * 看板 → 小幫手 { cdApollo:1, id, t:'staff', titles, phones } → r＝{ ok, stage:'staff', rows:[{ no, name, dept, title, kind, start, end（離職日，在職＝''）, phone, tel, on }], total, truncated, activeOnly, fields, message }；
  * 失敗 { ok:false, need, message, steps }。只讀 Apollo；讀到的轉成和「貼上」一樣的格式，用同一個預覽、同一個匯入。
  * 1.9.0 起多了 kind（Apollo Hire 的身份類別文字，看板自己對照成 正職／兼職／工讀）、start（到職日）、title（職稱）；
- *   fields＝這次有讀到的欄位，只用這些欄位；讀不到的人是空字串，不蓋掉看板原本的值。 */
-const STAFF_VER = '1.8.0', AP19 = '1.9.0';
+ *   fields＝這次有讀到的欄位，只用這些欄位；讀不到的人是空字串，不蓋掉看板原本的值。
+ * 1.14.0 起多了 phone（手機）、tel（市話）（People+ 通訊資料；2026-12-18 使用者：「要，加電話」）。 */
+const STAFF_VER = '1.8.0', AP19 = '1.9.0', AP114 = '1.14.0';
 /** Apollo 的身份類別 → 看板的身分（對不到回 ''＝保留看板原本的） */
 function kindOf(t){
   const v = String(t || '');
@@ -734,9 +745,9 @@ function kindOf(t){
 /** 預覽裡說明 Apollo 這次給了哪些欄位 */
 function apFieldsNote(imp){
   if (!imp || imp.src !== 'apollo' || !imp.fields) return '';
-  const L = {kind:'身分', start:'到職日', title:'職稱'}, got = ['kind', 'start', 'title'].filter(f => imp.fields.includes(f));
-  const miss = ['kind', 'start', 'title'].filter(f => !imp.fields.includes(f));
-  return `<br><span class="sc-sub">Apollo 這次有給：${got.length ? got.map(f => L[f]).join('、') : '（沒有身分、到職日、職稱）'}${miss.length ? `；沒讀到 ${miss.map(f => L[f]).join('、')}，看板原本填的不會改` : ''}。${got.includes('kind') ? `身分照 Apollo 的身份類別對照（含「部分工時」→兼職、「工讀」→工讀、全職→正職）${imp.kindMiss && imp.kindMiss.length ? `；對不到的「${imp.kindMiss.map(esc).join('」「')}」保留看板原本的` : ''}。` : ''}${imp.msg ? '<br>小幫手：' + esc(imp.msg) : ''}</span>`;
+  const F = ['kind', 'start', 'title', 'phone'], L = {kind:'身分', start:'到職日', title:'職稱', phone:'電話'}, got = F.filter(f => imp.fields.includes(f));
+  const miss = F.filter(f => !imp.fields.includes(f));
+  return `<br><span class="sc-sub">Apollo 這次有給：${got.length ? got.map(f => L[f]).join('、') : '（沒有身分、到職日、職稱、電話）'}${miss.length ? `；沒讀到 ${miss.map(f => L[f]).join('、')}，看板原本填的不會改` : ''}。${imp.oldExt ? `<b>電話要小幫手 ${AP114} 以上才讀得到</b>（現在是 ${esc(imp.oldExt)}），到 chrome://extensions 更新小幫手。` : ''}${got.includes('kind') ? `身分照 Apollo 的身份類別對照（含「部分工時」→兼職、「工讀」→工讀、全職→正職）${imp.kindMiss && imp.kindMiss.length ? `；對不到的「${imp.kindMiss.map(esc).join('」「')}」保留看板原本的` : ''}。` : ''}${imp.msg ? '<br>小幫手：' + esc(imp.msg) : ''}</span>`;
 }
 const verN = v => String(v || '0').split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [1e6, 1e3, 1][i], 0);
 function staffFromApollo(r){
@@ -747,7 +758,7 @@ function staffFromApollo(r){
     if (!x || typeof x !== 'object' || !cl(x.name, 40)) continue;
     const end = dt(x.end), k0 = has('kind') ? cl(x.kind, 30) : '', kind = fields ? kindOf(k0) : cl(x.kind, 20);   // 1.9.0：Apollo 文字對照成看板的身分
     if (fields && k0 && !kind) kindMiss.add(k0);
-    const o = {no:cl(x.no, 20), name:cl(x.name, 40), dept:cl(x.dept, 40), title:has('title') ? cl(x.title, 40) : '', kind, start:has('start') ? dt(x.start) : '', on: end ? end > today : x.on !== false};
+    const o = {no:cl(x.no, 20), name:cl(x.name, 40), dept:cl(x.dept, 40), title:has('title') ? cl(x.title, 40) : '', kind, start:has('start') ? dt(x.start) : '', phone:fields && has('phone') ? telOf(x.phone) : '', tel:fields && has('tel') ? telOf(x.tel) : '', on: end ? end > today : x.on !== false};
     if (!o.no) { rest.push(o); continue; }
     const old = by.get(o.no);
     if (!old || (o.on && !old.on)) by.set(o.no, o);   // 同一個員工編號兩筆（離職又回來）：用在職的那筆
@@ -777,13 +788,15 @@ async function apolloStaff(){
   if (!pong || !pong.ok) return fail((pong && pong.message) || '小幫手沒有接受這個要求', ['重新整理看板頁面再按一次。']);
   if (verN(pong.version) < verN(STAFF_VER)) return fail(`小幫手是 ${pong.version || '舊版'}，要 ${STAFF_VER} 以上才能從 Apollo 讀員工名單。`, ['到 chrome://extensions 把小幫手換成新版（解壓縮覆蓋資料夾）再按「重新載入」，然後重新整理看板。', '還沒換之前，可以用下面「從 Apollo 匯出 Excel 貼上」。']);
   const full = verN(pong.version) >= verN(AP19), mins = full ? 6 : 3;   // 1.9.0 一個一個讀職稱，人多時比較久
-  B.apSt.prog = full ? '小幫手在 Apollo 讀員工名單、身分、到職日、職稱（人多時要幾分鐘）…' : '小幫手在 Apollo 讀員工名單…'; staffRefresh();
-  const r = await extCall({id, t:'staff', titles:true}, mins * 60000);
+  const ph = verN(pong.version) >= verN(AP114);
+  B.apSt.prog = full ? `小幫手在 Apollo 讀員工名單、身分、到職日、職稱${ph ? '、電話' : ''}（人多時要幾分鐘）…` : '小幫手在 Apollo 讀員工名單…'; staffRefresh();
+  const wait = ph ? mins + 3 : mins, r = await extCall({id, t:'staff', titles:true, phones:true}, wait * 60000);   // 1.14.0 每人多查一次電話
   if (!mine()) return;
-  if (r === undefined) return fail(`小幫手 ${mins} 分鐘沒有回應。`, ['看一下小幫手打開的 Apollo 分頁停在哪裡，再按一次。']);
+  if (r === undefined) return fail(`小幫手 ${wait} 分鐘沒有回應。`, ['看一下小幫手打開的 Apollo 分頁停在哪裡，再按一次。']);
   if (!r || !r.ok) return fail((r && r.message) || '小幫手的回應看不懂', r && Array.isArray(r.steps) ? r.steps : ['重新整理這個頁面再按一次。']);
   const imp = staffFromApollo(r);
   if (imp.err) return fail(imp.err, []);
+  if (imp.fields && !ph) imp.oldExt = String(pong.version || '舊版');
   B.imp = imp; B.apSt = null;
   const p = impPlan();
   if (!imp.truncated && !p.add.length && !p.upd.length && !p.off.length) {   // 已經一樣：記下這次核對的時間（只讀到一部分時不算）

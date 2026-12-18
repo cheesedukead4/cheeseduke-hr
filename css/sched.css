@@ -193,6 +193,8 @@ details.sc-card[open] > .sc-sum{margin-bottom:10px}
 .sc-t .btn{height:30px;padding:0 10px;font-size:12.5px;margin:2px 6px 2px 0}
 .sc-staff .inp{height:32px;font-size:13px;width:100%;min-width:6.5em}
 .sc-staff tr.off td{color:var(--ink-3)}
+.sc-staff .sc-tel{min-width:9.5em}
+.sc-staff .sc-tel .inp + .inp{margin-top:4px}
 .sc-on{display:inline-flex;align-items:center;gap:6px;font-size:13px;cursor:pointer}
 .sc-on input{width:16px;height:16px;margin:0;accent-color:var(--accent)}
 .sc-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0}
