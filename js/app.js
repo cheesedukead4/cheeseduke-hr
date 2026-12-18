@@ -8,6 +8,8 @@
  *   v113（2026-12-14，使用者：頁面更簡單好上手）：管理頁改左邊頁籤（跟 Apollo 相關工作同一套）、例行工作分「打勾清單｜LINE 通知」兩個頁籤；帶過去的連結先換頁籤（apwReveal）。
  *   v115（2026-12-15，使用者：「履歷篩選可以把條件列讓人事自己調整」）：履歷篩選條件（RS、rsBodyHTML）；條件存資料類別 rsrules，雲端後端第 48 版收履歷時照這個評分。
  *   v116（2026-12-16，使用者：「我要做在招募頁」）：履歷篩選條件從管理頁搬到招募頁工具列「篩選條件」（跳出視窗 #rsm，有人事資料編輯權限就能用）。
+ *   v119（2026-12-18，使用者：「若有新進人員入職勞保一定要加」「4點前若流程沒完成每30分跳提醒」）：到職日到了、新人流程還沒按「已完成加保」，
+ *     看板開著時跳出提醒視窗 #insn，每 30 分鐘一次直到完成（insDue、nagTick）；到職當天下午 4 點是期限。
  *   頁面之間的連動（2026-12-03 整理）：例行工作這一期打勾（rtCheckMap／rtInPeriod）→ 總覽、工作手冊的到期提醒不再出現，行事曆標「已完成」；
  *   總覽、行事曆、工作手冊點例行工作的項目 → 例行工作頁跳到那一項（S.rtFocus：rt:項目 id、nf LINE 定時通知；an 出缺勤異常、ot 加班補休時數、ap 出勤・簽核 是 Apollo 相關工作頁）；
  *   工作手冊「設 LINE 提醒」→ 例行工作頁的 LINE 定時通知帶入那一項（notify.mn 記得是哪一項，工作手冊顯示「LINE 提醒」）。
@@ -6067,6 +6069,7 @@ $('#lightbox').addEventListener('click', e => { if (e.target.id !== 'lb-img') cl
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
   if (!$('#lightbox').hidden) closeLightbox();
+  else if (NAG.open) nagClose(true);
   else if (!$('#umodal').hidden) closeUserForm();
   else if (!$('#obm').hidden) closeOb();
   else if (!$('#slm').hidden) closeSlots();
@@ -6156,6 +6159,92 @@ $('#imp-preview').addEventListener('change', e => {
 });
 $('#imp-go').addEventListener('click', runImport);
 
+/* ================= 新人加保提醒（v119） =================
+ * 2026-12-18 使用者：「若有新進人員入職勞保一定要加」「4點前若流程沒完成每30分跳提醒」。
+ * 到職日是今天或已經過了、新人流程還沒走到「已完成」（按「已完成加保」）的人：看板開著時跳出提醒視窗 #insn，
+ *   按「知道了」或關掉後 30 分鐘再跳，直到流程完成。到職當天下午 4 點是加保期限；過了 4 點還沒完成也繼續提醒（勞保要到職當天加）。
+ *   還在 Offer（報到日到了還沒按「已報到」）的人也算：報到當天一樣要加保。
+ * 只提醒有「人事資料編輯」權限的人；雲端資料讀完（S.loaded）才算，免得剛打開時用舊資料誤報。
+ * 同一台電腦開好幾個分頁：localStorage hr.insNag＝{at 上次跳出, ack 上次按知道了}，30 分鐘只算一次；一個分頁按「知道了」，其他分頁的視窗跟著關。
+ * 分頁不在前面時，允許過桌面通知的話另外發一則系統通知（只寫人數，不寫姓名）。看板沒開就不會提醒。 */
+const NAG = {MS:30 * 60000, KEY:'hr.insNag', DUE:16 * 60, open:false, back:null, html:''};
+function insDue(){
+  const t = today(), out = [];
+  for (const h of S.hires.values()) {
+    if (h.stage === 'offer') { const p = planStart(h); if (isDate(p) && p <= t) out.push({h, d:p, wait:true}); continue; }
+    if (ACTIVE.includes(h.stage) && isDate(h.startDate) && h.startDate <= t) out.push({h, d:h.startDate});
+  }
+  return out.sort((a, b) => cmpDate(a.d, b.d) || (nm(a.h) < nm(b.h) ? -1 : 1));
+}
+const nagGet = () => { try { const o = JSON.parse(localStorage.getItem(NAG.KEY) || '{}') || {}; return {at:Number(o.at) || 0, ack:Number(o.ack) || 0}; } catch { return {at:0, ack:0}; } };
+const nagSet = o => { try { localStorage.setItem(NAG.KEY, JSON.stringify(o)); } catch {} };
+/** 離下午 4 點還有幾分鐘（過了是負的） */
+const nagLeft = () => { const n = new Date(); return NAG.DUE - (n.getHours() * 60 + n.getMinutes()); };
+const nagHM = m => (m >= 60 ? `${Math.floor(m / 60)} 小時` : '') + (m % 60 ? `${m >= 60 ? ' ' : ''}${m % 60} 分鐘` : '');
+function nagHTML(due){
+  const t = today(), left = nagLeft(), nT = due.filter(x => x.d === t).length;
+  const head = nT
+    ? (left > 0 ? `<p>勞保、就保要在到職當天加保：請在<b>今天下午 4 點前</b>把流程做完（還有 ${nagHM(left)}）。</p>` : '<p><b>已經過下午 4 點</b>，今天到職的人還沒完成加保，請馬上申報。</p>')
+    : '<p>下面的人已經到職，還沒完成加保，請馬上申報。</p>';
+  const rows = due.map(x => {
+    const late = dayDiff(x.d, t);
+    const st = x.wait ? (late ? `預計 ${md(x.d)} 報到・還沒按「已報到」` : '今天報到・還沒按「已報到」') : late ? `已到職 ${late} 天・未加保` : '今日到職・須當日加保';
+    const where = x.wait ? '流程停在「Offer」' : `流程停在「${TITLE[x.h.stage] || x.h.stage}」`;
+    const role = [x.h.position, x.h.dept].filter(Boolean).join('・');
+    return `<li><div class="in-who"><button class="link" type="button" data-in-open="${esc(x.h.id)}">${esc(nm(x.h))}</button>${role ? `<span class="muted">${esc(role)}</span>` : ''}</div><div class="chips">${chip(st, late || (nT && left <= 0) ? 'danger' : 'warn')}${chip(where)}</div></li>`;
+  }).join('');
+  const sys = 'Notification' in window && Notification.permission === 'default'
+    ? '<button class="btn" type="button" data-in-notify="1">切到別的視窗時也跳桌面通知</button>' : '';
+  return `${head}<ul class="in-list">${rows}</ul>
+    <p class="muted">點名字打開詳細資料，一步一步按到「已完成加保」，提醒就會停。還沒做完的話，每 30 分鐘提醒一次。</p>
+    <div class="in-act">${sys}<button class="btn primary" type="button" data-in-ack="1">知道了，30 分鐘後再提醒</button></div>`;
+}
+function nagShow(due){
+  const html = nagHTML(due), body = $('#in-body');
+  if (html !== NAG.html) {   // 內容變了才重畫（倒數的分鐘、有人做完）；焦點留在同一個按鈕
+    const a = document.activeElement, k = a && body.contains(a) ? ['data-in-open', 'data-in-notify', 'data-in-ack'].map(n => a.hasAttribute(n) ? `[${n}="${CSS.escape(a.getAttribute(n))}"]` : '').find(Boolean) : '';
+    body.innerHTML = html; NAG.html = html;
+    if (k) { const b = body.querySelector(k); if (b) b.focus({preventScroll:true}); }
+  }
+  if (NAG.open) return;
+  NAG.open = true; NAG.back = document.activeElement;
+  $('#insn').hidden = false; document.documentElement.classList.add('lock');
+  const b = body.querySelector('[data-in-ack]'); if (b) b.focus({preventScroll:true});
+}
+function nagClose(ack){
+  if (ack) nagSet(Object.assign(nagGet(), {ack:Date.now()}));
+  if (!NAG.open) return;
+  NAG.open = false; NAG.html = ''; $('#insn').hidden = true;
+  if ($('#drawer').hidden && !document.querySelector('.modal:not([hidden])')) document.documentElement.classList.remove('lock');
+  const b = NAG.back; NAG.back = null;
+  if (b && b.isConnected && b.focus) b.focus({preventScroll:true});
+}
+function nagSys(due){
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  const t = today(), nT = due.filter(x => x.d === t).length, nL = due.length - nT;
+  const body = [nT && `${nT} 位今天到職`, nL && `${nL} 位已經到職`].filter(Boolean).join('、') + '，還沒完成勞保加保。' + (nT && nagLeft() > 0 ? '請在下午 4 點前完成。' : '請馬上申報。');
+  const opt = {body, tag:'hr-insnag', renotify:true, requireInteraction:true, icon:'icons/icon-192.png'};
+  try { const x = new Notification('新人勞保還沒加保', opt); x.onclick = () => { window.focus(); x.close(); }; }
+  catch { if (navigator.serviceWorker) navigator.serviceWorker.getRegistration().then(r => r && r.showNotification('新人勞保還沒加保', opt)).catch(() => {}); }
+}
+/** 每分鐘看一次：該跳就跳；視窗開著時更新內容；全部做完就關掉 */
+function nagTick(){
+  if (!S.loaded || !canEdit()) { if (NAG.open) nagClose(false); return; }
+  const due = insDue();
+  if (!due.length) { if (NAG.open) nagClose(false); return; }
+  const n = nagGet(), now = Date.now();
+  if (now - Math.max(n.at, n.ack) >= NAG.MS) { nagSet({at:now, ack:n.ack}); nagShow(due); if (document.hidden) nagSys(due); return; }
+  if (NAG.open || (n.at > n.ack && !document.hidden)) nagShow(due);   // 別的分頁剛跳出、還沒按「知道了」：這個分頁在前面就也顯示
+}
+$('#insn').addEventListener('click', e => {
+  const o = e.target.closest('[data-in-open]');
+  if (o) { const id = o.dataset.inOpen; nagClose(true); if (S.hires.has(id)) { closeSlots(); openDrawer(id); } return; }
+  if (e.target.closest('[data-in-notify]')) { Notification.requestPermission().then(() => { NAG.html = ''; const due = insDue(); if (due.length && NAG.open) nagShow(due); }).catch(() => {}); return; }
+  if (e.target.closest('[data-in-ack]')) nagClose(true);
+});
+window.addEventListener('storage', e => { if (e.key === NAG.KEY && NAG.open) { const n = nagGet(); if (n.ack >= n.at) nagClose(false); } });
+setInterval(nagTick, 60000);
+
 /* ================= 啟動 ================= */
 /** 雲端有新資料（同事修改、新人用報到連結上傳文件）：打開中的詳細資料跟著更新；正在詳細資料裡打字時先不重畫 */
 function refreshDrawerRemote(){
@@ -6165,18 +6254,18 @@ function refreshDrawerRemote(){
   refreshDrawer();
 }
 ST.on((type, p) => {
-  if (type === 'change') { pullFromStore(); schedule(); if (p && !p.local && (p.keys || []).includes('hires')) refreshDrawerRemote(); }
-  else if (type === 'status') { renderSync(); const l = !!ST.status().loaded; if (l !== S.loaded) { pullFromStore(); schedule(); } }
+  if (type === 'change') { pullFromStore(); schedule(); if (p && !p.local && (p.keys || []).includes('hires')) refreshDrawerRemote(); if (NAG.open) nagTick(); }
+  else if (type === 'status') { renderSync(); const l = !!ST.status().loaded; if (l !== S.loaded) { pullFromStore(); schedule(); nagTick(); } }
   else if (type === 'conflict') toast('有同事同時修改了同一筆資料，已自動合併；同一個欄位以你的修改為準。');
 });
-AU.on(() => { U.list = null; schedule(); });
+AU.on(() => { U.list = null; schedule(); nagTick(); });
 if (window.HRSched) HRSched.init({toast: m => toast(m)});
 if (window.HROff) HROff.init({toast: (m, u) => toast(m, u), canEdit, canPii, me: myName, hires: () => [...S.hires.values()], inCount: () => S.loaded ? [...S.hires.values()].filter(h => ACTIVE.includes(h.stage)).length : 0, render});
 S.view = viewFromHash();
 pullFromStore(); render();
 AU.ready.then(() => { S.view = viewFromHash(); pullFromStore(); render(); formSync(); });
 // 打開 App、切回 App 時順便同步人事資料表與履歷篩選試算表（雲端後端另外每 10 分鐘同步一次）
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') formSync(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { formSync(); nagTick(); } });
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   window.addEventListener('load', () => { navigator.serviceWorker.register('service-worker.js').catch(() => {}); });
 }

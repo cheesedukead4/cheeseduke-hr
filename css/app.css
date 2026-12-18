@@ -492,6 +492,15 @@ button.thumb:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .modal{position:fixed;inset:0;z-index:55;display:grid;place-items:center;padding:calc(env(safe-area-inset-top,0px) + 16px) max(16px,env(safe-area-inset-right,0px)) calc(env(safe-area-inset-bottom,0px) + 16px) max(16px,env(safe-area-inset-left,0px))}
 .m-panel{position:relative;background:var(--bg);border-radius:14px;width:min(780px,100%);max-height:100%;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.25)}
 .m-panel.narrow{width:min(460px,100%)}
+/* 新人加保提醒（v119）：蓋在其他視窗上面 */
+.modal.in-nag{z-index:58}
+.in-panel .m-body p{margin:0 0 10px}
+.in-list{list-style:none;margin:0 0 10px;padding:0;border:1px solid var(--line);border-radius:10px}
+.in-list li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;padding:10px 12px}
+.in-list li + li{border-top:1px solid var(--line)}
+.in-who{display:flex;flex-direction:column;gap:2px;min-width:0}
+.in-who .link{font-weight:700;font-size:16px;text-align:left}
+.in-act{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:4px}
 .m-panel form{display:flex;flex-direction:column;min-height:0;max-height:100%}
 .m-panel .p-head{position:static}
 .m-body{overflow-y:auto;padding:16px 20px;display:flex;flex-direction:column;gap:12px}

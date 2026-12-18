@@ -1,6 +1,6 @@
 /* 離線快取：網站檔案先走網路，4 秒沒回應或失敗才用快取。雲端資料請求不經過快取。
    修改網站檔案後，把 CACHE 的版本號加 1；新增檔案時也要加進 ASSETS。 */
-var CACHE = 'hr-app-v118';
+var CACHE = 'hr-app-v119';
 var NET_TIMEOUT_MS = 4000;
 var ASSETS = [
   './', './index.html', './config.js', './manifest.webmanifest',
@@ -28,6 +28,15 @@ function cachedFor(req, nav) {
     });
   });
 }
+
+// 新人加保提醒（v119）：桌面通知點下去回到看板
+self.addEventListener('notificationclick', function (e) {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
+    for (var i = 0; i < list.length; i++) if (list[i].url.indexOf(self.registration.scope) === 0 && 'focus' in list[i]) return list[i].focus();
+    return self.clients.openWindow ? self.clients.openWindow('./') : null;
+  }));
+});
 
 self.addEventListener('fetch', function (e) {
   var req = e.request;
