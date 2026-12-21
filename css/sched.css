@@ -166,6 +166,16 @@ body.sp{--warn:#9A520B;--warn-soft:#F9E7CF;--line-2:#C9B78C;--scrim:rgba(19,45,2
 .sp-save .sp-msg{flex:1 1 200px;font-size:14px;color:var(--ink-2)}
 .sp-save .sp-msg.bad{color:var(--danger);font-weight:500}
 .sp-save .sp-msg.ok{color:var(--accent);font-weight:500}
+/* 共用連結：選門市＋密碼（2026-12-21） */
+.sp-login{max-width:440px;margin:28px auto 0;border-top:4px solid var(--cd-gold)}
+.sp-login h1{font-family:var(--head);font-size:22px;color:var(--accent);margin:0}
+.sp-login .ap-f input[type=password]{width:100%;min-width:0;border:1px solid var(--control);border-radius:10px;background:var(--surface);padding:10px 12px;font-size:16px}
+.sp-login .ap-f select{min-height:46px}
+.sp-lmsg{margin:14px 0 0;font-size:14.5px;color:var(--ink-2)}
+.sp-lmsg.bad{color:var(--danger);font-weight:500}
+.sp-lbtn{margin-top:18px}
+.sp-lbtn .ap-btn{width:100%}
+.sp-head .sp-out{margin-left:auto}
 .sp-locked{margin:0 0 12px;padding:10px 14px;border-radius:10px;background:var(--col);font-size:14px}
 .sp-toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:90;background:var(--ink);color:var(--bg);border-radius:10px;padding:10px 16px;font-size:14px;box-shadow:0 6px 20px rgba(0,0,0,.2)}
 
@@ -393,6 +403,9 @@ details.sc-card[open] > .sc-sum{margin-bottom:10px}
 .sc-ap-errs li{margin:2px 0}
 .sc-ap-more > summary{cursor:pointer;font-size:13px;color:var(--ink-2);margin:6px 0}
 /* 部門改名（2026-12-04）：「各部門班表」那一列下面打開的輸入列 */
+.sc-share{margin:4px 0 10px}
+.sc-share .sc-url{font-family:var(--mono);font-size:13px;background:var(--col);border-radius:6px;padding:4px 8px;word-break:break-all}
+.sc-pw{font-family:var(--mono);font-size:14px;font-weight:500;letter-spacing:.06em;background:var(--col);border-radius:6px;padding:3px 8px}
 .sc-t tr.sc-ren td{white-space:normal;background:var(--accent-soft)}
 .sc-ren .inp{height:32px;width:14em;max-width:100%;font-size:13px}
 .sc-ren .sc-warn,.sc-ren .sc-sub{margin:4px 0}

@@ -3,10 +3,10 @@
  * ---------------------------------------------------------------
  * 資料（HRStore）：
  *   staff   { id, no: Apollo 員工編號, name, dept: 部門名稱, title, kind: 正職/兼職…, start: 到職日 YYYY-MM-DD, on: 在職, nosched: 不需要班表, order, updatedAt, updatedBy }
- *   depts   { id, name: 部門名稱, t: 填寫連結代碼（32 碼）, on, at, by }；{ id: '_cfg', anchor: 四週變形起算日, shifts: 班別 [{ c, n, s, e, b, d }], skip: [不需要班表的部門] }
+ *   depts   { id, name: 部門名稱, t: 舊的專屬填寫連結代碼（32 碼）, pw: 共用連結的進入密碼（4–20 字，2026-12-21 起；設了密碼 t 就清掉）, on, at, by }；{ id: '_cfg', anchor: 四週變形起算日, shifts: 班別 [{ c, n, s, e, b, d }], skip: [不需要班表的部門] }
  *   sched   （sched_YYYYMM）員工 { id: 'YYYY-MM|員工id', date, sid, dept, days }、月設定 { id: 'YYYY-MM|_m', target, hol }、
  *           部門狀態 { id: 'YYYY-MM|_d|部門id', dept, st: draft|sent, sentAt, sentBy, lock, lockAt, lockBy }
- * 部門主管用連結 sched.html#t=代碼 填（雲端後端 schInfo／schSave）；人資在這裡看、改（直接存 HRStore）、鎖定（鎖定後部門連結不能改）、匯出。
+ * 部門主管打開共用連結 sched.html、選門市、輸入密碼填（雲端後端第 50 版 schDepts／schInfo／schSave；舊的 sched.html#t=代碼 沒設密碼的部門還能用）；人資在這裡看、改（直接存 HRStore）、鎖定（鎖定後部門連結不能改）、匯出。
  * 權限：sched（班表管理）才能匯入名單、產生連結、修改、鎖定、匯出；其他人只能看。
  * 匯出：Apollo 班表匯入檔（.xlsx，格式照 Apollo「班表匯入範本」的「匯入檔」工作表；對照規則在 sched-core.js 的 apolloRows），另有明細／總表 CSV。
  *   國定假日、整天請假要匯成哪個 Apollo 狀態代碼存在 depts 的 _cfg.apollo = { H, L }（「班表設定」）。
@@ -27,6 +27,7 @@ const B = {
   shDept:'', shQ:'', shOnly:false, shAll:false,  // 班別設定：「選部門、勾班別」選的部門、搜尋、只看已勾
   stQ:'', stDept:'', stEmpty:false, stEmptySet:null,   // 班別時間：搜尋、部門、只看還沒填時間的（勾的那一刻的清單）
   ren:null,   // 部門改名：{ from, to, err }
+  pw:null,    // 設定門市密碼（2026-12-21）：{ name, v, err }
   tab:'', menu:'', tabAuto:false,   // 頁籤（2026-12-14）：目前打開哪一頁；各部門班表哪一列的「更多」打開著（部門名稱）；tabAuto＝還沒有員工名單自動停在員工名單（名單讀進來就換回去）
   shChk:null, lv:null, pc:null   // 小幫手 1.9.0：適用班次（{at, res}，5 分鐘內再送不重讀）、假單帶進班表、打卡對照
 };
@@ -38,6 +39,9 @@ const newToken = () => { const a = new Uint8Array(16); crypto.getRandomValues(a)
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const when = ts => { if (!ts) return ''; const d = new Date(ts); return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const linkOf = t => new URL('sched.html#t=' + t, location.href.replace(/#.*$/, '')).href;
+const shareUrl = () => new URL('sched.html', location.href.replace(/#.*$/, '')).href;   // 各門市共用的班表連結（2026-12-21）
+const pwOk = v => typeof v === 'string' && v.length >= 4 && v.length <= 20 && !/\s/.test(v);   // 同 Code.gs 的 schPwOk_
+const newPw = () => { const a = new Uint32Array(1); crypto.getRandomValues(a); return String(100000 + a[0] % 900000); };
 
 /* ---------- 資料 ---------- */
 const byOrder = (a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.name).localeCompare(String(b.name), 'zh-Hant');
@@ -337,32 +341,33 @@ function renderDepts(){
   const el = document.getElementById('sc-depts'), c = can(), names = deptNames(), all = staffAll();
   const noDept = all.filter(s => needSched(s) && !s.dept).length, sk = [...skipSet()], noNeed = all.filter(s => s.on !== false && s.nosched && !skipSet().has(s.dept)).length;
   if (!all.length) {
-    el.innerHTML = `<div class="ov-h"><h2>各部門班表</h2></div><p class="sc-empty">還沒有員工名單。${c ? `先到${tabLink('staff', '「員工名單」')}按「從 Apollo 讀員工名單」，就會依部門列出來，再產生各部門的填寫連結。` : '請有「班表管理」權限的人匯入員工名單。'}</p>`;
+    el.innerHTML = `<div class="ov-h"><h2>各部門班表</h2></div><p class="sc-empty">還沒有員工名單。${c ? `先到${tabLink('staff', '「員工名單」')}按「從 Apollo 讀員工名單」，就會依部門列出來，再幫各門市設定進入密碼。` : '請有「班表管理」權限的人匯入員工名單。'}</p>`;
     return;
   }
   const rows = names.map(name => {
-    const d = deptRec(name), s = deptSummary(name, B.month), st = statusRec(B.month, d), live = d && d.t && d.on !== false, id = d ? d.id : '';
+    const d = deptRec(name), s = deptSummary(name, B.month), st = statusRec(B.month, d), hasPw = !!(d && d.on !== false && pwOk(d.pw)), live = !hasPw && d && d.t && d.on !== false, id = d ? d.id : '';
     const chk = !s.started ? '<span class="chip">—</span>' : s.errs ? `<span class="chip danger">${s.errs} 個問題</span>` : s.warns ? `<span class="chip warn">${s.warns} 項確認</span>` : '<span class="chip ok">符合</span>';
-    const link = !c ? (live ? '已開放' : '未開放')
-      : live ? `<button type="button" class="btn" data-sc="copy" data-d="${esc(name)}">複製連結</button>`
-      : `<button type="button" class="btn" data-sc="make" data-d="${esc(name)}">產生填寫連結</button>`;
+    const link = !c ? (hasPw ? '已設密碼' : live ? '舊的專屬連結' : '未開放')
+      : hasPw ? `<code class="sc-pw" title="進入密碼">${esc(d.pw)}</code><button type="button" class="btn" data-sc="pwcopy" data-d="${esc(name)}" title="複製連結、門市、密碼，貼到 LINE 給門市主管">複製給主管</button><button type="button" class="btn" data-sc="pw" data-d="${esc(name)}" aria-expanded="${!!(B.pw && B.pw.name === name)}">改密碼</button>`
+      : `<button type="button" class="btn${live ? '' : ' primary'}" data-sc="pw" data-d="${esc(name)}" aria-expanded="${!!(B.pw && B.pw.name === name)}">設定密碼</button>${live ? '<span class="sc-sub">（舊的專屬連結還能用，設了密碼就停用）</span>' : ''}`;
     const lockBtn = !c || !s.staff.length ? '' : st && st.lock ? `<button type="button" class="btn" data-sc="unlock" data-d="${esc(name)}">解除鎖定</button>` : `<button type="button" class="btn" data-sc="lock" data-d="${esc(name)}" title="鎖定後部門連結只能看、不能改">鎖定</button>`;
-    // 不常用的（換新連結、停用、改名）收進「更多 ▾」：每一列平常只看到 複製連結／開啟班表／鎖定
+    // 不常用的（停用、舊連結、改名）收進「更多 ▾」：每一列平常只看到 密碼／開啟班表／鎖定
     const renBtn = !c ? '' : `<details class="sc-dd sc-rowdd" data-menu="${esc(name)}"${B.menu === name ? ' open' : ''}><summary class="btn">更多<span aria-hidden="true"> ▾</span></summary><div class="sc-dd-m" role="group" aria-label="${esc(name)} 更多">
-        ${live ? `${confirmBtn('regen|' + id, '換新連結（連結外流時）', '舊連結會失效，確定？')}${confirmBtn('off|' + id, '停用填寫連結', '確定停用？')}` : ''}
+        ${live ? `<button type="button" class="btn" data-sc="copy" data-d="${esc(name)}">複製舊的專屬連結</button>` : ''}${hasPw || live ? confirmBtn('off|' + id, hasPw ? '停用（這個門市進不去）' : '停用舊的專屬連結', '確定停用？') : ''}
         <button type="button" class="btn" data-sc="ren" data-d="${esc(name)}" aria-expanded="${!!(B.ren && B.ren.from === name)}">部門改名</button></div></details>`;
     return `<tr${B.dept === name ? ' class="on"' : ''}>
       <th scope="row"><button type="button" class="link" data-sc="open" data-d="${esc(name)}">${esc(name)}</button></th>
       <td data-l="人數">${s.staff.length} 人</td><td data-l="排班進度">${s.staff.length ? `${s.full}/${s.staff.length} 人排滿` : '—'}</td>
       <td data-l="狀態">${statusChip(name, B.month)}</td><td data-l="工時檢查">${chk}</td>
-      <td class="sc-acts" data-l="填寫連結">${link}</td>
-      <td class="sc-acts"><button type="button" class="btn${B.dept === name ? ' primary' : ''}" data-sc="open" data-d="${esc(name)}">${B.dept === name ? '班表在下面' : '開啟班表'}</button>${lockBtn}${renBtn}</td></tr>${c && B.ren && B.ren.from === name ? renRowHTML(name) : ''}`;
+      <td class="sc-acts" data-l="進入密碼">${link}</td>
+      <td class="sc-acts"><button type="button" class="btn${B.dept === name ? ' primary' : ''}" data-sc="open" data-d="${esc(name)}">${B.dept === name ? '班表在下面' : '開啟班表'}</button>${lockBtn}${renBtn}</td></tr>${c && B.ren && B.ren.from === name ? renRowHTML(name) : ''}${c && B.pw && B.pw.name === name ? pwRowHTML(name) : ''}`;
   }).join('');
   el.innerHTML = `<div class="ov-h"><h2>各部門班表</h2><span class="sc-sub">${+B.month.slice(5)} 月・部門送出後確認、鎖定、匯出</span></div>
+    ${c ? `<div class="sc-row sc-share"><span class="sc-f">各門市共用的班表連結</span><code class="sc-url">${esc(shareUrl())}</code><button type="button" class="btn" data-sc="share">複製連結</button></div>` : ''}
     ${noDept ? `<p class="sc-warn">有 ${noDept} 位在職員工沒有部門，班表連結看不到他們；請到${tabLink('staff', '「員工名單」')}填上部門。</p>` : ''}
-    <div class="sc-tw"><table class="sc-t"><thead><tr><th scope="col">部門</th><th scope="col">人數</th><th scope="col">排班進度</th><th scope="col">狀態</th><th scope="col">工時檢查</th><th scope="col">填寫連結</th><th scope="col"><span class="sr-only">動作</span></th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="sc-tw"><table class="sc-t"><thead><tr><th scope="col">部門</th><th scope="col">人數</th><th scope="col">排班進度</th><th scope="col">狀態</th><th scope="col">工時檢查</th><th scope="col">進入密碼</th><th scope="col"><span class="sr-only">動作</span></th></tr></thead><tbody>${rows}</tbody></table></div>
     ${sk.length || noNeed ? `<p class="foot-note">${sk.length ? `不需要班表的部門：${sk.map(esc).join('、')}（在${tabLink('set', '「班表設定」')}改）。` : ''}${noNeed ? `另有 ${noNeed} 位員工設成不需要班表（在${tabLink('staff', '「員工名單」')}的「要排班」改）。` : ''}</p>` : ''}
-    ${c ? hint('sc-depts', '', '部門主管用填寫連結填好後按「送出給人資」，你在這裡確認沒問題再鎖定、匯出。「複製連結」後用 LINE 或 Email 傳給部門主管；連結不用登入、只看得到自己部門。連結外流時在「更多」按「換新連結」，舊的就不能用了；部門名稱錯了也在「更多」改名。') : ''}`;
+    ${c ? hint('sc-depts2', '', '各門市都用上面同一個連結：打開後選自己的門市、輸入這裡設的密碼，只看得到自己門市。每間門市按「設定密碼」（會先給一組 6 位數字，可以改），再按「複製給主管」貼到 LINE。密碼外流就按「改密碼」，舊密碼馬上不能用；密碼錯 5 次那個門市會鎖 15 分鐘。部門主管填好按「送出給人資」，你在這裡確認沒問題再鎖定、匯出。部門名稱錯了在「更多」改名。') : ''}`;
 }
 /** 「改名」打開的那一列：輸入新名稱；新名稱已經有了要再按一次確認（合併） */
 function renRowHTML(name){
@@ -378,6 +383,21 @@ function renRowHTML(name){
       <button type="button" class="btn" data-sc="ren-x">取消</button></div>
     ${r.err ? `<p class="sc-warn" role="alert">${esc(r.err)}</p>` : ''}${mg}
     <p class="sc-sub" id="sc-ren-what">${esc(what)}</p></td></tr>`;
+}
+/** 「設定密碼／改密碼」打開的那一列（2026-12-21） */
+function pwRowHTML(name){
+  const r = B.pw, d = deptRec(name), old = d && d.on !== false && pwOk(d.pw);
+  return `<tr class="sc-ren"><td colspan="7"><div class="sc-row">
+      <label class="sc-f" for="sc-pw-in">「${esc(name)}」的密碼</label>
+      <input class="inp" id="sc-pw-in" type="text" maxlength="20" autocomplete="off" spellcheck="false" value="${esc(r.v)}" aria-describedby="sc-pw-what"${r.err ? ' aria-invalid="true"' : ''}>
+      <button type="button" class="btn primary" data-sc="pw-go">儲存</button>
+      <button type="button" class="btn" data-sc="pw-x">取消</button></div>
+    ${r.err ? `<p class="sc-warn" role="alert">${esc(r.err)}</p>` : ''}
+    <p class="sc-sub" id="sc-pw-what">4–20 個字，不能有空白（數字最好打）。${old ? '儲存後舊密碼馬上不能用，要告訴門市主管新的密碼。' : d && d.t && d.on !== false ? '儲存後這個門市原本的專屬連結就停用，改用共用連結＋密碼。' : ''}</p></td></tr>`;
+}
+async function copyText(text, ok, label){
+  try { await navigator.clipboard.writeText(text); toast(ok); }
+  catch { window.prompt(label + '（請複製）', text); }
 }
 function renderGrid(){
   const sec = document.getElementById('sc-gridsec');
@@ -828,7 +848,7 @@ function renderSet(){
     <div class="sc-row"><label class="sc-f">四週變形起算日<input class="inp" type="date" id="sc-anchor" value="${esc(anchor())}"${c ? '' : ' disabled'}></label></div>
     <p class="sc-sub">每 4 週（28 天）一個週期從這天開始算：週期內正常工時不超過 160 小時、例假＋休息日至少 8 天，前後兩週各至少 2 天例假。請設成公司實際採用的變形工時起算日（預設 ${SC.DEFAULT_ANCHOR}）。</p>
     <h3 class="sc-h3">不需要班表的部門</h3>
-    <p class="sc-sub">勾了的部門不會出現在「各部門班表」、不會匯出，原本的填寫連結也會停用（之後要用再到「各部門班表」產生新的連結）。部門裡只有幾個人不用排班的話，改在「員工名單」取消那幾個人的「要排班」。</p>
+    <p class="sc-sub">勾了的部門不會出現在「各部門班表」、不會匯出，門市用共用連結也進不去（之後要用再到「各部門班表」重新設定密碼）。部門裡只有幾個人不用排班的話，改在「員工名單」取消那幾個人的「要排班」。</p>
     <div class="sc-row sc-skip">${allDeptNames().map(n => `<label class="sc-on"><input type="checkbox" data-skip="${esc(n)}"${skipSet().has(n) ? ' checked' : ''}${c ? '' : ' disabled'}>${esc(n)}</label>`).join('') || '<span class="sc-sub">還沒有部門</span>'}</div>
     <h3 class="sc-h3">匯出 Apollo 的狀態代碼</h3>
     <p class="sc-sub">上班 W0001（要有班次代碼）、休息日 H0002、例假 H0003 固定；下面兩種看公司在 Apollo 怎麼用：</p>
@@ -958,7 +978,7 @@ function onAct(act, el){
     case 'close': B.dept = ''; render(); break;
     case 'tab': if (setTab(arg)) { const t = document.getElementById('sc-tabs'); if (t && t.getBoundingClientRect().top < 0) t.scrollIntoView({block:'start'}); } break;   // 說明文字裡的頁籤連結
     case 'ren': {
-      B.ren = B.ren && B.ren.from === name ? null : {from:name, to:name, err:''}; B.confirm = ''; B.menu = ''; render();
+      B.ren = B.ren && B.ren.from === name ? null : {from:name, to:name, err:''}; B.pw = null; B.confirm = ''; B.menu = ''; render();
       if (B.ren) setTimeout(() => { const i = document.getElementById('sc-ren-in'); if (i) { i.focus(); i.select(); } }, 30);
       break;
     }
@@ -980,6 +1000,27 @@ function onAct(act, el){
       if (B.confirm !== act) { setConfirm(act); return; }
       B.confirm = ''; saveCfg({deptAlias:{}}); toast('已清除部門對照：之後匯入員工名單會照 Apollo 的部門名稱'); render(); break;
     }
+    case 'pw': {
+      const d = deptRec(name);
+      B.pw = B.pw && B.pw.name === name ? null : {name, v: d && d.on !== false && pwOk(d.pw) ? d.pw : newPw(), err:''}; B.ren = null; B.confirm = ''; B.menu = ''; render();
+      if (B.pw) setTimeout(() => { const i = document.getElementById('sc-pw-in'); if (i) { i.focus(); i.select(); } }, 30);
+      break;
+    }
+    case 'pw-x': { const f = B.pw && B.pw.name; B.pw = null; render(); const b = f && [...document.querySelectorAll('#sc-depts [data-sc="pw"]')].find(x => x.dataset.d === f); if (b) b.focus(); break; }
+    case 'pw-go': {
+      if (!B.pw || !can()) return;
+      const i = document.getElementById('sc-pw-in'), nm = B.pw.name, v = String(i ? i.value : B.pw.v).trim();
+      B.pw.v = v; B.pw.err = pwOk(v) ? '' : '密碼要 4–20 個字，不能有空白。';
+      if (B.pw.err) { render(); const j = document.getElementById('sc-pw-in'); if (j) j.focus(); return; }
+      const d = ensureDept(nm), had = !!d.t;
+      ST.save('depts', Object.assign({}, deptRec(nm) || d, {pw:v, t:'', on:true, at:Date.now(), by:me()}));
+      B.pw = null; render();
+      toast(`「${nm}」的密碼設好了：${v}${had ? '；原本的專屬連結已停用' : ''}。按「複製給主管」貼到 LINE`);
+      const b = [...document.querySelectorAll('#sc-depts [data-sc="pwcopy"]')].find(x => x.dataset.d === nm); if (b) b.focus();
+      break;
+    }
+    case 'pwcopy': { const d = deptRec(name); if (d && pwOk(d.pw)) copyText(`起士公爵 班表填寫\n連結：${shareUrl()}\n門市：${name}\n密碼：${d.pw}\n打開連結 → 選「${name}」→ 輸入密碼，就可以排班。`, `已複製「${name}」的連結和密碼，貼到 LINE 給門市主管就可以了`, `「${name}」的連結和密碼`); break; }
+    case 'share': copyText(shareUrl(), '已複製共用的班表連結', '共用的班表連結'); break;
     case 'make': { const d = ensureDept(name); ST.save('depts', Object.assign({}, deptRec(name) || d, {t:newToken(), on:true, at:Date.now(), by:me()})); copyLink(name); render(); break; }
     case 'copy': copyLink(name); break;
     case 'regen': case 'off': {
@@ -987,7 +1028,7 @@ function onAct(act, el){
       B.confirm = '';
       const d = deptRecs().find(x => x.id === arg); if (!d) return;
       if (kind === 'regen') { ST.save('depts', Object.assign({}, d, {t:newToken(), on:true, at:Date.now(), by:me()})); copyLink(d.name); }
-      else { ST.save('depts', Object.assign({}, d, {t:'', on:false, at:Date.now(), by:me()})); toast(`已停用「${d.name}」的填寫連結`); }
+      else { const hp = pwOk(d.pw); ST.save('depts', Object.assign({}, d, {t:'', pw:'', on:false, at:Date.now(), by:me()})); toast(hp ? `已停用「${d.name}」：門市進不去了（要再開放就重新設定密碼）` : `已停用「${d.name}」的專屬連結`); }
       B.menu = ''; render(); break;
     }
     case 'lock': setStatus(name, {lock:true, lockAt:Date.now(), lockBy:me()}); toast(`已鎖定「${name}」${+B.month.slice(5)} 月班表，部門連結只能看`); render(); break;
@@ -1125,11 +1166,11 @@ function bind(root){
       if (t.checked) {
         sk.add(name);
         const d = deptRec(name);
-        if (d && (d.t || d.on !== false)) ST.save('depts', Object.assign({}, d, {t:'', on:false, at:Date.now(), by:me()}));   // 填寫連結一起停用
+        if (d && (d.t || d.pw || d.on !== false)) ST.save('depts', Object.assign({}, d, {t:'', pw:'', on:false, at:Date.now(), by:me()}));   // 填寫連結、密碼一起停用
         if (B.dept === name) B.dept = '';
       } else sk.delete(name);
       saveCfg({skip:[...sk]});
-      toast(t.checked ? `「${name}」不需要班表了（填寫連結已停用）` : `「${name}」要排班表了；需要的話到「各部門班表」產生填寫連結`);
+      toast(t.checked ? `「${name}」不需要班表了（班表連結進不去了）` : `「${name}」要排班表了；需要的話到「各部門班表」設定密碼`);
       render();
     }
     else if (t.dataset.sh != null && t.dataset.f) editShift(t);
@@ -1155,11 +1196,17 @@ function bind(root){
     }
   });
   root.addEventListener('keydown', e => {
+    if (e.target.id === 'sc-pw-in') {
+      if (e.key === 'Enter') { e.preventDefault(); onAct('pw-go', e.target); }
+      else if (e.key === 'Escape') { e.preventDefault(); onAct('pw-x', e.target); }
+      return;
+    }
     if (e.target.id !== 'sc-ren-in') return;
     if (e.key === 'Enter') { e.preventDefault(); onAct('ren-go', e.target); }
     else if (e.key === 'Escape') { e.preventDefault(); onAct('ren-x', e.target); }
   });
   root.addEventListener('input', e => {
+    if (e.target.id === 'sc-pw-in') { if (B.pw) { B.pw.v = e.target.value; if (B.pw.err) { B.pw.err = ''; keep(document.getElementById('sc-depts'), renderDepts); } } return; }
     if (e.target.id === 'sc-ren-in') {   // 打字時更新「改名／合併」的提示，保留游標
       if (!B.ren) return;
       const was = cleanDept(B.ren.to), had = !!B.ren.err;

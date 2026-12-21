@@ -1,17 +1,23 @@
 /*
  * 起士公爵｜部門班表填寫（sched.html，不用登入）
- * 網址：sched.html#t=部門連結代碼（人資在看板「班表」頁產生；代碼放在 # 後面，不會出現在伺服器紀錄）。
+ * 網址：sched.html（2026-12-21 起各門市共用：選門市 → 輸入人資在看板設的密碼，POST action=schDepts 拿門市選單，之後每次呼叫帶 d＋p）；
+ *   舊的 sched.html#t=部門連結代碼 還能用（人資幫那個部門設了密碼以後就停用，打開會改成顯示選門市）。
+ *   登入的門市＋密碼存在 sessionStorage（關掉瀏覽器就要重打），上次選的門市存在 localStorage。
  * 讀班表 POST action=schInfo，存檔 POST action=schSave（只送有改的格子；send: true＝送出給人資）。
  * 格子、編輯視窗、工時檢查都在 sched-core.js（和看板共用）。
  */
 (function () {
 'use strict';
 const URL_ = ((window.HR_CLOUD || {}).url || '').trim();
-const T = (new URLSearchParams(location.hash.slice(1)).get('t') || '').toLowerCase();
+let T = (new URLSearchParams(location.hash.slice(1)).get('t') || '').toLowerCase();
+if (!/^[a-f0-9]{32}$/.test(T)) T = '';
 const SC = window.SchedCore;
 const $ = s => document.querySelector(s);
 const esc = SC.esc;
-const st = {info:null, err:'', busy:'', msg:'', msgCls:'', dirty:new Map(), grid:null, errs:0};
+const st = {info:null, err:'', busy:'', msg:'', msgCls:'', dirty:new Map(), grid:null, errs:0, login:null, depts:null, lerr:'', pick:''};
+const ssGet = k => { try { return JSON.parse(sessionStorage.getItem(k) || 'null'); } catch { return null; } };
+const ssSet = (k, v) => { try { if (v) sessionStorage.setItem(k, JSON.stringify(v)); else sessionStorage.removeItem(k); } catch {} };
+const AUTH_ERR = ['bad_pw', 'too_many', 'expired'];
 const lsGet = k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 const when = ts => { if (!ts) return ''; const d = new Date(ts); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
@@ -19,7 +25,7 @@ const clone = o => JSON.parse(JSON.stringify(o || {}));
 
 async function api(action, body){
   const r = await fetch(URL_, {method:'POST', redirect:'follow', cache:'no-store', headers:{'Content-Type':'text/plain;charset=utf-8'},
-    body: JSON.stringify(Object.assign({action, t:T}, body || {}))});
+    body: JSON.stringify(Object.assign({action}, T ? {t:T} : st.login ? {d:st.login.d, p:st.login.p} : {}, body || {}))});
   const j = await r.json();
   if (!j.ok) throw Object.assign(new Error(j.message || '系統忙碌中，請稍後再試'), {code:j.error, info:j.info});
   return j;
@@ -33,9 +39,57 @@ async function load(m){
   try {
     const j = await api('schInfo', m ? {m} : {});
     st.info = j.info; st.err = ''; st.dirty.clear(); st.msg = ''; st.grid = null;
-  } catch (e) { if (!st.info || e.code === 'expired') { st.info = null; st.err = e.message; } else { st.msg = e.message; st.msgCls = 'bad'; } }
+  } catch (e) {
+    if (AUTH_ERR.includes(e.code) && (!T || e.code === 'expired')) { st.busy = ''; logout(T ? '這個專屬連結已經停用了：班表改成大家用同一個連結，請選門市、輸入人資給的密碼。' : e.message); return; }
+    if (!st.info) { st.info = null; st.err = e.message; } else { st.msg = e.message; st.msgCls = 'bad'; }
+  }
   st.busy = '';
   render();
+}
+/* ---------- 共用連結：選門市＋密碼（2026-12-21 使用者：「進入班表可以連結都一樣 但讓他們選門市後輸入密碼進入」） ---------- */
+function logout(note){
+  T = ''; st.login = null; ssSet('sch_login', null);
+  st.info = null; st.err = ''; st.dirty.clear(); st.grid = null; st.msg = ''; st.lerr = note || '';
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  render();
+  if (!st.depts) loadDepts();
+}
+async function loadDepts(){
+  try { const j = await api('schDepts'); st.depts = Array.isArray(j.depts) ? j.depts : []; }
+  catch (e) { st.depts = []; st.lerr = e.code === 'unknown_action' ? '系統還在更新，請稍後再試；急的話請聯絡人資。' : (e.message || '讀不到門市清單，請重新整理再試一次'); }
+  if (!st.info) render();
+}
+function loginHTML(){
+  const ds = st.depts, last = st.pick || lsGet('sch_dept'), busy = st.busy === 'login';
+  if (!ds) return '<p class="ap-loading">讀取門市清單…</p>';
+  return `<form class="ap-sec sp-login" id="sp-login" novalidate>
+      <h1>部門班表填寫</h1>
+      <p class="sub">選您的門市（部門），輸入人資給的密碼就可以排班。</p>
+      ${ds.length ? `<div class="ap-fields">
+        <div class="ap-f full"><label for="sp-d">門市／部門</label>
+          <select id="sp-d" name="username" autocomplete="username"${busy ? ' disabled' : ''}><option value="">請選擇</option>${ds.map(n => `<option${n === last ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
+        <div class="ap-f full"><label for="sp-p">密碼</label>
+          <input id="sp-p" type="password" name="password" autocomplete="current-password" maxlength="20" autocapitalize="off" spellcheck="false"${busy ? ' disabled' : ''}></div>
+      </div>` : '<p class="sp-lmsg">還沒有門市開放填寫班表，請聯絡人資。</p>'}
+      ${st.lerr ? `<p class="sp-lmsg bad" role="alert">${esc(st.lerr)}</p>` : ''}
+      ${ds.length ? `<div class="sp-lbtn"><button class="ap-btn" type="submit"${busy ? ' disabled' : ''}>${busy ? '確認中…' : '進入班表'}</button></div>` : ''}
+    </form>`;
+}
+async function login(){
+  const d = ($('#sp-d') || {}).value || '', p = ($('#sp-p') || {}).value || '';
+  if (!d) { st.lerr = '請先選門市'; render(); $('#sp-d').focus(); return; }
+  if (!p) { st.lerr = '請輸入密碼'; render(); $('#sp-p').focus(); return; }
+  st.pick = d; st.login = {d, p}; st.busy = 'login'; st.lerr = ''; render();
+  try {
+    const j = await api('schInfo');
+    st.info = j.info; st.err = ''; st.dirty.clear(); st.msg = ''; st.grid = null;
+    ssSet('sch_login', st.login); lsSet('sch_dept', d);
+    st.busy = ''; render();
+  } catch (e) {
+    st.login = null; st.busy = ''; st.lerr = e.message || '進不去，請再試一次'; render();
+    const pi = $('#sp-p'); if (pi) { pi.value = ''; pi.focus(); }
+    if (e.code === 'expired') loadDepts();   // 門市被停用了：重拿選單
+  }
 }
 
 function statusOf(o){
@@ -46,7 +100,7 @@ function statusOf(o){
 }
 function render(){
   const main = $('#sp');
-  if (!T || !/^[a-f0-9]{32}$/.test(T)) { main.innerHTML = '<div class="ap-done"><h1>連結不完整</h1><p>請直接點人資傳給您的整個連結打開。</p></div>'; return; }
+  if (!T && !st.login || st.busy === 'login') { main.innerHTML = loginHTML(); return; }
   if (st.err) { main.innerHTML = `<div class="ap-done"><h1>打不開班表</h1><p>${esc(st.err)}</p></div>`; return; }
   const o = st.info;
   if (!o) { main.innerHTML = '<p class="ap-loading">讀取班表…</p>'; return; }
@@ -57,7 +111,7 @@ function render(){
     o.last && o.last.at ? `最後修改：${esc(o.last.by)} ${when(o.last.at)}` : ''
   ].filter(Boolean).join('　・　');
   main.innerHTML = `
-    <div class="sp-head"><h1>${esc(o.dept)}　${+y} 年 ${+m} 月班表</h1><span class="sp-st ${cls}" id="sp-st">${esc(label)}</span></div>
+    <div class="sp-head"><h1>${esc(o.dept)}　${+y} 年 ${+m} 月班表</h1><span class="sp-st ${cls}" id="sp-st">${esc(label)}</span>${T ? '' : '<button type="button" class="sg-btn sp-out" data-a="out">換門市／登出</button>'}</div>
     <div class="sp-months" role="group" aria-label="選月份">${o.months.map(mm => `<button type="button" data-m="${mm}" aria-pressed="${mm === o.month}">${+mm.slice(5)} 月</button>`).join('')}</div>
     ${o.lock ? '<p class="sp-locked">人資已經鎖定這個月的班表，只能查看；需要調整請聯絡人資。</p>' : ''}
     ${info ? `<p class="sp-info">${info}</p>` : ''}
@@ -146,20 +200,21 @@ async function save(send){
   } catch (e) {
     st.busy = '';
     if (e.code === 'locked' && e.info) { st.info = e.info; st.dirty.clear(); render(); toast(e.message); return; }
-    st.msg = (e.message || '儲存失敗') + '（修改還在，可以再按一次）'; st.msgCls = 'bad';
+    st.msg = AUTH_ERR.includes(e.code) && !T ? (e.message || '密碼可能改了') + '（修改還沒存；請按「換門市／登出」重新輸入密碼）' : (e.message || '儲存失敗') + '（修改還在，可以再按一次）'; st.msgCls = 'bad';
   }
   renderSave();
 }
 
 $('#sp').addEventListener('click', e => {
   const mb = e.target.closest('[data-m]');
-  if (mb) {
+  if (mb && st.info) {
     if (mb.dataset.m === st.info.month) return;
     if (dirtyN() && !confirm('有修改還沒儲存，換月份會放棄這些修改。確定要換嗎？')) return;
     load(mb.dataset.m);
     return;
   }
   const a = e.target.closest('[data-a]');
+  if (a && a.dataset.a === 'out') { if (dirtyN() && !confirm('有修改還沒儲存，登出會放棄這些修改。確定要登出嗎？')) return; logout(''); return; }
   if (a) { save(a.dataset.a === 'send'); return; }
   const add = e.target.closest('[data-spadd]');
   if (add) {
@@ -178,12 +233,13 @@ $('#sp').addEventListener('click', e => {
     saveSp(own, `已刪除 ${+x.d} 日「${x.t}」`);
   }
 });
+$('#sp').addEventListener('submit', e => { if (e.target.id === 'sp-login') { e.preventDefault(); if (!st.busy) login(); } });
 $('#sp').addEventListener('toggle', e => { if (e.target.id === 'sp-spd') st.spOpen = e.target.open; else if (e.target.id === 'sp-steps') lsSet('sch_steps', e.target.open ? '' : 'closed'); }, true);
 $('#sp').addEventListener('change', e => { if (e.target.id === 'sp-who') lsSet('sch_who', e.target.value.trim()); });
 window.addEventListener('beforeunload', e => { if (dirtyN()) { e.preventDefault(); e.returnValue = ''; } });
 window.addEventListener('hashchange', () => location.reload());
 
-if (!URL_) { st.err = '網站還沒設定雲端網址，請聯絡人資。'; render(); }
-else if (!T || !/^[a-f0-9]{32}$/.test(T)) render();
-else load('');
+if (!URL_) { st.err = '網站還沒設定雲端網址，請聯絡人資。'; T = T || 'x'; render(); }
+else if (T) load('');
+else { const s = ssGet('sch_login'); if (s && s.d && s.p) { st.login = {d:String(s.d), p:String(s.p)}; load(''); } else { render(); loadDepts(); } }
 })();
