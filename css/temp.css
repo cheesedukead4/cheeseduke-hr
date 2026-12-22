@@ -55,10 +55,21 @@
 .tp-job textarea{font-size:17px}
 .tp-depts{grid-template-columns:1fr 1fr}
 .tp-sum{padding:10px 12px;border-radius:10px;background:var(--col);color:var(--ink)!important;line-height:1.7;overflow-wrap:anywhere}
+/* v128：休息、中途離開打卡；忘了按結束補填時間 */
+.tp-btns{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tp-btn.tp-s{min-height:52px;font-size:19px;letter-spacing:.1em}
+.tp-wide{grid-column:1/-1}
+.tp-btn.tp-restend.next,.tp-btn.tp-back.next{background:var(--cd-green);border-color:var(--cd-green);color:var(--cd-bg)}
+.tp-btn.tp-rest.next,.tp-btn.tp-away.next{background:var(--cd-gold);border-color:var(--cd-gold);color:var(--cd-text)}
+.tp-fs .ap-opts.two{grid-template-columns:1fr 1fr}
+.tp-x input[type="time"]{width:auto;min-width:8em}
+.tp-bk{grid-column:1/-1;margin:0;text-align:center}
+.tp-early{grid-column:1/-1;min-height:44px;border:0;background:none;color:var(--accent);font-size:16px;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.tp-early:focus-visible{outline:3px solid var(--cd-green);outline-offset:2px;border-radius:8px}
 @media (max-width:360px){.tp-fs .ap-opts{grid-template-columns:1fr 1fr}}
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]) .tp-fs .ap-opts label:has(input:focus-visible){outline-color:var(--cd-gold)}
-  :root:not([data-theme="light"]) .tp-btn.tp-in.next{background:var(--cd-gold);border-color:var(--cd-gold);color:var(--cd-green-dark)}
-  :root:not([data-theme="light"]) .tp-btn.tp-out.next{background:var(--cd-gold-light);border-color:var(--cd-gold-light);color:var(--cd-green-dark)}
+  :root:not([data-theme="light"]) .tp-btn.tp-in.next,:root:not([data-theme="light"]) .tp-btn.tp-restend.next,:root:not([data-theme="light"]) .tp-btn.tp-back.next{background:var(--cd-gold);border-color:var(--cd-gold);color:var(--cd-green-dark)}
+  :root:not([data-theme="light"]) .tp-btn.tp-out.next,:root:not([data-theme="light"]) .tp-btn.tp-rest.next,:root:not([data-theme="light"]) .tp-btn.tp-away.next{background:var(--cd-gold-light);border-color:var(--cd-gold-light);color:var(--cd-green-dark)}
   :root:not([data-theme="light"]) .tp-ok{background:var(--cd-gold);color:var(--cd-green-dark)!important}
 }

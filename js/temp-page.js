@@ -11,7 +11,11 @@
  * v127（同一天，使用者貼「支援總表」截圖：「要做成這樣」「所以打卡要再調整」，雲端後端第 53 版）：按「下班」先填休息、暫離、
  *   今天做了什麼（做什麼＋數量），再按「確定」。第一次簽到多「移工」；公司同事對不到員工名單會請他選部門（後端回 dept）。
  *   後端還是舊版（tmpInfo 沒有 det）就不顯示這些，照舊簽到。
- * 這支手機記：上次打的名字、上次按的是上班還是下班（猜下一個要按哪個），裝置代碼（看板看得出同一支手機幫好幾個人簽）。
+ * v128（同一天，使用者：「改成休息、中途離開也要打卡」「工作內容 下班再填寫」，雲端後端第 54 版，tmpInfo 回 det: 2）：
+ *   多四個打卡：休息（rest）→ 休息結束（restend）、中途離開（away）→ 回來了（back）；下班只填工作內容。
+ *   忘了按結束：按「休息結束」時可以選「早就回來了」填時間；直接按下班會先問幾點回來（bk，看板會標「補填」）。
+ *   det 是 1（後端還是第 53 版）照 v127 的填寫方式；部署後就不會再用到（formHtml 裡 det 1 的部分可以拿掉）。
+ * 這支手機記：上次打的名字、上次按的是哪個（猜下一個要按哪個、是不是還在休息），裝置代碼（看板看得出同一支手機幫好幾個人簽）。
  */
 (function () {
 'use strict';
@@ -36,12 +40,21 @@ const DEV = (() => {
 })();
 /** 這支手機幫哪些名字按過什麼（猜下一個要按哪個；最多記 20 個名字） */
 const lastMap = () => { try { const j = JSON.parse(lsGet(LAST_KEY) || '{}'); return j && typeof j === 'object' && !Array.isArray(j) ? j : {}; } catch { return {}; } };
-const st = {info:null, err:'', n:lsGet(ME_KEY), ask:'', pick:null, nw:null, same:null, dept:null, f:null, busy:'', msg:'', done:null, skew:0, loading:false};
+const st = {info:null, err:'', n:lsGet(ME_KEY), ask:'', seg:null, note:'', bkOn:false, bk:'', pick:null, nw:null, same:null, dept:null, f:null, busy:'', msg:'', done:null, skew:0, loading:false};
 const panel = () => !!(st.ask || st.pick || st.nw || st.same || st.dept);
-/** 下班要填的：brk、lv 是選的分鐘數（'x'＝其他，看 brkX、lvX）；n 是誰的 */
-const newForm = n => ({n:nk(n), brk:'', brkX:'', lv:'0', lvX:'', job:'', noNum:false});
-const det = () => !!(st.info && st.info.det);
-const askForm = () => st.ask === 'out' && det();
+/** 回到「輸入名字、選按鈕」 */
+const reset = () => { st.ask = ''; st.seg = null; st.note = ''; st.bkOn = false; st.bk = ''; st.pick = null; st.nw = null; st.same = null; st.dept = null; };
+/** 下班要填的：job 工作內容；bkm、bk 休息／離開忘了按結束時問幾點回來；brk、lv 只有第 53 版後端用（選的分鐘數，'x'＝其他，看 brkX、lvX）；n 是誰的 */
+const newForm = n => ({n:nk(n), brk:'', brkX:'', lv:'0', lvX:'', bkm:'', bk:'', job:'', noNum:false});
+const det = () => st.info ? Number(st.info.det) || 0 : 0;   // 0 第 52 版以前、1 第 53 版（下班填分鐘數）、2 第 54 版（休息、離開打卡）
+const askForm = () => st.ask === 'out' && det() > 0;
+/** 每一種打卡：btn 按鈕、q 確認那句、done 完成 */
+const ACT = {
+  in:{btn:'上班', q:'上班', done:'上班簽到完成'}, out:{btn:'下班', q:'下班', done:'下班簽到完成'},
+  rest:{btn:'休息', q:'開始休息', done:'開始休息'}, restend:{btn:'休息結束', q:'休息結束', done:'休息結束'},
+  away:{btn:'中途離開', q:'中途離開', done:'中途離開'}, back:{btn:'回來了', q:'回來了', done:'回來了'}
+};
+const SEG_K = {brk:'rest', lv:'away'}, SEG_END = {brk:'restend', lv:'back'}, SEG_TXT = {brk:'開始休息', lv:'中途離開'};
 
 async function api(action, body){
   const r = await fetch(URL_, {method:'POST', redirect:'follow', cache:'no-store', headers:{'Content-Type':'text/plain;charset=utf-8'},
@@ -57,8 +70,8 @@ const md = d => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
 const wd = d => WD[new Date(d + 'T00:00:00Z').getUTCDay()];
 const clean = s => String(s || '').replace(/\s+/g, ' ').trim();
 const nk = s => clean(s).replace(/\s+/g, '').toLowerCase();
-function remember(n, k){
-  const m = lastMap(); m[nk(n)] = {k, at:nowMs()};
+function remember(n, k, hm){
+  const m = lastMap(); if (k) m[nk(n)] = {k, at:nowMs(), hm:hm || ''}; else delete m[nk(n)];
   const o = {}; Object.keys(m).filter(x => m[x] && m[x].at).sort((a, b) => m[b].at - m[a].at).slice(0, 20).forEach(x => { o[x] = m[x]; });
   lsSet(LAST_KEY, JSON.stringify(o));
 }
@@ -77,10 +90,14 @@ async function load(quiet){
   if (!quiet || !st.info || !document.querySelector('#tp-n')) render();
 }
 
-/** 猜下一個要按哪個：這支手機今天幫這個名字按過「上班」→ 下班 */
+/** 這支手機上次幫這個名字按的（16 小時內） */
+function lastOf(){ const L = clean(st.n) && lastMap()[nk(st.n)]; return L && nowMs() - L.at < 16 * 3600000 ? L : null; }
+/** 這支手機記得他還在休息／離開中 → { t, at }（只是猜的，後端才知道真的） */
+function segGuess(){ const L = det() > 1 && lastOf(); return L && L.k === 'rest' ? {t:'brk', at:L.hm} : L && L.k === 'away' ? {t:'lv', at:L.hm} : null; }
+/** 猜下一個要按哪個：按過「上班」→ 下班；在休息 → 休息結束；離開中 → 回來了 */
 function guessNext(){
-  const L = clean(st.n) && lastMap()[nk(st.n)];
-  return L && L.k === 'in' && nowMs() - L.at < 16 * 3600000 ? 'out' : 'in';
+  const L = lastOf(), s = segGuess();
+  return s ? SEG_END[s.t] : L && ['in', 'restend', 'back'].includes(L.k) ? 'out' : 'in';
 }
 function render(){
   const box = $('#tp'), f = document.activeElement && document.activeElement.id;
@@ -89,24 +106,31 @@ function render(){
 }
 /** 0:30、4:05 這種時數 → 「30 分」「4 小時 5 分」 */
 const dur = m => m < 60 ? `${m} 分` : `${Math.floor(m / 60)} 小時${m % 60 ? ` ${m % 60} 分` : ''}`;
-/** 下班前填：休息、暫離、工作內容 */
+/** 下班前填：工作內容；還在休息／離開中就先問幾點回來（第 53 版後端：休息、暫離也用填的） */
 function formHtml(lock){
   const F = st.f, dis = lock ? ' disabled' : '';
   const opts = (k, zero, label) => `<fieldset class="tp-fs"><legend>${label}</legend><div class="ap-opts">
       ${[['0', zero], ['30', '30 分'], ['60', '1 小時'], ['x', '其他']].map(([v, t]) => `<label><input type="radio" name="tp-${k}" value="${v}"${F[k] === v ? ' checked' : ''}${dis}> ${t}</label>`).join('')}</div>
       <p class="tp-x" id="tp-${k}-x"${F[k] === 'x' ? '' : ' hidden'}><label>幾分鐘 <input type="text" inputmode="numeric" maxlength="3" id="tp-${k}X" value="${esc(F[k + 'X'])}"${dis}></label></p></fieldset>`;
+  const s = st.seg, still = s ? `<fieldset class="tp-fs"><legend>你 ${esc(s.at)} ${SEG_TXT[s.t]}，還沒按「${ACT[SEG_END[s.t]].btn}」。幾點回來的？</legend><div class="ap-opts two">
+      ${[['t', '有回來'], ['-', '沒有再回來']].map(([v, t]) => `<label><input type="radio" name="tp-bkm" value="${v}"${F.bkm === v ? ' checked' : ''}${dis}> ${t}</label>`).join('')}</div>
+      <p class="tp-x" id="tp-bkm-x"${F.bkm === 't' ? '' : ' hidden'}><label>回來的時間 <input type="time" id="tp-bkF" value="${esc(F.bk)}"${dis}></label></p></fieldset>` : '';
   return `<section class="ap-sec tp-pick tp-form" aria-labelledby="tp-form-h">
       <h2 id="tp-form-h" tabindex="-1">${esc(clean(st.n))}，下班前填一下</h2>
-      ${opts('brk', '沒有休息', '休息多久？（吃飯、休息）')}
-      ${opts('lv', '沒有', '有沒有中途離開？（回去做別的事）')}
+      ${det() === 1 ? opts('brk', '沒有休息', '休息多久？（吃飯、休息）') + opts('lv', '沒有', '有沒有中途離開？（回去做別的事）') : still}
       <div class="ap-f tp-job"><label for="tp-job">今天做了什麼、做了多少？</label>
         <textarea id="tp-job" rows="2" maxlength="200" placeholder="例如：折黃金盒 72、裝盒 120"${dis}>${esc(F.job)}</textarea></div>
     </section>`;
 }
-/** 讀填的內容；有問題回傳 { err, id }，沒問題回傳要送的 { brk, lv, job } */
+/** 讀填的內容；有問題回傳 { err, sel }，沒問題回傳要送的 { job, bk }（第 53 版後端是 { brk, lv, job }） */
 function readForm(){
   const F = st.f, o = {};
-  for (const [k, name, max] of [['brk', '休息', 480], ['lv', '中途離開', 960]]) {
+  if (det() > 1 && st.seg) {
+    if (!F.bkm) return {err:'請選有沒有回來', sel:'input[name="tp-bkm"]'};
+    if (F.bkm === 't' && !/^\d{2}:\d{2}$/.test(F.bk)) return {err:'請填幾點回來的', sel:'#tp-bkF'};
+    o.bk = F.bkm === 't' ? F.bk : '-';
+  }
+  for (const [k, name, max] of det() === 1 ? [['brk', '休息', 480], ['lv', '中途離開', 960]] : []) {
     if (F[k] === '') return {err:`請選${name}多久`, sel:`input[name="tp-${k}"]`};
     const t = String(F[k + 'X']).normalize('NFKC').trim();
     if (F[k] === 'x' && (!/^\d{1,3}$/.test(t) || +t < 1 || +t > max)) return {err:`${name}請填分鐘數，例如 45`, sel:`#tp-${k}X`};
@@ -116,6 +140,25 @@ function readForm(){
   if (!o.job) return {err:'請寫今天做了什麼、做了多少', sel:'#tp-job'};
   if (!/[\d０-９一二三四五六七八九十百千半]/.test(o.job) && !F.noNum) { F.noNum = true; return {err:'還沒寫數量（例如：裝盒 120）。真的沒有數量，再按一次「確定」就好', sel:'#tp-job'}; }
   return {o};
+}
+/** 下面的按鈕：上班、下班；第 54 版多休息、中途離開（休息中換成「休息結束」） */
+function btnsHtml(){
+  const next = guessNext(), s = segGuess(), dis = st.busy ? ' disabled' : '';
+  const b = (k, c) => `<button class="tp-btn tp-${k}${c || ''}${next === k ? ' next' : ''}" type="button" data-tp="${k}"${dis}>${ACT[k].btn}</button>`;
+  return b('in') + b('out') + (det() < 2 ? '' : s ? b(SEG_END[s.t], ' tp-s tp-wide') : b('rest', ' tp-s') + b('away', ' tp-s'));
+}
+/** 確認那一塊：「○○○，開始休息？」 */
+function askHtml(){
+  const k = st.ask, dis = st.busy ? ' disabled' : '', end = k === 'restend' || k === 'back', s = st.seg;
+  const say = askForm() ? (det() === 1 ? '填好上面三項再按「確定」。' : '填好上面再按「確定」。') : st.note || (end && s && s.at ? `${s.at} ${SEG_TXT[s.t]}。` : '確認名字對了再按「確定」。');
+  return `<div class="tp-ask" role="alertdialog" aria-labelledby="tp-ask-q" aria-describedby="tp-ask-d">
+          <p id="tp-ask-q" class="tp-ask-q"><b>${esc(clean(st.n))}</b>，${ACT[k].q}？</p>
+          <p id="tp-ask-d" class="tp-ask-d">${esc(say)}</p>
+          ${end && st.bkOn ? `<p class="tp-x tp-bk"><label>幾點回來的？ <input type="time" id="tp-bk" value="${esc(st.bk)}"${dis}></label></p>` : ''}
+          <button class="tp-btn tp-${k} next" type="button" data-tp="go"${dis}>確定</button>
+          <button class="tp-btn tp-no" type="button" data-tp="cancel"${dis}>取消</button>
+          ${end && !st.bkOn ? `<button class="tp-early" type="button" data-tp="early"${dis}>早就回來了，忘了按？填時間</button>` : ''}
+        </div>`;
 }
 function draw(box){
   if (!T) { box.innerHTML = `<section class="ap-sec tp-msg"><h1>請掃現場的 QR Code</h1><p>這個網址少了簽到代碼。請用手機相機掃現場貼的 QR Code 打開，或請現場負責人把簽到連結傳給你。</p></section>`; return; }
@@ -127,7 +170,7 @@ function draw(box){
   const I = st.info, ev = I.ev, today = I.today;
   if (st.done) { renderDone(box, ev); return; }
   const range = ev.start && ev.end ? `${md(ev.start)}–${md(ev.end)}` : ev.start ? `${md(ev.start)} 起` : '';
-  const next = guessNext(), n = clean(st.n), lock = !!st.busy;
+  const n = clean(st.n), lock = !!st.busy;
   box.innerHTML = `
     <section class="tp-ev">
       <h1>${esc(ev.name)}</h1>
@@ -138,7 +181,7 @@ function draw(box){
     <section class="ap-sec">
       <h2><label for="tp-n">輸入你的名字</label></h2>
       <div class="ap-f tp-nf"><input type="text" id="tp-n" value="${esc(st.n)}" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" placeholder="例如：王小明"${lock || panel() ? ' disabled' : ''}></div>
-      <p class="ap-hint">打你的全名；上班、下班要打一模一樣的名字。第一次簽到會請你選身分。</p>
+      <p class="ap-hint">打你的全名，每次都要打一模一樣。第一次簽到會請你選身分。${det() > 1 ? '<b>休息、中途離開也要打卡</b>，回來再按一次。' : ''}</p>
     </section>
     ${askForm() ? formHtml(lock) : ''}
     ${st.dept ? `<section class="ap-sec tp-pick" aria-labelledby="tp-dept-h">
@@ -170,31 +213,30 @@ function draw(box){
       </div>
     </section>` : ''}
     <div class="tp-acts">
-      ${st.ask ? `<div class="tp-ask" role="alertdialog" aria-labelledby="tp-ask-q" aria-describedby="tp-ask-d">
-          <p id="tp-ask-q" class="tp-ask-q"><b>${esc(n)}</b>，${st.ask === 'in' ? '上班' : '下班'}？</p>
-          <p id="tp-ask-d" class="tp-ask-d">${askForm() ? '填好上面三項再按「確定」。' : '確認名字對了再按「確定」。'}</p>
-          <button class="tp-btn tp-${st.ask} next" type="button" data-tp="go"${lock ? ' disabled' : ''}>確定</button>
-          <button class="tp-btn tp-no" type="button" data-tp="cancel"${lock ? ' disabled' : ''}>取消</button>
-        </div>`
-      : panel() ? '' : `<button class="tp-btn tp-in${next === 'in' ? ' next' : ''}" type="button" data-tp="in"${lock ? ' disabled' : ''}>上班</button>
-      <button class="tp-btn tp-out${next === 'out' ? ' next' : ''}" type="button" data-tp="out"${lock ? ' disabled' : ''}>下班</button>`}
+      ${st.ask ? askHtml() : panel() ? '' : `<div class="tp-btns" id="tp-btns">${btnsHtml()}</div>`}
       ${st.msg ? `<p class="tp-err" role="alert">${esc(st.msg)}</p>` : ''}
       ${st.busy ? '<p class="tp-busy" role="status">送出中，請稍等…</p>' : ''}
     </div>
     <p class="ap-hint tp-inner">公司同事來支援：這裡只統計檔期支援的時數，不會寫進 Apollo，<b>Apollo 的上下班卡照常要打</b>。</p>`;
-  if (st.ask && !askForm()) { const g = box.querySelector('[data-tp="go"]'); if (g && !lock) g.focus(); }
+  if (st.ask && !askForm() && !st.bkOn) { const g = box.querySelector('[data-tp="go"]'); if (g && !lock) g.focus(); }
 }
 function renderDone(box, ev){
-  const d = st.done;
-  box.innerHTML = `<section class="ap-done tp-done${d.k === 'out' ? ' out' : ''}" tabindex="-1" id="tp-done">
+  const d = st.done, sum = d.f ? `<p class="tp-sum">${d.min >= 0 ? `今天總共 <b>${dur(d.min)}</b><br>` : ''}休息 ${d.brk ? dur(d.brk) : '沒有'}${d.auto && d.brk ? '（沒打休息卡，自動算）' : ''}・中途離開 ${d.lv ? dur(d.lv) : '沒有'}<br>${esc(d.f.job)}</p>` : '';
+  const say = d.dup ? `<p>${esc(d.message)}</p>`
+    : d.k === 'out' ? `<p>今天上班 ${esc(d.in)}${d.y ? '（昨天）' : ''}、下班 ${esc(d.at)}，辛苦了！</p>${sum}`
+    : d.k === 'rest' ? '<p>休息完<b>再掃一次 QR Code</b>，按「休息結束」。</p>'
+    : d.k === 'away' ? '<p>回來時<b>再掃一次 QR Code</b>，按「回來了」。</p>'
+    : d.k === 'restend' || d.k === 'back' ? `<p>${esc(d.from)}–${esc(d.at)}，${d.k === 'back' ? '離開' : '休息'}了 ${dur(d.min)}。</p>`
+    : `<p>${det() > 1 ? '休息、中途離開、下班都要再掃一次 QR Code 打卡。' : '下班時記得再掃一次 QR Code，按「下班」。'}</p>`;
+  box.innerHTML = `<section class="ap-done tp-done${d.k === 'in' || d.k === 'restend' || d.k === 'back' ? '' : ' out'}" tabindex="-1" id="tp-done">
     <p class="tp-ok" aria-hidden="true">✓</p>
-    <h1>${esc(d.name)}　${d.k === 'in' ? '上班' : '下班'}${d.dup ? '' : '簽到完成'}</h1>
+    <h1>${esc(d.name)}　${d.dup ? ACT[d.k].q : ACT[d.k].done}</h1>
     <p class="when">${esc(d.at)}</p>
-    ${d.dup ? `<p>${esc(d.message)}</p>` : d.k === 'out' ? `<p>今天上班 ${esc(d.in)}${d.y ? '（昨天）' : ''}、下班 ${esc(d.at)}，辛苦了！</p>${d.f ? `<p class="tp-sum">${d.min >= 0 ? `今天總共 <b>${dur(d.min)}</b><br>` : ''}休息 ${d.f.brk ? dur(d.f.brk) : '沒有'}・中途離開 ${d.f.lv ? dur(d.f.lv) : '沒有'}<br>${esc(d.f.job)}</p>` : ''}` : '<p>下班時記得再掃一次 QR Code，按「下班」。</p>'}
+    ${say}
     ${d.added ? `<p class="tp-apollo">已經把「${esc(d.name)}」加進這個檔期的名單；下次簽到打一樣的名字就好。</p>` : ''}
     ${d.inner ? '<p class="tp-apollo"><b>Apollo 的上下班卡照常要打。</b>這裡只統計檔期支援的時數，不會寫進 Apollo。</p>' : ''}
     <p class="tp-ev-s">${esc(ev.name)}</p>
-    <button class="ap-btn" type="button" data-tp="back">完成</button>
+    <button class="ap-btn" type="button" data-tp="ok">完成</button>
   </section>`;
   const el = $('#tp-done'); if (el) el.focus();
 }
@@ -203,16 +245,20 @@ function renderDone(box, ev){
 function ask(k){
   const i = $('#tp-n'); if (i) st.n = i.value;
   if (!clean(st.n)) { st.msg = '請先輸入你的名字'; render(); const j = $('#tp-n'); if (j) j.focus(); return; }
-  st.msg = ''; st.ask = k;
+  reset(); st.msg = ''; st.ask = k;
+  const s = segGuess(); if (s && (k === 'out' || k === SEG_END[s.t])) st.seg = s;
   if (askForm()) {   // 換人就重填；同一個人、或上次沒送出成功（例如名字打錯，n 是 '*'）填過的還在
     if (!st.f || (st.f.n !== '*' && st.f.n !== nk(st.n))) st.f = newForm(st.n); else st.f.n = nk(st.n);
   }
   render();
   if (askForm()) { const h = $('#tp-form-h'); if (h) { h.focus({preventScroll:true}); h.closest('section').scrollIntoView({block:'start'}); } }
 }
-/** 按「確定」：下班先檢查三項都填好 */
+/** 按「確定」：下班先檢查都填好；補填回來時間的先檢查有填 */
 function go(){
-  if (!askForm()) { punch(st.ask, clean(st.n)); return; }
+  if (!askForm()) {
+    if (st.bkOn && !/^\d{2}:\d{2}$/.test(st.bk)) { st.msg = '請填幾點回來的'; render(); const i = $('#tp-bk'); if (i) i.focus(); return; }
+    punch(st.ask, clean(st.n), st.bkOn ? {bk:st.bk} : null); return;
+  }
   const r = readForm();
   if (r.err) { st.msg = r.err; render(); const i = $(r.sel); if (i) { i.focus(); i.closest('fieldset, .ap-f').scrollIntoView({block:'center'}); } return; }
   punch('out', clean(st.n), r.o);
@@ -220,24 +266,38 @@ function go(){
 async function punch(k, name, extra){
   st.busy = k; st.msg = ''; render();
   try {
-    const j = await api('tmpPunch', Object.assign({n:name, k, d:DEV, v:2}, extra || {}));
+    const j = await api('tmpPunch', Object.assign({n:name, k, d:DEV, v:3}, extra || {}));
     lsSet(ME_KEY, j.name || name);
-    remember(j.name || name, j.k || k);
+    remember(j.name || name, j.k || k, j.at);
     st.n = j.name || name;
-    st.done = {k:j.k || k, name:j.name || name, at:j.at, in:j.in, y:j.y, dup:!!j.dup, inner:!!j.inner, added:!!j.added, message:j.message || '',
-      f:k === 'out' && !j.dup && extra && 'brk' in extra ? extra : null, min:typeof j.min === 'number' ? j.min : -1};
-    st.ask = ''; st.pick = null; st.nw = null; st.same = null; st.dept = null; st.f = null; st.busy = '';
+    const old = extra && 'brk' in extra ? extra : null;   // 第 53 版後端：回覆裡沒有 brk、lv，用填的
+    st.done = {k:j.k || k, name:j.name || name, at:j.at, in:j.in, from:j.from || '', y:j.y, dup:!!j.dup, inner:!!j.inner, added:!!j.added, message:j.message || '',
+      f:k === 'out' && !j.dup && extra && 'job' in extra ? extra : null, min:typeof j.min === 'number' ? j.min : -1, brk:old ? old.brk : j.brk || 0, lv:old ? old.lv : j.lv || 0, auto:!!j.auto};
+    reset(); st.f = null; st.busy = '';
     render();
     return;
   } catch (e) {
+    const was = {seg:st.seg, note:st.note, bkOn:st.bkOn, bk:st.bk, pick:st.pick, nw:st.nw, same:st.same, dept:st.dept};
     st.ask = '';
     if (st.f) st.f.n = '*';
+    if ((e.code === 'in_seg' || e.code === 'seg_open') && e.j && SEG_END[e.j.seg]) {   // 還在休息／離開中：請他按結束；要下班的先問幾點回來
+      const s = {t:e.j.seg, at:String(e.j.at || '')}, nm = e.j.name || name;
+      reset(); st.n = nm; st.seg = s; st.busy = ''; remember(nm, SEG_K[s.t], s.at);
+      if (e.code === 'seg_open') { st.ask = 'out'; if (!st.f) st.f = newForm(nm); st.f.n = nk(nm); }
+      else { st.ask = SEG_END[s.t]; st.note = e.message; }
+      render();
+      const i = e.code === 'seg_open' && $('input[name="tp-bkm"]'); if (i) { i.focus(); i.closest('fieldset').scrollIntoView({block:'center'}); }
+      return;
+    }
+    if (e.code === 'no_seg') remember(name, 'in');   // 這支手機記錯了（在別支手機按過結束、或人事改過）
+    else if (e.code === 'done') remember(name, 'out');
+    else if (e.code === 'no_in') remember(name, '');
     if (e.code === 'pick' && e.j && Array.isArray(e.j.choices) && e.j.choices.length) { st.pick = {k, x:extra, choices:e.j.choices.map(String)}; st.busy = ''; render(); return; }
     if (e.code === 'new') { st.pick = null; st.nw = {k, name:(e.j && e.j.name) || name}; st.busy = ''; render(); const b = document.querySelector('[data-tp="nw"]'); if (b) b.focus(); return; }
     if (e.code === 'dept' && e.j && Array.isArray(e.j.choices)) { st.nw = null; st.pick = null; st.dept = {k, name:(e.j && e.j.name) || name, x:extra, choices:e.j.choices.map(String)}; st.busy = ''; render(); const b = document.querySelector('[data-tp="dept"]'); if (b) b.focus(); return; }
-    if (e.code === 'bad_detail') st.ask = 'out';   // 休息、暫離不對：留在表單讓他改
+    if (e.code === 'bad_detail') { st.ask = k; Object.assign(st, was, {pick:null, nw:null, same:null, dept:null, msg:e.message, busy:''}); render(); return; }   // 填的時間不對：留著讓他改
     if (e.code === 'same') { st.pick = null; st.same = {k, name:(e.j && e.j.name) || name, n:name}; st.busy = ''; render(); const b = document.querySelector('[data-tp="same"]'); if (b) b.focus(); return; }
-    st.pick = null; st.nw = null; st.same = null; st.dept = null;
+    reset();
     st.msg = OLD.includes(e.code) ? '簽到系統還在更新，請先請現場負責人用紙本記下你的時間。' : e.message && !/fetch|network|json/i.test(e.message) ? e.message : '沒有送出（網路不穩）。請確認網路後再按一次；一直不行請找現場負責人。';
   }
   st.busy = '';
@@ -248,7 +308,8 @@ async function punch(k, name, extra){
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-tp]'); if (!b || b.disabled) return;
   const a = b.dataset.tp;
-  if (a === 'in' || a === 'out') ask(a);
+  if (ACT[a]) ask(a);
+  else if (a === 'early') { st.bkOn = true; st.msg = ''; render(); const i = $('#tp-bk'); if (i) i.focus(); }
   else if (a === 'go') go();
   else if (a === 'pick') punch(st.pick.k, b.dataset.n, st.pick.x);
   else if (a === 'dept') punch(st.dept.k, st.dept.name, Object.assign({}, st.dept.x, {dp:b.dataset.v}));
@@ -259,15 +320,18 @@ document.addEventListener('click', e => {
     st.msg = `請在名字後面加註記再按一次，例如「${nm}（A11）」或「${nm}2」，跟另一位分開。`;
     render(); const i = $('#tp-n'); if (i) { i.focus(); const L = i.value.length; try { i.setSelectionRange(L, L); } catch {} }
   }
-  else if (a === 'cancel') { st.ask = ''; st.pick = null; st.nw = null; st.same = null; st.dept = null; st.msg = ''; render(); const i = $('#tp-n'); if (i) { i.focus(); i.select(); } }
-  else if (a === 'back') { st.done = null; st.msg = ''; render(); }
+  else if (a === 'cancel') { reset(); st.msg = ''; render(); const i = $('#tp-n'); if (i) { i.focus(); i.select(); } }
+  else if (a === 'ok') { st.done = null; st.msg = ''; render(); }
   else if (a === 'reload') { st.err = ''; render(); load(); }
 });
 /** 下班表單：填了就記在 st.f（重畫、沒送出成功都還在） */
 function formInput(t){
+  if (t.id === 'tp-bk') { st.bk = t.value; if (st.msg) { st.msg = ''; const e = document.querySelector('.tp-err'); if (e) e.remove(); } return true; }
   const F = st.f, m = F && /^tp-(brk|lv)$/.exec(t.name || ''), x = F && /^tp-(brk|lv)X$/.exec(t.id || '');
-  if (!F || !(m || x || t.id === 'tp-job')) return false;
-  if (m) { F[m[1]] = t.value; const p = $(`#tp-${m[1]}-x`); if (p) p.hidden = t.value !== 'x'; if (t.value === 'x') $(`#tp-${m[1]}X`).focus(); }
+  if (!F || !(m || x || t.id === 'tp-job' || t.id === 'tp-bkF' || t.name === 'tp-bkm')) return false;
+  if (t.name === 'tp-bkm') { F.bkm = t.value; const p = $('#tp-bkm-x'); if (p) p.hidden = t.value !== 't'; if (t.value === 't') $('#tp-bkF').focus(); }
+  else if (t.id === 'tp-bkF') F.bk = t.value;
+  else if (m) { F[m[1]] = t.value; const p = $(`#tp-${m[1]}-x`); if (p) p.hidden = t.value !== 'x'; if (t.value === 'x') $(`#tp-${m[1]}X`).focus(); }
   else if (x) F[x[1] + 'X'] = t.value;
   else F.job = t.value;
   if (st.msg) { st.msg = ''; const e = document.querySelector('.tp-err'); if (e) e.remove(); }
@@ -277,14 +341,12 @@ document.addEventListener('input', e => {
   if (formInput(e.target) || e.target.id !== 'tp-n') return;
   st.n = e.target.value;
   if (st.msg) { st.msg = ''; const m = document.querySelector('.tp-err'); if (m) m.remove(); }
-  // 名字換了，猜下一個按鈕也跟著換
-  const nx = guessNext();
-  for (const k of ['in', 'out']) { const btn = document.querySelector(`.tp-${k}[data-tp="${k}"]`); if (btn) btn.classList.toggle('next', k === nx); }
+  const bs = $('#tp-btns'); if (bs) bs.innerHTML = btnsHtml();   // 名字換了，按鈕也跟著換
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.id === 'tp-n') { e.preventDefault(); ask(guessNext()); }
-  else if (e.key === 'Enter' && /^tp-(brk|lv)X$/.test(e.target.id || '')) { e.preventDefault(); go(); }
-  else if (e.key === 'Escape' && panel() && !st.busy) { st.ask = ''; st.pick = null; st.nw = null; st.same = null; st.dept = null; render(); const i = $('#tp-n'); if (i) i.focus(); }
+  else if (e.key === 'Enter' && /^tp-((brk|lv)X|bk|bkF)$/.test(e.target.id || '')) { e.preventDefault(); go(); }
+  else if (e.key === 'Escape' && panel() && !st.busy) { reset(); render(); const i = $('#tp-n'); if (i) i.focus(); }
 });
 // 時鐘每 15 秒更新；切回這個分頁時重新讀（檔期是否開放、時間校正）
 setInterval(() => { const c = $('#tp-clock'); if (c) c.textContent = tw(nowMs()).slice(11, 16); }, 15000);

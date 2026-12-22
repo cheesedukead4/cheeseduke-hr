@@ -19,6 +19,9 @@
  *   第一個頁籤「總表」：一個月一張，分「支援／外包／移工」（名單 mig＝移工，inner 也是 true），欄位照試算表：日期、夥伴、簽到、簽退、休息、暫離、部門、總時數、工作內容。
  *   休息（brk）、暫離（lv）、工作內容（job）由本人下班時填（原本填的留在 brk0、lv0、job0）；工作內容、部門可以直接在表格改，時間要按「修改」寫原因。
  *   檔期可以沒有結束日（長期，例如支援物管）；統計可以只看一個月。匯出 Excel：三個分頁。
+ * v128（同一天，使用者：「改成休息、中途離開也要打卡」「工作內容 下班再填寫」，雲端後端第 54 版）：
+ *   休息、中途離開現場打卡，存 seg: [{ t: 'brk'|'lv', a, b, f: 1 本人補填回來時間 }]，分鐘數從打卡算；人事在「修改」填 brk、lv 就照人事的（打卡紀錄不動）。
+ *   「今天」看得到誰在休息、誰離開；休息／離開沒按結束的會標出來。
  * 人事在這裡：建檔期、名單、看今天誰到了、補登／修改（一定要寫原因，本人按的原始時間不動）、統計時數和應付薪資、匯出 Excel、印 QR Code 海報。
  * 權限：temp（檔期臨時工）。沒有這個權限看不到這一頁（時薪、金額只有人事看得到；公開簽到頁不列名單）。
  * 計算規則在 temp-core.js（滿 4 小時扣 30 分休息、超過 8 小時照勞基法 ×1.34／×1.67、基本工資提醒）。
@@ -50,7 +53,14 @@ const KN = {inner:'公司支援', temp:'外包（臨時工）', mig:'移工'};
 const endOf = ev => ev.end || '9999-12-31';   // 沒有結束日＝長期
 const rangeText = (ev, f) => `${f(ev.start)}–${ev.end ? f(ev.end) : '長期'}`;
 /** 休息的字：「30 分」，人事改過的加＊；有暫離一起寫 */
-const brkText = (r, c) => `${c.brk ? c.brk + ' 分' : '0'}${c.auto || Number(r.brk0) === c.brk ? '' : '＊'}${c.lv ? `＋暫離 ${c.lv} 分` : ''}`;
+const brkText = (r, c) => `${c.brk ? c.brk + ' 分' : '0'}${TC.brkSet(r) && Number(r.brk0) !== c.brk ? '＊' : ''}${c.lv ? `＋暫離 ${c.lv} 分` : ''}`;
+/** 休息、離開的打卡：「休息 12:00–12:30、離開 14:00–14:20（補填）」 */
+const segText = r => TC.segsOf(r).map(x => `${x.t === 'brk' ? '休息' : '離開'} ${hmOf(x.a)}–${x.b > 0 ? hmOf(x.b) + (x.f ? '（本人補填）' : '') : r.out > 0 ? '沒按結束' : '還沒回來'}`).join('、');
+/** 上班中的標籤：上班中／休息中／離開中 */
+const onChip = r => { const x = TC.segOpen(r); return x ? `<span class="chip warn">${x.t === 'brk' ? '休息中' : '離開中'} ${hmOf(x.a)} 起</span>` : '<span class="chip ok">上班中</span>'; };
+const lvOpen = r => (TC.segOpen(r) || {}).t === 'lv';   // 離開沒按結束：填 0 分也算有填
+/** 休息／離開沒按結束（要人事填分鐘數） */
+const openChip = (r, c) => c && c.open ? ` <span class="chip danger" title="${esc(segText(r))}">${TC.segOpen(r).t === 'brk' ? '休息' : '離開'}沒按結束</span>` : '';
 const monthsOf = recs => [...new Set(recs.map(r => r.date.slice(0, 7)))].sort();
 
 /* ---------- 資料 ---------- */
@@ -188,13 +198,13 @@ function sheetHtml(ev){
       <td class="tb-d">${esc(r.date.replace(/-0?/g, '/'))}<span class="tb-wd">${wd(r.date)}</span></td>
       <th scope="row">${esc(w.name)}${isNew(w) ? ' <span class="chip warn tb-new">新加入</span>' : ''}</th>
       <td class="tb-t">${r.in > 0 ? hmOf(r.in) : ''}</td>
-      <td class="tb-t">${r.out > 0 ? outText(r) : on ? '<span class="chip ok">上班中</span>' : '<span class="chip danger">沒簽退</span>'}</td>
-      <td class="tb-t">${ok ? DUR(c.brk) : ''}${ok && c.auto && c.brk ? '<span class="tb-auto" title="本人沒填，滿 4 小時自動算 30 分">自動</span>' : ''}</td>
-      <td class="tb-t">${ok ? DUR(c.lv) : ''}</td>
+      <td class="tb-t">${r.out > 0 ? outText(r) : on ? onChip(r) : '<span class="chip danger">沒簽退</span>'}</td>
+      <td class="tb-t"${TC.segsOf(r).length ? ` title="${esc(segText(r))}"` : ''}>${ok ? DUR(c.brk) : ''}${ok && c.auto && c.brk ? '<span class="tb-auto" title="沒打休息卡，滿 4 小時自動算 30 分">自動</span>' : ''}</td>
+      <td class="tb-t"${TC.segsOf(r).length ? ` title="${esc(segText(r))}"` : ''}>${ok ? DUR(c.lv) : ''}</td>
       <td>${w.inner ? `<input class="inp tb-cell" id="tb-m-d-${esc(id)}" data-w="${esc(w.id)}" data-f="dept" value="${esc(w.dept || '')}" maxlength="20" list="tb-depts" placeholder="填部門" aria-label="${esc(w.name)}的部門">` : esc(w.dept || '')}</td>
       <td class="tb-t"><b>${ok ? TC.hm(c.work) : ''}</b></td>
       <td class="tb-job"><input class="inp tb-cell" id="tb-m-j-${esc(id)}" data-job="${esc(r.id)}" value="${esc(r.job || '')}" maxlength="200" placeholder="${r.out > 0 ? '還沒寫' : ''}" aria-label="${esc(w.name)} ${md(r.date)} 的工作內容"></td>
-      <td><button class="btn sm" type="button" data-tb="edit|${esc(r.date)}|${esc(w.id)}" aria-label="修改 ${esc(w.name)} ${md(r.date)}">修改</button>${fixed ? ` <span class="chip" title="${esc(fixText(r))}">人事改過</span>` : ''}</td></tr>`;
+      <td><button class="btn sm" type="button" data-tb="edit|${esc(r.date)}|${esc(w.id)}" aria-label="修改 ${esc(w.name)} ${md(r.date)}">修改</button>${fixed ? ` <span class="chip" title="${esc(fixText(r))}">人事改過</span>` : ''}${openChip(r, c)}</td></tr>`;
   };
   return `<div class="tb-mtop">
       <div class="tb-day tb-mon"><button class="btn sm" type="button" data-tb="mon|-1" aria-label="上個月">‹</button>
@@ -211,7 +221,7 @@ function sheetHtml(ev){
     <div class="tb-form tb-add"><label class="tb-f">忘了簽到？補一筆<input class="inp" type="date" id="tb-m-date" data-keep="1" value="${esc(today().slice(0, 7) === m ? today() : m + '-01')}"></label>
       <label class="tb-f wide">夥伴<select class="inp" id="tb-m-who" data-keep="1"><option value="">選名字</option>${ws.filter(w => TC.kindOf(w) === k).map(w => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('')}</select></label>
       <button class="btn" type="button" data-tb="mrow">補登</button></div>
-    ${hint('tb-sheet', '總時數＝簽退－簽到－休息－暫離。工作內容、部門可以直接在表格裡改。', '休息、暫離、工作內容是本人按「下班」時填的；標「自動」的是沒填，滿 4 小時自動算 30 分。時間要改請按「修改」，要寫原因。第一次簽到時選「公司同事」「外包」「移工」，就會放進對應的分頁；選錯了到「名單」→「更多」改身分。')}`;
+    ${hint('tb-sheet', '總時數＝簽退－簽到－休息－暫離。工作內容、部門可以直接在表格裡改。', '休息、暫離是本人現場打卡算出來的，工作內容是按「下班」時填的；標「自動」的是沒打休息卡，滿 4 小時自動算 30 分；標「沒按結束」的請按「修改」填分鐘數。時間要改請按「修改」，要寫原因。第一次簽到時選「公司同事」「外包」「移工」，就會放進對應的分頁；選錯了到「名單」→「更多」改身分。')}`;
 }
 async function exportSheet(){
   const ev = curEv(); if (!ev || !window.HRSched || !HRSched.xlsxBook) { toast('匯出功能還沒載入，請重新整理'); return; }
@@ -251,6 +261,7 @@ function todayHtml(ev){
   const d = TC.isDate(B.day) ? B.day : today(), ws = workersAll(ev).filter(w => w.on !== false || recOf(d, w.id));
   const rows = ws.map(w => ({w, s:stateOf(ev, w, d)}));
   const cnt = k => rows.filter(x => x.s.k === k).length;
+  const nSeg = t => rows.filter(x => x.s.k === 'in' && (TC.segOpen(x.s.r) || {}).t === t).length;
   const inRange = d >= ev.start && d <= endOf(ev), hol = window.HRHol && HRHol.names[d];
   const live = new Set(workersAll(ev).map(w => w.id));
   const older = recsOf(ev).filter(r => live.has(r.w) && isOpen(r) && r.date < d && !(r.date === addDays(today(), -1) && Date.now() - r.in <= OPEN_MS)).sort((a, b) => a.date < b.date ? -1 : 1);
@@ -266,7 +277,7 @@ function todayHtml(ev){
       <td class="tb-t">${r ? outText(r) : ''}</td>
       <td class="tb-t">${c ? brkText(r, c) : ''}</td>
       <td class="tb-t">${c ? H(c.work) + ' 時' : ''}</td>
-      <td>${ST_LABEL[x.s.k] ? `<span class="chip ${chip}">${ST_LABEL[x.s.k]}</span>` : ''}${fixed ? ` <span class="chip" title="${esc(fixText(r))}">人事改過</span>` : ''}${c && c.over ? ' <span class="chip danger">超過 12 小時</span>' : ''}${shareChip(ev, r, sh)}</td>
+      <td>${ST_LABEL[x.s.k] ? `${x.s.k === 'in' ? onChip(r) : `<span class="chip ${chip}">${ST_LABEL[x.s.k]}</span>`}` : ''}${openChip(r, c)}${fixed ? ` <span class="chip" title="${esc(fixText(r))}">人事改過</span>` : ''}${c && c.over ? ' <span class="chip danger">超過 12 小時</span>' : ''}${shareChip(ev, r, sh)}</td>
       <td><button class="btn sm" type="button" data-tb="edit|${esc(x.s.r ? x.s.r.date : d)}|${esc(x.w.id)}">${r ? '修改' : '補登'}</button></td></tr>`;
   };
   return `<div class="ov-h"><h2>簽到狀況</h2>
@@ -276,12 +287,12 @@ function todayHtml(ev){
       ${d !== today() ? '<button class="btn sm" type="button" data-tb="day|0">今天</button>' : ''}</div></div>
     ${newBar(ev)}
     <p class="tb-sum">${dmd(d)}${d === today() ? '・今天' : ''}${hol ? `・<b>${esc(hol)}</b>（政府放假日）` : ''}${inRange ? '' : '・<b class="tb-warn">不在檔期內</b>'}
-      ・上班中 <b>${cnt('in')}</b>・已下班 <b>${cnt('out')}</b>${d === today() ? `・還沒來 <b>${cnt('none')}</b>` : ''}${cnt('miss') ? `・<b class="tb-bad">沒簽退 ${cnt('miss')}</b>` : ''}</p>
+      ・上班中 <b>${cnt('in')}</b>${nSeg('brk') || nSeg('lv') ? `（${[nSeg('brk') ? `休息 ${nSeg('brk')}` : '', nSeg('lv') ? `離開 ${nSeg('lv')}` : ''].filter(Boolean).join('、')}）` : ''}・已下班 <b>${cnt('out')}</b>${d === today() ? `・還沒來 <b>${cnt('none')}</b>` : ''}${cnt('miss') ? `・<b class="tb-bad">沒簽退 ${cnt('miss')}</b>` : ''}</p>
     ${ws.length ? `<div class="tb-scroll"><table class="tb-tbl"><thead><tr><th scope="col">姓名</th><th scope="col">上班</th><th scope="col">下班</th><th scope="col">休息</th><th scope="col">工時</th><th scope="col">狀態</th><th scope="col"><span class="vh">動作</span></th></tr></thead>
       <tbody>${rows.map(cell).join('')}</tbody></table></div>` : `<p class="tb-empty">還沒有人簽到。名單可以不先建：大家掃 QR Code、打名字按「上班」就會自動加進來。<button class="link" type="button" data-tb-tab="link">印簽到 QR Code →</button></p>`}
     ${older.length ? `<div class="tb-older"><h3>之前沒簽退的（${older.length}）</h3><p class="tb-sub">沒有下班時間不能算時數和薪資，請問本人或現場負責人後補上。</p>
       <ul>${older.map(r => `<li>${dmd(r.date)} <b>${esc(wName(r.w))}</b> 上班 ${hmOf(r.in)} <button class="btn sm" type="button" data-tb="edit|${esc(r.date)}|${esc(r.w)}">補下班時間</button></li>`).join('')}</ul></div>` : ''}
-    ${hint('tb-today', '大家自己掃 QR Code、打名字簽到，這裡每 30 秒自動更新。', '名單上沒有的人第一次簽到會自己選身分、自動加入，標「新加入」，請到「名單」確認。按「補登」「修改」可以補打卡或改時間，一定要寫原因；本人按的原始時間會留著。休息後面有＊的是人事改過的分鐘數（沒有＊＝自動：滿 4 小時扣 30 分）。只靠名字就能幫別人簽，所以同一支手機同一天幫好幾個人簽會標「同一支手機也幫…簽」，請確認是不是本人。昨天晚上上班、還沒簽退的人，今天會顯示「上班中（昨天…）」，16 小時內本人還能自己按下班。')}`;
+    ${hint('tb-today', '大家自己掃 QR Code、打名字簽到，這裡每 30 秒自動更新。', '名單上沒有的人第一次簽到會自己選身分、自動加入，標「新加入」，請到「名單」確認。按「補登」「修改」可以補打卡或改時間，一定要寫原因；本人按的原始時間會留著。休息照本人打卡算，沒打休息卡的滿 4 小時自動扣 30 分；後面有＊的是人事改過的分鐘數。只靠名字就能幫別人簽，所以同一支手機同一天幫好幾個人簽會標「同一支手機也幫…簽」，請確認是不是本人。昨天晚上上班、還沒簽退的人，今天會顯示「上班中（昨天…）」，16 小時內本人還能自己按下班。')}`;
 }
 
 /* ---------- 名單 ---------- */
@@ -445,7 +456,7 @@ function statHtml(ev){
     const ds = Object.keys(row.cells).sort(), pay = !row.inner;
     return `<tr class="tb-det"><td colspan="${cols}"><table class="tb-tbl tb-in"><thead><tr><th scope="col">日期</th><th scope="col">上班</th><th scope="col">下班</th><th scope="col">休息</th><th scope="col">工時</th><th scope="col">加班 ×1.34</th><th scope="col">加班 ×1.67</th>${pay ? '<th scope="col">金額</th>' : ''}<th scope="col">註記</th></tr></thead><tbody>
       ${ds.map(d => { const {rec:r, c, shared} = row.cells[d];
-        const note = [r.job || '', c && c.miss === 'out' ? `沒簽退（沒算${pay ? '錢' : '時數'}）` : '', c && c.over ? '超過 12 小時' : '', hol(d) ? `政府放假日：${hol(d)}` : '', shared ? '同一支手機也幫別人簽' : '', r.fix && r.fix.length ? '人事改過：' + r.fix.map(f => f.why).join('；') : ''].filter(Boolean);
+        const note = [r.job || '', segText(r), c && c.open ? '沒按結束的沒算，請按「修改」填分鐘數' : '', c && c.miss === 'out' ? `沒簽退（沒算${pay ? '錢' : '時數'}）` : '', c && c.over ? '超過 12 小時' : '', hol(d) ? `政府放假日：${hol(d)}` : '', shared ? '同一支手機也幫別人簽' : '', r.fix && r.fix.length ? '人事改過：' + r.fix.map(f => f.why).join('；') : ''].filter(Boolean);
         return `<tr><td>${dmd(d)}</td><td class="tb-t">${r.in > 0 ? hmOf(r.in) : ''}</td><td class="tb-t">${outText(r)}</td><td class="tb-t">${c && !c.miss ? brkText(r, c) : ''}</td>
           <td class="tb-t">${c && !c.miss ? H(c.work) : ''}</td><td class="tb-t">${c && c.ot1 ? H(c.ot1) : ''}</td><td class="tb-t">${c && c.ot2 ? H(c.ot2) : ''}</td>${pay ? `<td class="tb-t">${c && !c.miss ? (row.rate ? TC.money(c.pay) : '沒算') : ''}</td>` : ''}
           <td>${note.map(n => `<span class="tb-note">${esc(n)}</span>`).join('')} <button class="btn sm" type="button" data-tb="edit|${esc(d)}|${esc(row.w.id)}">修改</button></td></tr>`; }).join('') || `<tr><td colspan="${pay ? 9 : 8}">沒有簽到紀錄</td></tr>`}
@@ -474,7 +485,7 @@ function statHtml(ev){
     ${rI.length ? innerStat('inner', rI, I) : ''}
     ${rG.length ? innerStat('mig', rG, G) : ''}
     ${rI.length || rG.length ? `<p class="tb-sub">公司支援、移工只統計支援檔期的時數，不算薪資、不寫進 Apollo；Apollo 的打卡、加班單照原本流程。</p>` : ''}
-    ${hint('tb-stat', '時數單位是小時；點名字看每一天。', '計算：工時＝下班－上班－休息－暫離（本人下班時填的；休息沒填的，滿 4 小時自動扣 30 分），人事可以在「修改」改。一天工時超過 8 小時照勞基法第 24 條：第 9、10 小時 ×1.34，第 11、12 小時 ×1.67；超過 12 小時（第 32 條上限）標紅，臨時工也照 ×1.67 算。每天的金額四捨五入到元再加總。公司支援的同事時數一樣算，但不算錢。沒簽退的那天不算，請先補下班時間。一週超過 40 小時、連續上班 7 天以上、國定假日出勤只提醒、不自動加給，請人工確認。')}`;
+    ${hint('tb-stat', '時數單位是小時；點名字看每一天。', '計算：工時＝下班－上班－休息－暫離（照本人打卡；沒打休息卡的，滿 4 小時自動扣 30 分），人事可以在「修改」改。一天工時超過 8 小時照勞基法第 24 條：第 9、10 小時 ×1.34，第 11、12 小時 ×1.67；超過 12 小時（第 32 條上限）標紅，臨時工也照 ×1.67 算。每天的金額四捨五入到元再加總。公司支援的同事時數一樣算，但不算錢。沒簽退的那天不算，請先補下班時間。一週超過 40 小時、連續上班 7 天以上、國定假日出勤只提醒、不自動加給，請人工確認。')}`;
 }
 async function exportXlsx(){
   const ev = curEv(); if (!ev || !window.HRSched) { toast('匯出功能還沒載入，請重新整理'); return; }
@@ -488,7 +499,7 @@ async function exportXlsx(){
       const dept = inner ? row.w.dept || '' : '';
       for (const d of ds) {
         const {rec:r, c, shared} = row.cells[d], ok = c && !c.miss;
-        const note = [c && c.miss === 'out' ? `沒簽退（沒算${inner ? '時數' : '錢'}）` : '', c && c.over ? '超過 12 小時' : '', ok && brkText(r, c).includes('＊') ? '休息人事改過' : '', hol(d) ? '政府放假日：' + hol(d) : '', shared ? '同一支手機也幫別人簽' : '', r.fix && r.fix.length ? '人事修改：' + r.fix.map(f => f.why).join('；') : ''].filter(Boolean).join('；');
+        const note = [c && c.miss === 'out' ? `沒簽退（沒算${inner ? '時數' : '錢'}）` : '', c && c.over ? '超過 12 小時' : '', segText(r), ok && brkText(r, c).includes('＊') ? '休息人事改過' : '', hol(d) ? '政府放假日：' + hol(d) : '', shared ? '同一支手機也幫別人簽' : '', r.fix && r.fix.length ? '人事修改：' + r.fix.map(f => f.why).join('；') : ''].filter(Boolean).join('；');
         rows.push([kind, row.w.name, dept, d, wd(d), r.in > 0 ? hmOf(r.in) : '', outText(r), ok ? c.brk : '', ok ? c.lv : '', ok ? h2(c.work) : '', ok ? h2(c.norm) : '', ok ? h2(c.ot1) : '', ok ? h2(c.ot2) : '', inner ? '' : row.rate || '', inner || !ok || !row.rate ? '' : c.pay, r.job || '', note]);
       }
       const x = row.tot, fl = [row.flags.noRate ? '沒有時薪，沒算錢' : '', row.flags.low.map(l => `時薪低於 ${l.y} 年基本工資 ${l.mw}`).join('、'), row.flags.week.length ? '一週超過 40 小時' : '', row.flags.run7 ? `連續上班 ${row.flags.run7} 天` : ''].filter(Boolean).join('；');
@@ -521,7 +532,7 @@ function linkHtml(ev){
       <div class="tb-qr-img">${qr}</div>
       <div class="tb-qr-side">
         <p><b>${esc(ev.name)}</b>${ev.place ? `<br>${esc(ev.place)}` : ''}</p>
-        <ol class="tb-steps"><li>用手機相機掃 QR Code</li><li>輸入自己的名字</li><li>按「上班」或「下班」，再按「確定」</li><li>下班要填休息多久、做了什麼、做了多少</li></ol>
+        <ol class="tb-steps"><li>用手機相機掃 QR Code</li><li>輸入自己的名字</li><li>按「上班」，再按「確定」</li><li>休息、中途離開、回來都要再掃一次打卡</li><li>按「下班」，填做了什麼、做了多少</li></ol>
         <div class="tb-acts">
           <button class="btn primary" type="button" data-tb="poster">列印海報</button>
           <button class="btn" type="button" data-tb="copy">複製連結</button>
@@ -550,8 +561,8 @@ function poster(ev){
     .note{font-size:14px;color:#4F4331;margin:14px 0 0} .url{font-family:Consolas,monospace;font-size:10px;color:#6B5D47;word-break:break-all;margin:6px 16px 0}
     @media screen{body{padding-bottom:30px} .pbtn{margin:16px;font-size:18px;padding:10px 24px}} @media print{.pbtn{display:none}}
   </style></head><body><div class="band">起士公爵｜檔期簽到</div><h1>${esc(ev.name)}</h1><p class="sub">${esc(ev.place || '')}${ev.place ? '・' : ''}${rangeText(ev, md)}</p>
-  <p class="big">上班、下班都要掃</p><div class="qr">${svg}</div>
-  <ol><li>用手機相機掃上面的 QR Code</li><li>輸入自己的名字</li><li>按「上班」或「下班」，再按「確定」</li><li>下班要填休息多久、做了什麼、做了多少</li></ol>
+  <p class="big">上班、休息、離開、下班都要掃</p><div class="qr">${svg}</div>
+  <ol><li>用手機相機掃上面的 QR Code</li><li>輸入自己的名字</li><li>按「上班」，再按「確定」</li><li>休息、中途離開、回來都要再掃一次打卡</li><li>按「下班」，填做了什麼、做了多少</li></ol>
   <p class="note">時間以系統收到的時間為準。按錯或忘了簽，請找現場負責人。<br>公司同事來支援：Apollo 的上下班卡照常要打。</p><p class="url">${esc(url)}</p>
   <button class="pbtn" type="button" onclick="window.print()">列印</button></body></html>`);
   w.document.close();
@@ -590,6 +601,7 @@ function openEdit(d, wid){
   B.wk = null; B.edit = {d, wid, back:document.activeElement};
   const m = modalEl();
   const r = recOf(d, wid) || {}, nextDay = r.out > 0 && dayOf(r.out) !== d;
+  const pB = TC.segMin(r, 'brk'), pL = TC.segMin(r, 'lv');   // 打卡算的分鐘數（沒打卡是 null）
   const sh = r.id ? TC.sharedDevices(recsOf(ev)).get(r.id) : null, shN = (sh || []).map(id => nameOf(ev, id));
   const orig = (r.in0 || r.out0 ? `本人簽到 ${r.in0 ? hmOf(r.in0) : '—'}、簽退 ${r.out0 ? hmOf(r.out0) + (dayOf(r.out0) !== d ? '（隔天）' : '') : '—'}` : '本人沒有用簽到頁簽到')
     + (shN.length ? `・同一支手機這天也幫 ${shN.join('、')} 簽` : '');
@@ -602,10 +614,11 @@ function openEdit(d, wid){
           <label class="tb-f">上班時間<input class="inp" type="time" id="tbm-in" value="${r.in > 0 ? hmOf(r.in) : ''}"></label>
           <label class="tb-f">下班時間<input class="inp" type="time" id="tbm-out" value="${r.out > 0 ? hmOf(r.out) : ''}"></label>
           <label class="tb-chk tb-f"><input type="checkbox" id="tbm-next"${nextDay ? ' checked' : ''}> 下班是隔天（跨過半夜）</label>
-          <label class="tb-f">休息（分鐘）<input class="inp" id="tbm-brk" inputmode="numeric" value="${TC.brkSet(r) ? esc(r.brk) : ''}" placeholder="自動"></label>
-          <label class="tb-f">暫離（分鐘）<input class="inp" id="tbm-lv" inputmode="numeric" value="${Number(r.lv) > 0 ? esc(r.lv) : ''}" placeholder="0"></label>
+          <label class="tb-f">休息（分鐘）<input class="inp" id="tbm-brk" inputmode="numeric" value="${TC.brkSet(r) ? esc(r.brk) : ''}" placeholder="${pB == null ? '自動' : `打卡 ${pB}`}"></label>
+          <label class="tb-f">暫離（分鐘）<input class="inp" id="tbm-lv" inputmode="numeric" value="${TC.lvSet(r) && (Number(r.lv) > 0 || pL != null || lvOpen(r)) ? esc(r.lv) : ''}" placeholder="${pL == null ? '0' : `打卡 ${pL}`}"></label>
         </div>
-        <p class="tb-sub">休息空白＝自動（滿 4 小時扣 30 分）。暫離＝中途離開、不算支援的時間。下班空白＝還沒下班。${r.brk0 != null || r.lv0 != null ? `本人填的：休息 ${esc(r.brk0 || 0)} 分、暫離 ${esc(r.lv0 || 0)} 分。` : ''}</p>
+        ${TC.segsOf(r).length ? `<p class="tb-sub"><b>打卡：${esc(segText(r))}</b></p>` : ''}
+        <p class="tb-sub">休息、暫離空白＝照本人打卡（沒打休息卡，滿 4 小時自動扣 30 分）；要改才填分鐘數。暫離＝中途離開、不算支援的時間。下班空白＝還沒下班。${r.brk0 != null || r.lv0 != null ? `本人填的：休息 ${esc(r.brk0 || 0)} 分、暫離 ${esc(r.lv0 || 0)} 分。` : ''}</p>
         <label class="tb-f">工作內容（做什麼＋數量）<input class="inp" id="tbm-job" maxlength="200" value="${esc(r.job || '')}" placeholder="例如 折黃金盒 72、裝盒 120"></label>
         <label class="tb-f">原因（改時間、休息、暫離一定要寫）<input class="inp" id="tbm-why" maxlength="80" placeholder="例如 忘了簽退，現場負責人確認 18:00 下班"></label>
         <label class="tb-chk"><input type="checkbox" id="tbm-void"${r.void ? ' checked' : ''}> 作廢這一天（按錯、其實沒上班；不算時數和薪資，紀錄還留著）</label>
@@ -727,7 +740,7 @@ function saveEdit(){
     else return fail('下班時間要比上班晚。');
   }
   if (tin && tout && tout - tin > 24 * 3600000) return fail('上下班不能超過 24 小時。');
-  if (bs && !/^\d{1,3}$/.test(bs)) return fail('休息請填分鐘數（數字），或空白＝自動。');
+  if (bs && !/^\d{1,3}$/.test(bs)) return fail('休息請填分鐘數（數字），或空白＝照打卡。');
   if (ls && !/^\d{1,3}$/.test(ls)) return fail('暫離請填分鐘數（數字）。');
   if (tin && tout && (+bs || 0) + (+ls || 0) > (tout - tin) / 60000) return fail('休息加暫離比上班時間還長。');
   const cur = recOf(d, wid), r = Object.assign({id:d + '|' + wid, date:d, ev:ev.id, w:wid}, cur || {});
@@ -735,16 +748,19 @@ function saveEdit(){
   if ((r.in || 0) !== tin) chg.push(`上班 ${hm(r.in)}→${hm(tin)}`);
   if ((r.out || 0) !== tout) chg.push(`下班 ${hm(r.out)}→${hm(tout)}`);
   const ob = TC.brkSet(r) ? Number(r.brk) : null, nb = bs === '' ? null : Number(bs);
-  if (ob !== nb) chg.push(`休息 ${ob == null ? '自動' : ob + ' 分'}→${nb == null ? '自動' : nb + ' 分'}`);
-  const ol = Number(r.lv) || 0, nl = +ls || 0, jobChg = (r.job || '') !== job;
-  if (ol !== nl) chg.push(`暫離 ${ol} 分→${nl} 分`);
+  const pB = TC.segMin(r, 'brk'), pL = TC.segMin(r, 'lv'), autoB = pB == null ? '自動' : `打卡 ${pB} 分`;
+  if (ob !== nb) chg.push(`休息 ${ob == null ? autoB : ob + ' 分'}→${nb == null ? autoB : nb + ' 分'}`);
+  // 暫離：有打卡時空白＝照打卡；沒打卡時空白＝0（跟以前一樣）
+  const ol = TC.lvSet(r) ? Number(r.lv) : null, nl = ls === '' ? null : Number(ls), jobChg = (r.job || '') !== job, lvChg = pL == null && !lvOpen(r) ? (ol || 0) !== (nl || 0) : ol !== nl;
+  const lvT = v => v == null ? (pL == null ? '0 分' : `打卡 ${pL} 分`) : v + ' 分';
+  if (lvChg) chg.push(`暫離 ${lvT(ol)}→${lvT(nl)}`);
   if (!!r.void !== vd) chg.push(vd ? '作廢' : '取消作廢');
   if (!chg.length && !jobChg) return fail('沒有改任何東西。');
   if (chg.length && !why) return fail('請寫修改原因。');
   if (tin) r.in = tin; else delete r.in;
   if (tout) r.out = tout; else delete r.out;
   if (nb == null) delete r.brk; else r.brk = nb;
-  if (ol !== nl) r.lv = nl;
+  if (lvChg) { if (nl == null) delete r.lv; else r.lv = nl; }
   if (jobChg) r.job = job;
   if (vd) r.void = true; else delete r.void;
   if (chg.length) r.fix = (Array.isArray(r.fix) ? r.fix : []).concat([{at:Date.now(), by:me(), why:why.slice(0, 80), chg:chg.join('、')}]);

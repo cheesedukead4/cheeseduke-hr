@@ -17,6 +17,9 @@
  *   每月總表（sheetRows）：總時數＝簽退－簽到－休息－暫離（分鐘，照畫面上的時、分算，不管秒）。
  *   下班時本人自己填休息（brk、brk0）、暫離（lv、lv0）、工作內容（job、job0）；有填休息就照填的，沒填才自動扣 30 分。
  *   名單 mig: true＝移工（inner 也是 true：只算時數，不算錢）；合計分外包（臨時工）totT、公司支援 totI、移工 totM。
+ * v128（同一天，使用者：「改成休息、中途離開也要打卡」「工作內容 下班再填寫」）：
+ *   休息、中途離開現場打卡，存在 rec.seg: [{ t: 'brk'|'lv', a, b, f: 1 本人補填的 }]；分鐘數從打卡算（只算上下班之間、已經按結束的）。
+ *   rec.brk、rec.lv 有值就照它（人事改的）；沒打休息卡，滿 4 小時自動扣 30 分。跟雲端後端 tmpCalc_ 一樣。
  * 時間：一律用台灣時間（UTC+8，沒有夏令時間），紀錄存毫秒。
  */
 (function (root) {
@@ -83,7 +86,7 @@ function sharedDevices(recs){
   const g = new Map();
   for (const r of recs || []) {
     if (!r || r.void || !r.date) continue;
-    for (const d of new Set([r.dIn, r.dOut])) {
+    for (const d of new Set([r.dIn, r.dOut].concat(segsOf(r).map(s => s.d)))) {
       if (!d || d === 'none') continue;
       const k = r.date + '|' + d; if (!g.has(k)) g.set(k, []); g.get(k).push(r);
     }
@@ -99,21 +102,35 @@ function sharedDevices(recs){
 const kindOf = w => w && w.mig ? 'mig' : w && w.inner ? 'inner' : 'temp';
 /** 分鐘 → 「4:30」 */
 const hm = min => `${Math.floor(min / 60)}:${pad(Math.round(min) % 60)}`;
-const brkSet = rec => rec && rec.brk !== null && rec.brk !== undefined && rec.brk !== '' && Number(rec.brk) >= 0;
+const isMin = v => v !== null && v !== undefined && v !== '' && Number(v) >= 0;
+const brkSet = rec => !!rec && isMin(rec.brk);
+const lvSet = rec => !!rec && isMin(rec.lv);
+/** 休息、中途離開的打卡（照按的順序） */
+const segsOf = rec => (rec && Array.isArray(rec.seg) ? rec.seg : []).filter(s => s && s.a > 0 && (s.t === 'brk' || s.t === 'lv'));
+/** 還沒按結束的那一段（正在休息／離開中） */
+const segOpen = rec => segsOf(rec).find(s => !(s.b > 0)) || null;
+const floorMin = ms => Math.floor(ms / 60000);
+/** 打卡算出來的分鐘數；沒有（按完結束的）打卡回傳 null */
+function segMin(rec, t){
+  const l = segsOf(rec).filter(s => s.t === t && s.b > 0);
+  return l.length ? l.reduce((n, s) => n + Math.max(0, floorMin(rec.out > 0 ? Math.min(s.b, rec.out) : s.b) - floorMin(Math.max(s.a, rec.in || 0))), 0) : null;
+}
 
-/** 一天：{ span 上下班之間, brk 休息, lv 暫離, auto 休息是自動扣的, work 工時, norm 正常, ot1 ×1.34, ot2 ×1.67, over 超過 12 小時, pay }（分鐘）；沒簽到／沒簽退回傳 { miss } */
+/** 一天：{ span 上下班之間, brk 休息, lv 暫離, auto 休息是自動扣的, open 休息／離開沒按結束（人事也還沒填分鐘數）, work 工時, norm 正常, ot1 ×1.34, ot2 ×1.67, over 超過 12 小時, pay }（分鐘）；沒簽到／沒簽退回傳 { miss } */
 function dayCalc(rec, rate){
   if (!rec || rec.void) return null;
   if (!(rec.in > 0)) return {miss:'in'};
   if (!(rec.out > 0)) return {miss:'out'};
   const span = Math.max(0, Math.floor(rec.out / 60000) - Math.floor(rec.in / 60000));   // 照畫面上的時、分算（秒不算），跟「簽退－簽到」對得起來
-  const lv = Math.min(span, Math.max(0, Math.round(Number(rec.lv) || 0)));
-  const auto = !brkSet(rec);
-  const brk = Math.min(span - lv, auto ? (span - lv >= RULE.brkAfter ? RULE.brk : 0) : Math.round(Number(rec.brk)));
+  const pb = segMin(rec, 'brk'), so = segOpen(rec);
+  const lv = Math.min(span, lvSet(rec) ? Math.round(Number(rec.lv)) : segMin(rec, 'lv') || 0);
+  const auto = !brkSet(rec) && pb === null;
+  const brk = Math.min(span - lv, brkSet(rec) ? Math.round(Number(rec.brk)) : auto ? (span - lv >= RULE.brkAfter ? RULE.brk : 0) : pb);
+  const open = !!so && !(so.t === 'brk' ? brkSet(rec) : lvSet(rec));
   const work = span - brk - lv;
   const norm = Math.min(work, RULE.std), ot1 = Math.min(Math.max(work - RULE.std, 0), RULE.ot1), ot2 = Math.max(work - RULE.std - RULE.ot1, 0);
   const pay = rate > 0 ? Math.round(rate * (norm + ot1 * RULE.r1 + ot2 * RULE.r2) / 60) : 0;
-  return {span, brk, lv, auto, work, norm, ot1, ot2, over: work > RULE.max, pay};
+  return {span, brk, lv, auto, open, work, norm, ot1, ot2, over: work > RULE.max, pay};
 }
 /** 星期一開始的那一週的第一天 */
 const weekOf = d => { const n = new Date(d + 'T00:00:00Z').getUTCDay(); return addDays(d, -((n + 6) % 7)); };
@@ -326,7 +343,7 @@ function qrSvg(text, opt){
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges" role="img" aria-label="${opt && opt.label ? String(opt.label).replace(/[&<>"]/g, '') : '簽到 QR Code'}"><rect width="${n}" height="${n}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
 }
 
-const TC = {kindOf, hm, sheetRows, TZ, pad, isDate, dayOf, hmOf, msOf, addDays, md, wd, daysOf, weekOf, RULE, MIN_WAGE, minWage, rateOf, hrs, fmtH, money, brkSet, dayCalc, summary,
+const TC = {kindOf, hm, sheetRows, segsOf, segOpen, segMin, lvSet, TZ, pad, isDate, dayOf, hmOf, msOf, addDays, md, wd, daysOf, weekOf, RULE, MIN_WAGE, minWage, rateOf, hrs, fmtH, money, brkSet, dayCalc, summary,
   nameKey, nameBase, findByName, sameNames, sharedDevices,
   qr, qrSvg, _qrInternals:{ECC_PER_BLOCK, NUM_BLOCKS, rawModules, dataCodewords, gfMul, rsDivisor, rsRemainder}};
 if (typeof module === 'object' && module.exports) module.exports = TC; else root.TempCore = TC;
