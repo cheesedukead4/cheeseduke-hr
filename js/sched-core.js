@@ -61,8 +61,19 @@ function numIn(v, max){ const x = Number(v); return isFinite(x) && x > 0 && x <=
 const fmtH = x => { x = round2(x || 0); return Number.isInteger(x) ? String(x) : String(x); };
 /** 小數時間、時數：14 → 14.0、22.5 → 22.5、10.25 → 10.25（和原本的 Excel 班表一樣） */
 const hDec = x => { x = round2(x || 0); return Number.isInteger(round2(x * 10)) ? x.toFixed(1) : x.toFixed(2); };
-/** 班別名稱縮短，放得進班表格子：京站晚班 → 京站晚、A11中班假日延長 → A11中假延、A11中班1430 → A11中1430、店長會議/巡店-沒休 → 店長會議 */
-const shiftBrief = n => { const t = String(n || '').replace(/\s+/g, '').replace(/假日延長/g, '假延'); let r = t.replace(/班(?=$|\d|假延)/g, ''); if (r.length > 7) r = r.split(/[\/／(（-]/)[0] || r; return r.length >= 2 ? r : t; };
+/** 字大概多寬（中文 1、英數 0.55） */
+const emW = t => [...t].reduce((n, ch) => n + (ch < '\u0100' ? 0.55 : 1), 0);
+/** 班別名稱縮成 3 個字左右，班表格子一行放得下（2026-12-22 使用者選的）：京站晚班 → 京站晚、京站整天班 → 京站整、A11中班1430／A11中假延1430 → A11中、A11月會班 → 月會、店長會議/巡店-沒休 → 會議。同名的看上班時間分辨，完整名稱在滑鼠提示和編輯視窗 */
+const shiftBrief = n => {
+  const t = String(n || '').replace(/\s+/g, ''), cut = t.split(/[\/／(（]/)[0];
+  let r = (cut.length >= 2 ? cut : t).replace(/假日延長|假延/g, '').replace(/班(?=$|\d)/g, '').replace(/([\u4e00-\u9fff])\d+$/, '$1');
+  if (r.length < 2) r = t;
+  const fit = x => emW(x) <= 3.2;
+  if (!fit(r)) r = r.replace(/整天/g, '整').replace(/^.*(會議|月會).*$/, '$1');
+  if (!fit(r) && r.indexOf('-') >= 2) r = r.split('-')[0];
+  if (!fit(r)) { const a = [...r]; r = a.slice(0, 2).join('') + a[a.length - 1]; }   // 還是太長：前兩個字＋最後一個字（早／中／晚）
+  return r;
+};
 const cleanCode = v => String(v == null ? '' : v).replace(/[\s<>"'`&]/g, '').slice(0, 12);
 /** 班別設定整理成標準格式：代碼、上下班看得懂才留 */
 function cleanShifts(list){
@@ -308,9 +319,11 @@ function Grid(root, opt){
   }
 
   /* ----- 畫面 ----- */
-  // 一天一格直排五行（2026-12-22 使用者給的 Excel 樣子）：門市（班別簡稱）、上班、下班、休息、加總；時間用小數，22:30 寫 22.5
+  // 一天一格直排五行（2026-12-22 使用者給的 Excel 樣子）：門市（班別簡稱，只占一行）、上班、下班、休息、加總；時間用小數，22:30 寫 22.5
+  // 同一天使用者覺得亂，選了簡化版：格子裡不畫線，只留人和人、週和週之間的線；放假、請假同一個底色；要確認的只在右上角放小三角，有錯的才框紅線
   const CELL_ROWS = ['門市', '上班', '下班', '休息', '加總'];
-  const shBrief = c => { const x = (G.opt.shifts || []).concat(G.opt.allShifts || []).find(y => y.c === c); return x && x.n ? shiftBrief(x.n) : c; };
+  const shFull = c => { const x = (G.opt.shifts || []).concat(G.opt.allShifts || []).find(y => y.c === c); return (x && x.n) || ''; };
+  const shBrief = c => { const n = shFull(c); return n ? shiftBrief(n) : c; };
   const cellLines = d => {
     const has = d.s && d.e, name = d.k === 'B' ? '公差' : d.c ? shBrief(d.c) : (G.opt.shifts || []).length ? '?' : '—';
     return [name, has ? hDec(mins(d.s) / 60) : '?', has ? hDec(mins(d.e) / 60) : '?', has ? hDec(d.b || 0) : '', has ? hDec(hoursOf(d)) : ''].map((t, i) => `<span${i ? i === 4 ? ' class="sum"' : t.length > 4 ? ' class="s"' : '' : ' class="sh"'}>${esc(t)}</span>`).join('');
@@ -329,13 +342,11 @@ function Grid(root, opt){
     if (sel) cls += ' sel';
     if (we === 0 || we === 6) cls += ' we';
     const label = `${st.name} ${md(date)}（${WD[we]}）${dayText(d)}${m === 'err' ? '，有問題' : m === 'warn' ? '，請確認' : ''}`;
-    return `<td><button type="button" class="${cls}" data-sid="${esc(st.id)}" data-dd="${dd}" aria-label="${esc(label)}"${G.multi ? ` aria-pressed="${sel}"` : ''}${G.opt.readOnly ? ' aria-disabled="true"' : ''}>${inner}</button></td>`;
+    const full = d && d.c && timed(d.k) ? shFull(d.c) : '';   // 格子只寫簡稱，滑鼠停一下看完整名稱
+    return `<td${we === 0 ? ' class="wk"' : ''}><button type="button" class="${cls}"${full ? ` title="${esc(full)}"` : ''} data-sid="${esc(st.id)}" data-dd="${dd}" aria-label="${esc(label)}"${G.multi ? ` aria-pressed="${sel}"` : ''}${G.opt.readOnly ? ' aria-disabled="true"' : ''}>${inner}</button></td>`;
   }
   function render(){
     runChecks();
-    // 班別簡稱很長（例如 A11中假延1430）要三行才放得下：這個部門的「門市」那行加高
-    const long = (G.opt.shifts || []).some(x => [...shBrief(x.c)].reduce((n, ch) => n + (ch < '\u0100' ? 0.55 : 1), 0) > 5);
-    root.style.setProperty('--sg-sh', long ? '37px' : '27px');
     const o = G.opt, dds = ddList(o.month), sc = $('.sg-scroll'), keepX = sc.scrollLeft, keepY = sc.scrollTop;
     const ro = !!o.readOnly;
     $('.sg-bar').innerHTML = ro ? '<span class="sg-note">只能查看</span>' : `
@@ -349,13 +360,13 @@ function Grid(root, opt){
     const hol = new Set(o.hol || []);
     const head = dds.map(dd => {
       const date = dateOf(o.month, dd), w = wday(date);
-      return `<th scope="col" class="sg-d${w === 0 || w === 6 ? ' we' : ''}${hol.has(dd) ? ' hol' : ''}"><b>${+dd}</b><i>${WD[w]}</i></th>`;
+      return `<th scope="col" class="sg-d${w === 0 ? ' wk' : ''}${w === 0 || w === 6 ? ' we' : ''}${hol.has(dd) ? ' hol' : ''}"><b>${+dd}</b><i>${WD[w]}</i></th>`;
     }).join('');
     // 日期上面一列：節日（國定假日、節慶）、會議，寫名稱，字和日期一樣大
     const spHead = dds.map(dd => {
       const w = wday(dateOf(o.month, dd)), items = (hol.has(dd) ? [{t:'國定假日', y:'h'}] : []).concat(sps.filter(x => x.d === dd));
       const tip = items.map(x => x.y === 'h' ? '國定假日' : spText(x)).join('、');
-      return `<th scope="col" class="sg-spc${w === 0 || w === 6 ? ' we' : ''}${hol.has(dd) ? ' hol' : ''}"${tip ? ` title="${esc(tip)}"` : ''}>${items.map(x => `<span class="sg-spt y-${x.y === 'm' ? 'm' : x.y === 'h' ? 'h' : 'f'}">${esc(x.t)}</span>`).join('')}</th>`;
+      return `<th scope="col" class="sg-spc${w === 0 ? ' wk' : ''}${w === 0 || w === 6 ? ' we' : ''}${hol.has(dd) ? ' hol' : ''}"${tip ? ` title="${esc(tip)}"` : ''}>${items.map(x => `<span class="sg-spt y-${x.y === 'm' ? 'm' : x.y === 'h' ? 'h' : 'f'}">${esc(x.t)}</span>`).join('')}</th>`;
     }).join('');
     const tot = {work:0, bt:0, ot:0, total:0};
     const rows = o.staff.map(st => {
@@ -370,7 +381,7 @@ function Grid(root, opt){
     const foot = o.staff.length > 1 ? `<tfoot><tr><th scope="row" colspan="2" class="sg-name"><div>合計（${o.staff.length} 人）</div></th><td colspan="${dds.length}" class="sg-ft"></td>${sumCells(tot)}<td class="sg-sum s4"><b>${fmtH(round2(tot.total))}</b></td></tr></tfoot>` : '';
     sc.innerHTML = `<table class="sg-t" style="--sg-days:${dds.length}"><caption class="sr-only">${esc(o.month)} 班表</caption>
       <colgroup><col class="sg-cn"><col class="sg-cl">${dds.map(() => '<col>').join('')}<col class="sg-cs1"><col class="sg-cs"><col class="sg-cs"><col class="sg-cs4"></colgroup><thead>
-      <tr class="sg-sprow"><th scope="row" colspan="2" class="sg-name sg-spn">節日・會議</th>${spHead}<th scope="col" rowspan="2" class="sg-sum s1">班表</th><th scope="col" rowspan="2" class="sg-sum s2">公差</th><th scope="col" rowspan="2" class="sg-sum s3">加班</th><th scope="col" rowspan="2" class="sg-sum s4">班表＋公差</th></tr>
+      <tr class="sg-sprow"><th scope="row" colspan="2" class="sg-name sg-spn">節日・會議</th>${spHead}<th scope="col" rowspan="2" class="sg-sum s1">班表</th><th scope="col" rowspan="2" class="sg-sum s2">公差</th><th scope="col" rowspan="2" class="sg-sum s3">加班</th><th scope="col" rowspan="2" class="sg-sum s4">班表<br>＋公差</th></tr>
       <tr><th scope="col" colspan="2" class="sg-name">員工</th>${head}</tr></thead><tbody>${rows}</tbody>${foot}</table>`;
     sc.scrollLeft = keepX; sc.scrollTop = keepY;
     renderSelBar(); renderIssues();
@@ -393,8 +404,9 @@ function Grid(root, opt){
     const errN = list.reduce((n, st) => n + G.checks[st.id].issues.filter(i => i.sev === 'err').length, 0);
     const head = errN ? `<p class="sg-ihead err">工時檢查：${errN} 個問題要修正</p>` : list.length ? '<p class="sg-ihead warn">工時檢查：沒有違規，有幾項請確認</p>'
       : empty.length ? `<p class="sg-ihead warn">工時檢查：${empty.length === G.opt.staff.length ? '還沒開始排' : '排好的人都符合規定'}</p>` : '<p class="sg-ihead ok">工時檢查：全部符合四週變形工時規定</p>';
+    const tri = list.some(st => Object.values(G.checks[st.id].marks).includes('warn')) ? '<p class="sg-todo">右上角有小三角的日子要確認，原因寫在下面。</p>' : '';
     const emptyLine = empty.length ? `<p class="sg-todo">還沒排：${empty.map(st => esc(st.name)).join('、')}${G.opt.readOnly ? '' : '。點左邊員工姓名，可以整個月一次快速填入'}</p>` : '';
-    $('.sg-issues').innerHTML = head + emptyLine + (list.length ? '<ul>' + list.map(st => `<li id="sg-i-${esc(st.id)}"><b>${esc(st.name)}</b><ul>${G.checks[st.id].issues.map(i => `<li class="${i.sev}">${i.sev === 'err' ? '✕ ' : '△ '}${esc(i.text)}</li>`).join('')}</ul></li>`).join('') + '</ul>' : '')
+    $('.sg-issues').innerHTML = head + tri + emptyLine + (list.length ? '<ul>' + list.map(st => `<li id="sg-i-${esc(st.id)}"><b>${esc(st.name)}</b><ul>${G.checks[st.id].issues.map(i => `<li class="${i.sev}">${i.sev === 'err' ? '✕ ' : '△ '}${esc(i.text)}</li>`).join('')}</ul></li>`).join('') + '</ul>' : '')
       + `<p class="sg-rule">規則（四週變形工時）：每 4 週正常工時不超過 ${LIMITS.cycle} 小時、例假＋休息日至少 ${LIMITS.off} 天、每 2 週至少 ${LIMITS.rest2w} 天例假；每天正常工時不超過 ${LIMITS.day} 小時、含加班不超過 ${LIMITS.dayAll} 小時。4 週週期從 ${md(isDate(G.opt.anchor) ? G.opt.anchor : DEFAULT_ANCHOR)}（${(isDate(G.opt.anchor) ? G.opt.anchor : DEFAULT_ANCHOR).slice(0, 4)} 年）起算，跨月的週期會連同上、下個月的班表一起檢查。公差也算工時。</p>
       <p class="sg-rule">最後四欄：班表＝上班時數（扣掉上班中的公差）；公差＝整天公差＋上班中的公差；加班；班表＋公差（正職要等於應排時數，補／特休不算在內）。</p>`;
   }
