@@ -2,7 +2,7 @@
    Layout: one scrollable matrix (sticky names + day header), issue list under it, bottom-sheet editor. */
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 html.sg-lock{overflow:hidden}
-.sg{--sg-cell:46px;--sg-name:84px;--sg-day:26px;--sg-sw:40px;--sg-sw4:72px;--sg-hol:#F1DFAE;--sg-leave:#EADCC0;font-variant-numeric:tabular-nums}
+.sg{--sg-cell:46px;--sg-name:78px;--sg-lab:31px;--sg-day:29px;--sg-sh:27px;--sg-h:calc(var(--sg-sh) + 65px);--sg-sw1:45px;--sg-sw:34px;--sg-sw4:72px;--sg-hol:#F1DFAE;--sg-leave:#EADCC0;font-variant-numeric:tabular-nums}
 .sg-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 10px}
 .sg-note{font-size:13px;color:var(--ink-3)}
 .sg-spl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:0 0 10px;font-size:13px;color:var(--ink-2)}
@@ -20,16 +20,18 @@ html.sg-lock{overflow:hidden}
 .sg-scroll{overflow:auto;max-height:min(72vh,900px);border:1px solid var(--line);border-radius:12px;background:var(--surface);-webkit-overflow-scrolling:touch}
 .sg-empty{padding:28px 18px;margin:0;color:var(--ink-2)}
 /* 寬螢幕不用左右滑：表格排滿寬度，日期欄平分剩下的寬度（最窄 --sg-day）；太窄的螢幕才左右滑 */
-.sg-t{border-collapse:separate;border-spacing:0;font-size:12px;width:100%;table-layout:fixed;min-width:calc(var(--sg-name) + var(--sg-days,31) * var(--sg-day) + 3 * var(--sg-sw) + var(--sg-sw4))}
+.sg-t{border-collapse:separate;border-spacing:0;font-size:12px;width:100%;table-layout:fixed;min-width:calc(var(--sg-name) + var(--sg-lab) + var(--sg-days,31) * var(--sg-day) + var(--sg-sw1) + 2 * var(--sg-sw) + var(--sg-sw4))}
 .sg-t col.sg-cn{width:var(--sg-name)}
+.sg-t col.sg-cl{width:var(--sg-lab)}
+.sg-t col.sg-cs1{width:var(--sg-sw1)}
 .sg-t col.sg-cs{width:var(--sg-sw)}
 .sg-t col.sg-cs4{width:var(--sg-sw4)}
 .sg-t th,.sg-t td{padding:0;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
 .sg-t thead{position:sticky;top:0;z-index:4}
 .sg-t thead th{background:var(--col);font-weight:500}
 .sg-t .sg-name{position:sticky;left:0;z-index:1;background:var(--surface);min-width:var(--sg-name);max-width:var(--sg-name);text-align:left}
-.sg-t thead .sg-name{z-index:3;background:var(--col);padding:6px 8px;font-size:13px}
-.sg-name button,.sg-name div{all:unset;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;width:100%;min-height:44px;padding:4px 10px;cursor:pointer;font-size:14px;font-weight:700;color:var(--ink);line-height:1.3;overflow:hidden}
+.sg-t thead .sg-name{z-index:3;max-width:none;background:var(--col);padding:6px 8px;font-size:13px}
+.sg-name button,.sg-name div{all:unset;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;width:100%;min-height:var(--sg-h);padding:4px 8px;cursor:pointer;font-size:14px;font-weight:700;color:var(--ink);line-height:1.3;overflow:hidden}
 .sg-name div{cursor:default}
 .sg-name button:hover{background:var(--col)}
 .sg-name button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
@@ -48,7 +50,7 @@ html.sg-lock{overflow:hidden}
 .sg-spt.y-m{border-bottom-color:var(--control)}
 .sg-spt.y-h{border-bottom-color:transparent}
 .sg-t thead .sg-spn{font-size:13px;font-weight:500;color:var(--ink)}
-.sg-c{all:unset;box-sizing:border-box;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:44px;cursor:pointer;font-family:var(--font);font-size:11.5px;letter-spacing:-.3px;line-height:1.25;color:var(--ink);user-select:none;-webkit-user-select:none}
+.sg-c{all:unset;box-sizing:border-box;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:var(--sg-h);cursor:pointer;font-family:var(--font);font-size:11.5px;letter-spacing:-.3px;line-height:1.25;color:var(--ink);user-select:none;-webkit-user-select:none}
 .sg-c:hover{background:var(--col)}
 .sg-c:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;z-index:1}
 .sg-c[aria-disabled="true"]{cursor:default}
@@ -60,16 +62,29 @@ html.sg-lock{overflow:hidden}
 .sg-c.k-H{background:var(--sg-hol);color:var(--ink)}
 .sg-c.k-L{background:var(--sg-leave);color:var(--ink)}
 .sg-c.k-B{background:var(--surface);color:var(--ink);box-shadow:inset 3px 0 0 var(--control)}
-.sg-c.k-B .sg-code{font-size:11px}
-.sg-c .sg-code{font-family:var(--font);font-size:10.5px;font-weight:700;max-width:calc(100% - 2px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sg-c.sel .sg-code,.sg-c.drag .sg-code{color:var(--accent-ink)}
+/* 螢幕窄到一定要左右滑的時候，日期欄放寬，字比較好讀 */
+@media (max-width:1239px){ .sg{--sg-day:36px} }
+@media (min-width:1240px) and (max-width:1380px){ .sg-c.lines .sh{font-size:10.5px!important} }
+/* 上班的格子直排五行：門市、上班、下班、休息、加總（左邊 .sg-lab 是標題，行高一樣才對得齊） */
+.sg-c.lines{display:grid;grid-template-rows:var(--sg-sh) repeat(4,16px);padding-bottom:1px;align-items:stretch;justify-items:stretch;justify-content:stretch;align-content:stretch}
+.sg-c.lines span{display:flex;align-items:center;justify-content:center;min-width:0;overflow:hidden;font-size:12px;line-height:1;letter-spacing:-.2px}
+.sg-c.lines span + span{border-top:1px dotted var(--line-2,var(--line))}
+.sg-c.lines .sh{font-size:11px;font-weight:700;line-height:1.12;letter-spacing:-.6px;text-align:center;overflow-wrap:anywhere;text-wrap:balance}
+.sg-c.lines .s{font-size:10.5px;letter-spacing:-.4px}
+.sg-c.lines .sum{font-weight:700}
+.sg-t .sg-lab{position:sticky;left:var(--sg-name);z-index:1;background:var(--col)}
+.sg-lab .sg-c{cursor:default;color:var(--ink-2)}
+.sg-lab .sg-c.lines span{font-size:11px;font-weight:500;letter-spacing:0}
+.sg-lab .sg-c.lines .sum{font-weight:700;color:var(--ink)}
 .sg-dot{position:absolute;top:3px;right:3px;width:5px;height:5px;border-radius:50%;background:var(--cd-gold-deep)}
 .sg-c.m-err{box-shadow:inset 0 0 0 2px var(--danger)}
 .sg-c.m-warn{box-shadow:inset 0 0 0 2px var(--warn)}
 .sg-c.sel,.sg-c.drag{background:var(--accent);color:var(--accent-ink)}
 .sg-c.sel b,.sg-c.drag b{color:var(--accent-ink)}
 .sg-sum{position:sticky;right:0;z-index:1;background:var(--surface);padding:4px 6px!important;text-align:right;line-height:1.3;overflow:hidden}
-.sg-sum.s1,.sg-sum.s2,.sg-sum.s3{padding:4px 4px!important}
+.sg-sum.s1,.sg-sum.s2,.sg-sum.s3{padding:4px 3px!important}
+.sg-sum.s1 b,.sg-sum.s2 b,.sg-sum.s3 b{font-size:13px;letter-spacing:-.3px}
+.sg-t tfoot .sg-sum b{font-size:12px;letter-spacing:-.4px}
 .sg-sum.s3{right:var(--sg-sw4)}
 .sg-sum.s2{right:calc(var(--sg-sw4) + var(--sg-sw))}
 .sg-sum.s1{right:calc(var(--sg-sw4) + 2 * var(--sg-sw));box-shadow:inset 1px 0 0 var(--line)}
@@ -79,8 +94,9 @@ html.sg-lock{overflow:hidden}
 .sg-sum small{display:block;font-size:11.5px;color:var(--ink-3)}
 .sg-sum b + small{display:inline;margin-left:3px}
 .sg-t tfoot th,.sg-t tfoot td{background:var(--col);font-weight:700}
+.sg-t tfoot .sg-name{max-width:none}
 .sg-t tfoot .sg-name div{min-height:36px;font-size:13px}
-@media (max-width:640px){ .sg{--sg-name:86px} .sg-t .sg-sum,.sg-t thead .sg-sum{position:static} .sg-name button,.sg-name div{padding:4px 8px;font-size:13.5px} }
+@media (max-width:640px){ .sg{--sg-name:76px} .sg-t .sg-sum,.sg-t thead .sg-sum{position:static} .sg-name button,.sg-name div{padding:4px 8px;font-size:13.5px} }
 .sg-flag{display:inline-block;margin-top:2px;font-size:11.5px;font-weight:700;border-radius:999px;padding:2px 7px;text-decoration:none;white-space:nowrap}
 .sg-flag.err{background:var(--danger-soft);color:var(--danger)}
 .sg-flag.warn{background:var(--warn-soft);color:var(--warn)}

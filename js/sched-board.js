@@ -407,7 +407,7 @@ function renderGrid(){
   const key = [B.dept, m, c, staff.map(s => s.id).join(',')].join('|');   // 特殊日改了用 set() 更新，不用重建
   const data = Object.fromEntries(staff.map(s => [s.id, daysOf(m, s.id)])), ctx = Object.fromEntries(staff.map(s => [s.id, ctxOf(m, s.id)]));
   const sp = spOf(m).concat(SC.cleanSp((st || {}).sp, m).map(x => Object.assign(x, {who:B.dept}))).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);   // 全公司＋這個部門自己標的特殊日
-  const opt = {month:m, staff:staff.map(s => ({id:s.id, name:s.name, title:s.title, kind:s.kind})), data, ctx, anchor:anchor(), target:Number(mc.target) || 0, hol:mc.hol || [], readOnly:!c, shifts:SC.shiftsFor(cfg().shifts, B.dept), sp};
+  const opt = {month:m, staff:staff.map(s => ({id:s.id, name:s.name, title:s.title, kind:s.kind})), data, ctx, anchor:anchor(), target:Number(mc.target) || 0, hol:mc.hol || [], readOnly:!c, shifts:SC.shiftsFor(cfg().shifts, B.dept), allShifts:SC.cleanShifts(cfg().shifts), sp};
   const head = `<div class="ov-h"><h2>${esc(B.dept)}　${+m.slice(0, 4)} 年 ${+m.slice(5)} 月班表</h2>${statusChip(B.dept, m)}<button type="button" class="btn icon" data-sc="close" aria-label="關閉班表" style="margin-left:auto">✕</button></div>
     <p class="sc-sub">${st && st.lock ? '已鎖定：部門連結只能看；人資在這裡改的會直接存。' : c ? '人資在這裡改的會直接存，部門連結重新整理後就看得到。' : '你沒有「班表管理」權限，只能查看。'}${st && st.sentBy ? `　送出：${esc(st.sentBy)}` : ''}</p>`;
   if (B.grid && B.gridKey === key && sec.querySelector('#sc-grid')) {

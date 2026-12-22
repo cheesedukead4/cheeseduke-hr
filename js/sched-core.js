@@ -59,6 +59,10 @@ const tShow = t => t ? String(+t.slice(0, 2)) + ':' + t.slice(3, 5) : '';
 const round2 = x => Math.round(x * 100) / 100;
 function numIn(v, max){ const x = Number(v); return isFinite(x) && x > 0 && x <= max ? round2(x) : 0; }
 const fmtH = x => { x = round2(x || 0); return Number.isInteger(x) ? String(x) : String(x); };
+/** 小數時間、時數：14 → 14.0、22.5 → 22.5、10.25 → 10.25（和原本的 Excel 班表一樣） */
+const hDec = x => { x = round2(x || 0); return Number.isInteger(round2(x * 10)) ? x.toFixed(1) : x.toFixed(2); };
+/** 班別名稱縮短，放得進班表格子：京站晚班 → 京站晚、A11中班假日延長 → A11中假延、A11中班1430 → A11中1430、店長會議/巡店-沒休 → 店長會議 */
+const shiftBrief = n => { const t = String(n || '').replace(/\s+/g, '').replace(/假日延長/g, '假延'); let r = t.replace(/班(?=$|\d|假延)/g, ''); if (r.length > 7) r = r.split(/[\/／(（-]/)[0] || r; return r.length >= 2 ? r : t; };
 const cleanCode = v => String(v == null ? '' : v).replace(/[\s<>"'`&]/g, '').slice(0, 12);
 /** 班別設定整理成標準格式：代碼、上下班看得懂才留 */
 function cleanShifts(list){
@@ -256,7 +260,7 @@ const usesTarget = st => !st || !st.kind || /正職|全職/.test(st.kind);
 
 /* ---------- 班表格子（總表：一列一位員工，一欄一天）＋編輯視窗 ----------
  * opt: { month, staff: [{id, name, title, kind}], data: { 員工 id: { DD: 一天 } }, ctx: { 員工 id: { 'YYYY-MM-DD': 一天 } }（上、下個月，檢查用）,
- *        anchor, target, hol: ['25'], readOnly, onChange(changes: [{sid, dd, v: 一天|null}]), onIssues(總數) }
+ *        shifts: 這個部門可以選的班別, allShifts: 全部班別（只用來顯示名稱）, anchor, target, hol: ['25'], readOnly, onChange(changes: [{sid, dd, v: 一天|null}]), onIssues(總數) }
  */
 function Grid(root, opt){
   const G = {opt: Object.assign({data:{}, ctx:{}, staff:[], hol:[], shifts:[], sp:[]}, opt), sel:new Set(), multi:false, undo:[], last:null, checks:{}, drag:null, ed:null};
@@ -304,7 +308,13 @@ function Grid(root, opt){
   }
 
   /* ----- 畫面 ----- */
-  const tCell = t => t ? (t.slice(3) === '00' ? String(+t.slice(0, 2)) : tShow(t)) : '';   // 格子裡的時間：整點只寫幾點（9、18），半點寫 9:30，格子才放得下
+  // 一天一格直排五行（2026-12-22 使用者給的 Excel 樣子）：門市（班別簡稱）、上班、下班、休息、加總；時間用小數，22:30 寫 22.5
+  const CELL_ROWS = ['門市', '上班', '下班', '休息', '加總'];
+  const shBrief = c => { const x = (G.opt.shifts || []).concat(G.opt.allShifts || []).find(y => y.c === c); return x && x.n ? shiftBrief(x.n) : c; };
+  const cellLines = d => {
+    const has = d.s && d.e, name = d.k === 'B' ? '公差' : d.c ? shBrief(d.c) : (G.opt.shifts || []).length ? '?' : '—';
+    return [name, has ? hDec(mins(d.s) / 60) : '?', has ? hDec(mins(d.e) / 60) : '?', has ? hDec(d.b || 0) : '', has ? hDec(hoursOf(d)) : ''].map((t, i) => `<span${i ? i === 4 ? ' class="sum"' : t.length > 4 ? ' class="s"' : '' : ' class="sh"'}>${esc(t)}</span>`).join('');
+  };
   const numCell = x => x ? `<b>${fmtH(round2(x))}</b>` : '<span class="sg-0">0</span>';
   const sumCells = s => `<td class="sg-sum s1">${numCell(s.work)}</td><td class="sg-sum s2">${numCell(s.bt)}</td><td class="sg-sum s3">${numCell(s.ot)}</td>`;
   function cellHTML(st, dd){
@@ -312,8 +322,7 @@ function Grid(root, opt){
     const date = dateOf(G.opt.month, dd), we = wday(date);
     let inner = '', cls = 'sg-c';
     if (!d) { cls += ' k-none'; }
-    else if (d.k === 'w') { cls += ' k-w'; inner = !(d.s && d.e) ? '<span>上班</span><span>?</span>' : d.c ? `<b class="sg-code">${esc(d.c)}</b><span>${tCell(d.s)}</span>` : `<span>${tCell(d.s)}</span><span>${tCell(d.e)}</span>`; }
-    else if (d.k === 'B') { cls += ' k-B'; inner = `<b class="sg-code">公差</b><span>${d.s && d.e ? tCell(d.s) : '?'}</span>`; }
+    else if (timed(d.k)) { cls += ' lines k-' + d.k; inner = cellLines(d); }
     else { cls += ' k-' + d.k; inner = `<b>${d.k === 'L' && d.lt ? esc(d.lt.slice(0, 1)) : SHORT[d.k]}</b>`; }
     if (d && (d.ot || d.lv || d.n || d.bt)) inner += '<i class="sg-dot" aria-hidden="true"></i>';
     if (m) cls += ' m-' + m;
@@ -324,6 +333,9 @@ function Grid(root, opt){
   }
   function render(){
     runChecks();
+    // 班別簡稱很長（例如 A11中假延1430）要三行才放得下：這個部門的「門市」那行加高
+    const long = (G.opt.shifts || []).some(x => [...shBrief(x.c)].reduce((n, ch) => n + (ch < '\u0100' ? 0.55 : 1), 0) > 5);
+    root.style.setProperty('--sg-sh', long ? '37px' : '27px');
     const o = G.opt, dds = ddList(o.month), sc = $('.sg-scroll'), keepX = sc.scrollLeft, keepY = sc.scrollTop;
     const ro = !!o.readOnly;
     $('.sg-bar').innerHTML = ro ? '<span class="sg-note">只能查看</span>' : `
@@ -352,14 +364,14 @@ function Grid(root, opt){
       const tgt = usesTarget(st) && o.target ? `<small>/ ${fmtH(o.target)}</small>` : '';
       const flag = isEmpty(st.id) ? '<span class="sg-flag">還沒排</span>' : errs ? `<a class="sg-flag err" href="#sg-i-${esc(st.id)}">${errs} 個問題</a>` : warns ? `<a class="sg-flag warn" href="#sg-i-${esc(st.id)}">${warns} 項確認</a>` : '<span class="sg-flag ok">符合</span>';
       const nm = `<span>${esc(st.name)}</span>${st.title || st.kind ? `<small>${esc([st.kind, st.title].filter(Boolean).join('・'))}</small>` : ''}`;
-      return `<tr><th scope="row" class="sg-name">${ro ? `<div>${nm}</div>` : `<button type="button" data-qf="${esc(st.id)}" title="整個月快速填入">${nm}</button>`}</th>${dds.map(dd => cellHTML(st, dd)).join('')}
+      return `<tr><th scope="row" class="sg-name">${ro ? `<div>${nm}</div>` : `<button type="button" data-qf="${esc(st.id)}" title="整個月快速填入">${nm}</button>`}</th><td class="sg-lab" aria-hidden="true"><div class="sg-c lines">${CELL_ROWS.map((t, i) => `<span${i ? i === 4 ? ' class="sum"' : '' : ' class="sh"'}>${t}</span>`).join('')}</div></td>${dds.map(dd => cellHTML(st, dd)).join('')}
         ${sumCells(r.sum)}<td class="sg-sum s4"><b>${fmtH(r.sum.total)}</b>${tgt}${flag}</td></tr>`;
     }).join('');
-    const foot = o.staff.length > 1 ? `<tfoot><tr><th scope="row" class="sg-name"><div>合計（${o.staff.length} 人）</div></th><td colspan="${dds.length}" class="sg-ft"></td>${sumCells(tot)}<td class="sg-sum s4"><b>${fmtH(round2(tot.total))}</b></td></tr></tfoot>` : '';
+    const foot = o.staff.length > 1 ? `<tfoot><tr><th scope="row" colspan="2" class="sg-name"><div>合計（${o.staff.length} 人）</div></th><td colspan="${dds.length}" class="sg-ft"></td>${sumCells(tot)}<td class="sg-sum s4"><b>${fmtH(round2(tot.total))}</b></td></tr></tfoot>` : '';
     sc.innerHTML = `<table class="sg-t" style="--sg-days:${dds.length}"><caption class="sr-only">${esc(o.month)} 班表</caption>
-      <colgroup><col class="sg-cn">${dds.map(() => '<col>').join('')}<col class="sg-cs"><col class="sg-cs"><col class="sg-cs"><col class="sg-cs4"></colgroup><thead>
-      <tr class="sg-sprow"><th scope="row" class="sg-name sg-spn">節日・會議</th>${spHead}<th scope="col" rowspan="2" class="sg-sum s1">班表</th><th scope="col" rowspan="2" class="sg-sum s2">公差</th><th scope="col" rowspan="2" class="sg-sum s3">加班</th><th scope="col" rowspan="2" class="sg-sum s4">班表＋公差</th></tr>
-      <tr><th scope="col" class="sg-name">員工</th>${head}</tr></thead><tbody>${rows}</tbody>${foot}</table>`;
+      <colgroup><col class="sg-cn"><col class="sg-cl">${dds.map(() => '<col>').join('')}<col class="sg-cs1"><col class="sg-cs"><col class="sg-cs"><col class="sg-cs4"></colgroup><thead>
+      <tr class="sg-sprow"><th scope="row" colspan="2" class="sg-name sg-spn">節日・會議</th>${spHead}<th scope="col" rowspan="2" class="sg-sum s1">班表</th><th scope="col" rowspan="2" class="sg-sum s2">公差</th><th scope="col" rowspan="2" class="sg-sum s3">加班</th><th scope="col" rowspan="2" class="sg-sum s4">班表＋公差</th></tr>
+      <tr><th scope="col" colspan="2" class="sg-name">員工</th>${head}</tr></thead><tbody>${rows}</tbody>${foot}</table>`;
     sc.scrollLeft = keepX; sc.scrollTop = keepY;
     renderSelBar(); renderIssues();
   }
@@ -606,7 +618,7 @@ function Grid(root, opt){
     }
     const qf = e.target.closest('[data-qf]');
     if (qf && qf.tagName === 'BUTTON') { openQuickFill(qf.dataset.qf); return; }
-    const c = e.target.closest('.sg-c');
+    const c = e.target.closest('.sg-c[data-sid]');
     if (c && !G.opt.readOnly) {
       if (G.dragged) { G.dragged = false; return; }   // 拖曳選取已經處理
       const key = ck(c.dataset.sid, c.dataset.dd);
@@ -656,13 +668,13 @@ function Grid(root, opt){
   });
   // 滑鼠拖曳：一次選好幾格（觸控用「多選」按鈕）
   root.addEventListener('pointerdown', e => {
-    const c = e.target.closest('.sg-c');
+    const c = e.target.closest('.sg-c[data-sid]');
     if (!c || e.pointerType !== 'mouse' || e.button !== 0 || G.opt.readOnly) return;
     G.drag = {sid:c.dataset.sid, dd:c.dataset.dd, cur:null};
   });
   root.addEventListener('pointerover', e => {
     if (!G.drag) return;
-    const c = e.target.closest('.sg-c');
+    const c = e.target.closest('.sg-c[data-sid]');
     if (!c) return;
     G.drag.cur = {sid:c.dataset.sid, dd:c.dataset.dd};
     const cells = dragCells();
@@ -695,7 +707,7 @@ function Grid(root, opt){
 window.SchedCore = {
   pad, esc, KINDS, KIND_LABEL, LEAVES, WD, DEFAULT_ANCHOR, LIMITS,
   isMonth, isDate, daysIn, dateOf, wday, addDays, diffDays, shiftMonth, md, ddList,
-  parseTime, tShow, fmtH, cleanDay, cleanDays, hoursOf, spanMins, shiftText, dayText, checkStaff, usesTarget, Grid, timed, SP_TYPES, cleanSp, spText,
+  parseTime, tShow, fmtH, hDec, shiftBrief, cleanDay, cleanDays, hoursOf, spanMins, shiftText, dayText, checkStaff, usesTarget, Grid, timed, SP_TYPES, cleanSp, spText,
   cleanCode, cleanShifts, shiftsFor, shiftCode, sameShift, APOLLO_HEAD, APOLLO_STATUS, APOLLO_DEF, apolloRows
 };
 })();
