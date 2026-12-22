@@ -68,3 +68,13 @@
   .tb-tbl th,.tb-tbl td{padding:6px 7px}
   .tb-f{min-width:0;flex:1 1 40%}
 }
+/* v125：公司支援、員工名單搜尋 */
+.tb-h3{margin-top:18px}
+.chip.tb-inner{background:var(--accent-soft);color:var(--accent);font-weight:500}
+.tb-tbl th .chip{margin-left:4px;vertical-align:middle}
+.tb-picks{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.tb-picks .btn{display:inline-flex;align-items:baseline;gap:6px}
+.tb-picks .tb-sub{font-size:12px}
+.tb-manual{margin:8px 0}
+.tb-manual summary{cursor:pointer;font-size:14px;color:var(--ink-2)}
+.tb-manual .tb-form{margin-top:8px}

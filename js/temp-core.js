@@ -8,6 +8,9 @@
  *   應付＝時薪 ×（正常時數＋加班時數 × 倍數），每天四捨五入到元再加總。
  *   基本工資：時薪低於當年度基本工資時薪就提醒（MIN_WAGE，人事可以在看板改 _cfg.minWage）。
  *   一週超過 40 小時、連續上班 7 天只提醒，不自動算（要人工確認）。
+ * v125（同一天，使用者：「把公司內部支援的也加入但只需要計算時數」「手機的先不用 先輸入名字即可」）：
+ *   名單上 inner: true＝公司支援：一樣簽到、一樣扣休息、一樣算加班時數，但不算錢（rateOf 回傳 0、不提醒基本工資），合計分開算。
+ *   簽到只打名字（nameKey 比對，後端 tmpNameKey_ 同一套）；同一支手機（dIn／dOut 裝置代碼）同一天幫兩個人以上簽 → shared 提醒，不擋。
  * 時間：一律用台灣時間（UTC+8，沒有夏令時間），紀錄存毫秒。
  */
 (function (root) {
@@ -45,10 +48,47 @@ function minWage(cfg, year){
   for (const k of Object.keys(t)) { const y = +k, v = +t[k]; if (y <= year && y > by && v > 0) { by = y; best = v; } }
   return best;
 }
-const rateOf = (ev, w) => Number(w && w.rate) > 0 ? Number(w.rate) : (Number(ev && ev.rate) > 0 ? Number(ev.rate) : 0);
+const rateOf = (ev, w) => w && w.inner ? 0 : Number(w && w.rate) > 0 ? Number(w.rate) : (Number(ev && ev.rate) > 0 ? Number(ev.rate) : 0);
 const hrs = min => Math.round(min / 60 * 100) / 100;
 const fmtH = min => { const h = hrs(min); return String(h); };
 const money = n => Math.round(n).toLocaleString('en-US');
+/** 比對名字用：全形轉半形、拿掉所有空白、英文小寫（同雲端後端 tmpNameKey_） */
+const nameKey = s => { let t = String(s == null ? '' : s); try { t = t.normalize('NFKC'); } catch (e) {} return t.replace(/\s+/g, '').toLowerCase(); };
+/** 拿掉名字最後的註記：「王小明(a11)」→「王小明」（同 tmpNameBase_；輸入要先過 nameKey） */
+const nameBase = k => k.replace(/[(\[][^()\[\]]*[)\]]$/, '');
+/** 簽到頁打名字找得到誰（跟後端 tmpFind_ 一樣）：{ w } ／ { pick: [名單] } ／ { dup: [名單] } ／ null */
+function findByName(workers, typed){
+  const key = nameKey(typed), on = (workers || []).filter(w => w && w.on !== false && String(w.name || '').trim());
+  if (!key) return null;
+  const ex = on.filter(w => nameKey(w.name) === key);
+  if (ex.length === 1) return {w:ex[0]};
+  if (ex.length > 1) return {dup:ex};
+  const bs = on.filter(w => nameBase(nameKey(w.name)) === key);
+  return bs.length === 1 ? {w:bs[0]} : bs.length > 1 ? {pick:bs} : null;
+}
+/** 名單裡簽到時會分不出來的：完全同名（不管空白、大小寫） */
+function sameNames(workers){
+  const m = new Map();
+  for (const w of (workers || []).filter(w => w && w.on !== false)) { const k = nameKey(w.name); if (!k) continue; if (!m.has(k)) m.set(k, []); m.get(k).push(w); }
+  return [...m.values()].filter(l => l.length > 1);
+}
+/** 同一支手機同一天幫兩個人以上簽到／簽退：Map 紀錄 id → [同一支手機簽的其他人 id]（人事補登的不算） */
+function sharedDevices(recs){
+  const g = new Map();
+  for (const r of recs || []) {
+    if (!r || r.void || !r.date) continue;
+    for (const d of new Set([r.dIn, r.dOut])) {
+      if (!d || d === 'none') continue;
+      const k = r.date + '|' + d; if (!g.has(k)) g.set(k, []); g.get(k).push(r);
+    }
+  }
+  const out = new Map();
+  for (const l of g.values()) {
+    const ws = new Set(l.map(r => r.w)); if (ws.size < 2) continue;
+    for (const r of l) { const o = new Set(out.get(r.id) || []); for (const w of ws) if (w !== r.w) o.add(w); out.set(r.id, [...o]); }
+  }
+  return out;
+}
 const brkSet = rec => rec && rec.brk !== null && rec.brk !== undefined && rec.brk !== '' && Number(rec.brk) >= 0;
 
 /** 一天：{ span 上下班之間, brk 休息, auto 自動扣的, work 工時, norm 正常, ot1 ×1.34, ot2 ×1.67, over 超過 12 小時, pay }（分鐘）；沒簽到／沒簽退回傳 { miss } */
@@ -69,21 +109,26 @@ const weekOf = d => { const n = new Date(d + 'T00:00:00Z').getUTCDay(); return a
 
 /**
  * 一個檔期的統計：
- *   days 要列的日期（檔期每一天＋有紀錄的日子）、rows 每個臨時工 { w, rate, low, cells: { 日期: { rec, c } }, tot, flags }、tot 全部合計
- *   flags：low 時薪低於基本工資（那一年）、miss 沒簽退幾天、over 超過 12 小時幾天、week 一週超過 40 小時（週一日期）、run7 連續上班 7 天以上
+ *   days 要列的日期（檔期每一天＋有紀錄的日子）、rows 每個人 { w, inner, rate, cells: { 日期: { rec, c, shared } }, tot, flags }
+ *   tot 全部合計（pay 只有臨時工的）、totT 臨時工合計、totI 公司支援合計（沒有錢）
+ *   flags：low 時薪低於基本工資（那一年）、miss 沒簽退幾天、over 超過 12 小時幾天、week 一週超過 40 小時（週一日期）、run7 連續上班 7 天以上、
+ *          shared 同一支手機同一天也幫別人簽的天數
  */
 function summary(ev, workers, recs, cfg){
   const mine = (recs || []).filter(r => r && r.ev === ev.id && r.date && !r.void);
   const days = [...new Set(daysOf(ev.start, ev.end).concat(mine.map(r => r.date)))].sort();
   const byW = new Map();
   for (const r of mine) { if (!byW.has(r.w)) byW.set(r.w, []); byW.get(r.w).push(r); }
-  const tot = {work:0, norm:0, ot1:0, ot2:0, pay:0, miss:0, over:0, people:0};
+  const z = () => ({work:0, norm:0, ot1:0, ot2:0, pay:0, miss:0, over:0, people:0, days:0});
+  const tot = z(), totT = z(), totI = z(), share = sharedDevices(mine);
   const rows = workers.map(w => {
-    const rate = rateOf(ev, w), cells = {}, t = {work:0, norm:0, ot1:0, ot2:0, pay:0, days:0, miss:0, over:0};
+    const inner = !!w.inner, rate = rateOf(ev, w), cells = {}, t = {work:0, norm:0, ot1:0, ot2:0, pay:0, days:0, miss:0, over:0, shared:0};
     const lowYears = new Set(), weeks = new Map();
     for (const r of (byW.get(w.id) || []).sort((a, b) => a.date < b.date ? -1 : 1)) {
       const c = dayCalc(r, rate);
-      cells[r.date] = {rec:r, c};
+      const sh = share.get(r.id) || null;
+      cells[r.date] = {rec:r, c, shared:sh};
+      if (sh) t.shared++;
       if (!c) continue;
       const y = +r.date.slice(0, 4), mw = minWage(cfg, y);
       if (rate > 0 && mw && rate < mw) lowYears.add(y);
@@ -97,12 +142,14 @@ function summary(ev, workers, recs, cfg){
     for (const d of worked) { run = prev && addDays(prev, 1) === d ? run + 1 : 1; best = Math.max(best, run); prev = d; }
     if (!Object.keys(cells).length && rate > 0) { const y = +String(ev.start || dayOf(Date.now())).slice(0, 4), mw = minWage(cfg, y); if (mw && rate < mw) lowYears.add(y); }
     const flags = {low:[...lowYears].map(y => ({y, mw:minWage(cfg, y)})), miss:t.miss, over:t.over,
-      week:[...weeks].filter(([, m]) => m > RULE.week).map(([k, m]) => ({week:k, work:m})), run7: best >= 7 ? best : 0};
-    if (t.days || t.miss) tot.people++;
-    tot.work += t.work; tot.norm += t.norm; tot.ot1 += t.ot1; tot.ot2 += t.ot2; tot.pay += t.pay; tot.miss += t.miss; tot.over += t.over;
-    return {w, rate, cells, tot:t, flags};
+      week:[...weeks].filter(([, m]) => m > RULE.week).map(([k, m]) => ({week:k, work:m})), run7: best >= 7 ? best : 0, shared:t.shared};
+    for (const T of [tot, inner ? totI : totT]) {
+      if (t.days || t.miss) T.people++;
+      T.work += t.work; T.norm += t.norm; T.ot1 += t.ot1; T.ot2 += t.ot2; T.pay += t.pay; T.miss += t.miss; T.over += t.over; T.days += t.days;
+    }
+    return {w, inner, rate, cells, tot:t, flags};
   });
-  return {days, rows, tot};
+  return {days, rows, tot, totT, totI};
 }
 
 /* ================= QR Code（位元組模式；照 ISO/IEC 18004，參考 Nayuki 的 QR Code generator 寫法） ================= */
@@ -255,6 +302,7 @@ function qrSvg(text, opt){
 }
 
 const TC = {TZ, pad, isDate, dayOf, hmOf, msOf, addDays, md, wd, daysOf, weekOf, RULE, MIN_WAGE, minWage, rateOf, hrs, fmtH, money, brkSet, dayCalc, summary,
+  nameKey, nameBase, findByName, sameNames, sharedDevices,
   qr, qrSvg, _qrInternals:{ECC_PER_BLOCK, NUM_BLOCKS, rawModules, dataCodewords, gfMul, rsDivisor, rsRemainder}};
 if (typeof module === 'object' && module.exports) module.exports = TC; else root.TempCore = TC;
 })(typeof window !== 'undefined' ? window : this);
