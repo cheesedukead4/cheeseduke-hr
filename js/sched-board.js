@@ -1257,7 +1257,8 @@ async function xlsxBlob(sheet, rows, widths){
   const sst = [], idx = new Map();
   let used = 0;
   const si = v => { const t = xesc(v); let i = idx.get(t); if (i === undefined) { i = sst.length; sst.push(t); idx.set(t, i); } used++; return i; };
-  const cell = (v, r, c) => (v == null || v === '') ? '' : `<c r="${colName(c) + (r + 1)}" s="1" t="s"><v>${si(v)}</v></c>`;
+  // 文字一律放 sharedStrings、儲存格格式「文字」（Apollo 只讀得懂這樣）；數字（typeof number，檔期臨時工的時數、金額 v124）才寫成數值，Excel 可以加總
+  const cell = (v, r, c) => (v == null || v === '') ? '' : typeof v === 'number' && isFinite(v) ? `<c r="${colName(c) + (r + 1)}"><v>${v}</v></c>` : `<c r="${colName(c) + (r + 1)}" s="1" t="s"><v>${si(v)}</v></c>`;
   const data = rows.map((row, r) => `<row r="${r + 1}">${row.map((v, c) => cell(v, r, c)).join('')}</row>`).join('');
   z.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>`);
   z.file('_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`);

@@ -123,11 +123,12 @@ const PERMS = [
   {id:'edit',    label:'人事資料編輯', desc:'填寫評語、錄取與推進流程、面試時段、批次整理、上傳證件'},
   {id:'pii',     label:'查看證件',     desc:'看證件照片與完整身分證字號'},
   {id:'routine', label:'例行工作設定', desc:'新增、修改、刪除每日／每週／每月項目（打勾不需要權限）'},
-  {id:'sched',   label:'班表管理',     desc:'匯入員工名單、產生部門填寫連結、修改、鎖定與匯出班表（沒有這個權限只能看班表）'}
+  {id:'sched',   label:'班表管理',     desc:'匯入員工名單、產生部門填寫連結、修改、鎖定與匯出班表（沒有這個權限只能看班表）'},
+  {id:'temp',    label:'檔期臨時工',   desc:'建立檔期與臨時工名單、看簽到、補登修改時間、時薪與應付薪資、匯出（沒有這個權限看不到這一頁）'}   // v124
 ];
 const PERM_LABEL = Object.fromEntries(PERMS.map(p => [p.id, p.label]));
-const VIEWS = ['overview','cal','recruit','pipeline','routine','apollo','manual','sched','users'];
-const BOX = {overview:'overview', cal:'cal', recruit:'pipeline', pipeline:'pipeline', routine:'routine', apollo:'apollo', manual:'manual', sched:'sched', users:'users'}; // 招募與新進人員共用同一個看板畫面
+const VIEWS = ['overview','cal','recruit','pipeline','routine','apollo','manual','sched','temp','users'];
+const BOX = {overview:'overview', cal:'cal', recruit:'pipeline', pipeline:'pipeline', routine:'routine', apollo:'apollo', manual:'manual', sched:'sched', temp:'temp', users:'users'}; // 招募與新進人員共用同一個看板畫面
 
 /* 起士公爵人事資料表：回覆試算表的標題（去掉空白）→ 欄位，同名欄位依出現順序對應 */
 const COLS = {
@@ -172,6 +173,7 @@ const isAdmin = () => !!AU && AU.isAdmin();
 const canEdit = () => !!AU && AU.can('edit');
 const canPii = () => !!AU && AU.can('pii');
 const canRoutine = () => !!AU && AU.can('routine');
+const canTemp = () => !!AU && AU.can('temp');   // v124 檔期臨時工
 const myName = () => (AU && (AU.name() || AU.email())) || '我';
 
 /* ================= 狀態 ================= */
@@ -1858,7 +1860,8 @@ function renderViews(){
     ['routine', '例行工作', S.loaded && left ? `未完成 ${left}` : ''],
     ...(canRoutine() ? [['apollo', 'Apollo<span class="vl"> 相關工作</span>', '']] : []),   // 2026-12-06：要讀 Apollo 的工具放在這一頁（手機只寫「Apollo」）
     ['manual', '工作手冊', S.loaded && M.meta && remN ? `${remN} 項到期` : ''],
-    ['sched', '班表', S.loaded && window.HRSched && HRSched.badge() ? `${HRSched.badge()} 部門待確認` : '']
+    ['sched', '班表', S.loaded && window.HRSched && HRSched.badge() ? `${HRSched.badge()} 部門待確認` : ''],
+    ...(canTemp() ? [['temp', '<span class="vl">檔期</span>臨時工', S.loaded && window.HRTemp && HRTemp.badge() ? `${HRTemp.badge()} 人上班中` : '']] : [])   // v124：有「檔期臨時工」權限才看得到（手機只寫「臨時工」）
   ];
   if (isAdmin()) tabs.push(['users', '管理', '']);
   // 徽章：桌機整句（未完成 7），手機只留數字和短字（7）；手機兩排排滿（css .views）
@@ -1891,7 +1894,7 @@ function renderFoot(){
   $('#foot').innerHTML = `${me}<span>${n} 筆人事資料 · ${rt} 項例行工作</span>`;
 }
 function showView(){
-  for (const k of ['overview','cal','pipeline','routine','apollo','manual','sched','users']) $('#' + k + '-view').hidden = BOX[S.view] !== k;
+  for (const k of ['overview','cal','pipeline','routine','apollo','manual','sched','temp','users']) $('#' + k + '-view').hidden = BOX[S.view] !== k;
 }
 
 /* ================= 招募／新進人員・勞健保（同一個看板畫面，欄位不同） ================= */
@@ -5399,6 +5402,7 @@ function render(){
   else if (S.view === 'manual') renderManual();
   else if (S.view === 'cal') renderCal();
   else if (S.view === 'sched' && window.HRSched) HRSched.render();
+  else if (S.view === 'temp' && window.HRTemp) HRTemp.render();
   else if (S.view === 'users') { if (!(document.activeElement && document.activeElement.closest && document.activeElement.closest('.job-ed, .tpl-ed, .ob-cfg, #at-text'))) renderUsers(); } // 正在編輯職缺條件時不重畫
   if (S.openId && !S.creating) refreshDrawer();
   if (S.imp && S.imp.rows.length) renderImportPreview();
@@ -5406,10 +5410,10 @@ function render(){
   if (!$('#rsm').hidden && !(document.activeElement && document.activeElement.closest && document.activeElement.closest('#rs-body input, #rs-body textarea'))) rsRender();   // 正在改篩選條件時不重畫
   pipeMark();
 }
-function viewFromHash(){ const h = location.hash.slice(1); return VIEWS.includes(h) && (h !== 'users' || isAdmin()) ? h : 'overview'; }
+function viewFromHash(){ const h = location.hash.slice(1); return VIEWS.includes(h) && (h !== 'users' || isAdmin()) && (h !== 'temp' || canTemp()) ? h : 'overview'; }
 function setView(v){
   const was = S.view;
-  S.view = VIEWS.includes(v) && (v !== 'users' || isAdmin()) ? v : 'overview';
+  S.view = VIEWS.includes(v) && (v !== 'users' || isAdmin()) && (v !== 'temp' || canTemp()) ? v : 'overview';
   if (S.view === 'apollo' && was !== 'apollo') APW.enter = true;   // v103：剛換到 Apollo 相關工作（正在做的那一步在這一頁就打開那一項）
   if (S.view !== 'recruit' && S.batch) { S.batch = false; S.sel.clear(); S.batchConfirm = false; }
   if (location.hash.slice(1) !== S.view) { try { history.replaceState(null, '', '#' + S.view); } catch {} }
@@ -6262,6 +6266,7 @@ ST.on((type, p) => {
 });
 AU.on(() => { U.list = null; schedule(); nagTick(); });
 if (window.HRSched) HRSched.init({toast: m => toast(m)});
+if (window.HRTemp) HRTemp.init({toast: m => toast(m)});
 if (window.HROff) HROff.init({toast: (m, u) => toast(m, u), canEdit, canPii, me: myName, hires: () => [...S.hires.values()], inCount: () => S.loaded ? [...S.hires.values()].filter(h => ACTIVE.includes(h.stage)).length : 0, render});
 S.view = viewFromHash();
 pullFromStore(); render();

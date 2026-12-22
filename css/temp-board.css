@@ -1,0 +1,70 @@
+/* 人事工作看板｜檔期臨時工頁（#temp，v124）— 色彩沿用 app.css 的變數（公爵綠主色、公爵金只當線條） */
+#temp-view{padding-bottom:24px}
+.tb-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:14px}
+.tb-evsel{display:flex;align-items:center;gap:8px;font-weight:700}
+.tb-evsel select{max-width:min(420px,70vw)}
+.tb-evinfo{font-size:13px;color:var(--ink-2)}
+.tb-tabs{margin-top:10px}
+.tb-card{margin-top:12px}
+.tb-card .ov-h{flex-wrap:wrap}
+.tb-card .ov-h .btn{margin-left:auto}
+.tb-sub{margin:0;font-size:12.5px;color:var(--ink-3)}
+.tb-sum{margin:0;font-size:14px;color:var(--ink-2)}
+.tb-sum b{color:var(--ink)}
+.tb-warn{color:var(--warn)}
+.tb-bad,.tb-sum b.tb-bad{color:var(--danger)}
+.tb-err{margin:0;padding:8px 10px;border-radius:8px;background:var(--danger-soft);color:var(--danger);font-size:13.5px;font-weight:500}
+.tb-alert{margin:0;padding:10px 12px;border-radius:10px;background:var(--warn-soft);color:var(--ink);font-size:13.5px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.tb-empty{margin:0;color:var(--ink-2)}
+.tb-form{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:flex-end}
+.tb-f{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:500;color:var(--ink-2);min-width:120px}
+.tb-f.wide{flex:1 1 220px}
+.tb-f .inp{color:var(--ink);font-weight:400;font-size:14.5px}
+.tb-chk{display:inline-flex;align-items:center;gap:6px;font-size:13.5px;cursor:pointer}
+.tb-chk input{width:16px;height:16px;accent-color:var(--accent);margin:0}
+.tb-f.tb-chk{flex-direction:row;align-self:center}
+.tb-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.tb-h3{margin:10px 0 0;font-family:var(--head);font-size:15px}
+.tb-add .btn{align-self:flex-end}
+.tb-paste{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--ink-2)}
+.tb-paste textarea{height:auto;padding:8px 10px;font-family:var(--mono);font-size:13.5px;resize:vertical}
+.tb-day{display:flex;align-items:center;gap:4px;margin-left:auto}
+.tb-day .inp{height:30px;font-size:13.5px}
+.tb-scroll{overflow-x:auto;border:1px solid var(--line);border-radius:10px}
+.tb-tbl{width:100%;border-collapse:collapse;font-size:13.5px}
+.tb-tbl th,.tb-tbl td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle;white-space:nowrap}
+.tb-tbl thead th{background:var(--col);font-size:12.5px;font-weight:700;color:var(--ink-2);position:sticky;top:0}
+.tb-tbl tbody tr:last-child > *{border-bottom:0}
+.tb-tbl tbody th{font-weight:700}
+.tb-t{font-variant-numeric:tabular-nums;text-align:right!important}
+.tb-tbl thead th:nth-child(n+2){text-align:center}
+.tb-list td .inp{height:32px;width:100%;min-width:90px}
+.tb-list td .tb-rate{width:90px;min-width:70px}
+.tb-list td{white-space:normal}
+.tb-list td .chip{display:inline-block;margin-top:3px}
+.tb-off > *{color:var(--ink-3)}
+.tb-stat td:last-child{white-space:normal;min-width:180px}
+.tb-total > *{background:var(--col);font-weight:700}
+.tb-det > td{background:var(--bg);padding:6px 10px 10px 26px}
+.tb-in{font-size:13px;background:var(--surface);border:1px solid var(--line);border-radius:8px}
+.tb-in td:last-child{white-space:normal}
+.tb-note{display:inline-block;font-size:12px;color:var(--ink-2);margin-right:6px}
+.tb-older{border-top:1px dashed var(--line);padding-top:10px}
+.tb-older h3{margin:0 0 4px;font-size:14px;color:var(--danger)}
+.tb-older ul{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:13.5px}
+.tb-qr{display:flex;flex-wrap:wrap;gap:16px 24px;align-items:flex-start}
+.tb-qr-img{width:min(260px,100%);flex:none;border:1px solid var(--line);border-radius:10px;padding:8px;background:#fff}
+.tb-qr-img svg{display:block;width:100%;height:auto}
+.tb-qr.off .tb-qr-img{opacity:.35}
+.tb-qr-side{flex:1 1 260px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.tb-qr-side p{margin:0}
+.tb-steps{margin:0;padding-left:1.3em;font-size:14px;line-height:1.8}
+.tb-url code{font-family:var(--mono);font-size:11.5px;color:var(--ink-3);word-break:break-all}
+.tb-danger{border-top:1px dashed var(--line);padding-top:10px}
+.tb-fix summary{cursor:pointer;font-size:13px;font-weight:500}
+.tb-fix ul{margin:6px 0 0;padding-left:1.2em;font-size:13px;display:flex;flex-direction:column;gap:4px}
+@media (max-width:640px){
+  .tb-day{margin-left:0;width:100%}
+  .tb-tbl th,.tb-tbl td{padding:6px 7px}
+  .tb-f{min-width:0;flex:1 1 40%}
+}

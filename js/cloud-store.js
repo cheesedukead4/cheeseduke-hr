@@ -18,6 +18,8 @@
  *      events          行事曆上自己新增的事項（日期、時間、事項、備註）
  *      links           工作手冊頁的常用連結（名稱、網址、說明）
  *      notify          LINE 定時通知（群組、什麼時候、內容）；雲端後端排程照這個發
+ *      tmp             檔期臨時工（v124）：檔期（kind: ev，含簽到連結代碼 t）、臨時工名單（kind: wk，含手機、時薪）、_cfg 基本工資
+ *      tmpp_YYYYMM     臨時工簽到紀錄：一人一天一筆（依上班那天分檔）；公開簽到頁 temp.html 由雲端後端寫入同一檔
  *      ot              加班補休時數週報（例行工作頁；一週一筆，id＝統計日，內容是算好的表，從 Apollo「假別時數」補休報表算的）；另有一筆 id＝_link 是主管唯讀連結代碼（ot.html，雲端後端 otInfo 讀）
  *  - 每類有雲端版本號；上傳時帶「我是根據哪一版改的」，有人搶先更新就先下載，以單筆（id）為單位三方合併後再上傳
  *  - 同一筆的同一個欄位被兩個人改成不同值時，以這台裝置的修改為準，並通知畫面提示
@@ -31,9 +33,9 @@
   var STORE = 'kv';
   var POLL_MS = 30000;
   var PUSH_DELAY_MS = 800;
-  var LABELS = { hires: '人事資料', routines: '例行工作項目', checks: '例行工作打勾', slots: '面試時段', recruit: '招募進度', jobs: '職缺條件', rsrules: '履歷篩選條件', manual: '工作清冊', outbox: '104 寄件匣', tpl: '訊息範本', chat: '104 聊聊', staff: '員工名單', depts: '部門班表連結', sched: '班表', events: '行事曆事項', links: '常用連結', notify: 'LINE 定時通知', ot: '加班補休時數', offboard: '離職人員', bday: '本月壽星' };
-  var MONTHLY = ['checks', 'sched'];   // 依日期年月分檔的種類（資料要有 date 欄位）
-  var KEY_RE = /^(hires|routines|slots|recruit|jobs|manual|outbox|tpl|chat|staff|depts|events|links|notify|ot|offboard|bday|rsrules|(checks|sched)_\d{6})$/;
+  var LABELS = { hires: '人事資料', routines: '例行工作項目', checks: '例行工作打勾', slots: '面試時段', recruit: '招募進度', jobs: '職缺條件', rsrules: '履歷篩選條件', manual: '工作清冊', outbox: '104 寄件匣', tpl: '訊息範本', chat: '104 聊聊', staff: '員工名單', depts: '部門班表連結', sched: '班表', events: '行事曆事項', links: '常用連結', notify: 'LINE 定時通知', ot: '加班補休時數', offboard: '離職人員', bday: '本月壽星', tmp: '檔期臨時工', tmpp: '臨時工簽到' };
+  var MONTHLY = ['checks', 'sched', 'tmpp'];   // 依日期年月分檔的種類（資料要有 date 欄位）
+  var KEY_RE = /^(hires|routines|slots|recruit|jobs|manual|outbox|tpl|chat|staff|depts|events|links|notify|ot|offboard|bday|rsrules|tmp|(checks|sched|tmpp)_\d{6})$/;
   var READONLY = ['recruit', 'chat'];   // 雲端後端寫的類別：只下載（manual 搬到看板後由看板編輯，2026-11-30 拿掉）
 
   var parts = Object.create(null);   // 類別 -> JSON 字串（目前本機值，陣列）
@@ -47,7 +49,7 @@
   var listeners = [];
   var idb = null;
 
-  function kindOf(key) { var m = /^(checks|sched)_\d{6}$/.exec(key); return m ? m[1] : key; }
+  function kindOf(key) { var m = /^(checks|sched|tmpp)_\d{6}$/.exec(key); return m ? m[1] : key; }
   function label(key) {
     var k = kindOf(key);
     if (MONTHLY.indexOf(k) >= 0) { var ym = key.slice(-6); return LABELS[k] + '（' + ym.slice(0, 4) + '/' + ym.slice(4) + '）'; }
