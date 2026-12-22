@@ -4,7 +4,10 @@
  * v125（2026-12-22，使用者：「手機的先不用 先輸入名字即可」）：不列名單（拿到連結的人看不到有誰），不用手機末 4 碼。
  *   讀檔期 POST action=tmpInfo（只回傳檔期名稱、地點、起訖日、今天日期）
  *   簽到 POST action=tmpPunch { t, n: 打的名字, k: 'in' | 'out', d: 這支手機的裝置代碼 }；時間用後端收到的時間，這裡不能改。
- *   名字對不上名單就請他找現場主管（不會自動新增）；名單有幾位只差註記（例如「王小明（A11）」「王小明（東橋）」）會回 choices 讓他選。
+ *   名單有幾位只差註記（例如「王小明（A11）」「王小明（東橋）」）會回 choices 讓他選。
+ * v126（使用者：「我這邊可以不用打名單只要他們打卡完就有資料」，雲端後端第 52 版）：名單上沒有的名字按「上班」→ 後端回 new →
+ *   請本人確認名字、選「臨時工／公司同事來支援」→ 再送 nw 就加進名單。換一支沒用過的手機簽同一個名字 → 後端回 same →
+ *   問「是不是同一個人」，是就送 same: 1，不是就請他在名字後面加註記。按「下班」找不到名字不會新增。
  * 這支手機記：上次打的名字、上次按的是上班還是下班（猜下一個要按哪個），裝置代碼（看板看得出同一支手機幫好幾個人簽）。
  */
 (function () {
@@ -30,7 +33,8 @@ const DEV = (() => {
 })();
 /** 這支手機幫哪些名字按過什麼（猜下一個要按哪個；最多記 20 個名字） */
 const lastMap = () => { try { const j = JSON.parse(lsGet(LAST_KEY) || '{}'); return j && typeof j === 'object' && !Array.isArray(j) ? j : {}; } catch { return {}; } };
-const st = {info:null, err:'', n:lsGet(ME_KEY), ask:'', pick:null, busy:'', msg:'', done:null, skew:0, loading:false};
+const st = {info:null, err:'', n:lsGet(ME_KEY), ask:'', pick:null, nw:null, same:null, busy:'', msg:'', done:null, skew:0, loading:false};
+const panel = () => !!(st.ask || st.pick || st.nw || st.same);
 
 async function api(action, body){
   const r = await fetch(URL_, {method:'POST', redirect:'follow', cache:'no-store', headers:{'Content-Type':'text/plain;charset=utf-8'},
@@ -96,14 +100,31 @@ function draw(box){
     </section>
     <section class="ap-sec">
       <h2><label for="tp-n">輸入你的名字</label></h2>
-      <div class="ap-f tp-nf"><input type="text" id="tp-n" value="${esc(st.n)}" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" placeholder="例如：王小明"${lock || st.ask || st.pick ? ' disabled' : ''}></div>
-      <p class="ap-hint">打人事登記的全名。名單上沒有你，請找現場主管。</p>
+      <div class="ap-f tp-nf"><input type="text" id="tp-n" value="${esc(st.n)}" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" placeholder="例如：王小明"${lock || panel() ? ' disabled' : ''}></div>
+      <p class="ap-hint">打你的全名；上班、下班要打一模一樣的名字。第一次簽到會請你選身分。</p>
     </section>
     ${st.pick ? `<section class="ap-sec tp-pick" aria-labelledby="tp-pick-h">
       <h2 id="tp-pick-h">你是哪一位？</h2>
       <p class="ap-hint">名單裡有幾位叫「${esc(n)}」，請選你自己。</p>
       <div class="tp-picks">${st.pick.choices.map(c => `<button class="tp-pk" type="button" data-tp="pick" data-n="${esc(c)}"${lock ? ' disabled' : ''}>${esc(c)}</button>`).join('')}</div>
       <button class="ob-b2" type="button" data-tp="cancel"${lock ? ' disabled' : ''}>都不是，回上一步</button>
+    </section>` : ''}
+    ${st.nw ? `<section class="ap-sec tp-pick" aria-labelledby="tp-new-h">
+      <h2 id="tp-new-h">第一次簽到：你是？</h2>
+      <p class="ap-hint">名單裡還沒有「<b>${esc(st.nw.name)}</b>」。請確認是<b>全名、沒有打錯</b>（打錯會變成另一個人），再選身分：</p>
+      <div class="tp-picks">
+        <button class="tp-pk" type="button" data-tp="nw" data-v="temp"${lock ? ' disabled' : ''}>臨時工</button>
+        <button class="tp-pk" type="button" data-tp="nw" data-v="inner"${lock ? ' disabled' : ''}>公司同事來支援</button>
+      </div>
+      <button class="ob-b2" type="button" data-tp="cancel"${lock ? ' disabled' : ''}>名字打錯了，回去改</button>
+    </section>` : ''}
+    ${st.same ? `<section class="ap-sec tp-pick" aria-labelledby="tp-same-h">
+      <h2 id="tp-same-h">你們是同一個人嗎？</h2>
+      <p class="ap-hint">這個檔期已經有一位「<b>${esc(st.same.name)}</b>」用別支手機簽到過。</p>
+      <div class="tp-picks">
+        <button class="tp-pk" type="button" data-tp="same"${lock ? ' disabled' : ''}>是，是我（換了手機）</button>
+        <button class="tp-pk" type="button" data-tp="notsame"${lock ? ' disabled' : ''}>不是，我是另一位</button>
+      </div>
     </section>` : ''}
     <div class="tp-acts">
       ${st.ask ? `<div class="tp-ask" role="alertdialog" aria-labelledby="tp-ask-q" aria-describedby="tp-ask-d">
@@ -112,7 +133,7 @@ function draw(box){
           <button class="tp-btn tp-${st.ask} next" type="button" data-tp="go"${lock ? ' disabled' : ''}>確定</button>
           <button class="tp-btn tp-no" type="button" data-tp="cancel"${lock ? ' disabled' : ''}>取消</button>
         </div>`
-      : st.pick ? '' : `<button class="tp-btn tp-in${next === 'in' ? ' next' : ''}" type="button" data-tp="in"${lock ? ' disabled' : ''}>上班</button>
+      : panel() ? '' : `<button class="tp-btn tp-in${next === 'in' ? ' next' : ''}" type="button" data-tp="in"${lock ? ' disabled' : ''}>上班</button>
       <button class="tp-btn tp-out${next === 'out' ? ' next' : ''}" type="button" data-tp="out"${lock ? ' disabled' : ''}>下班</button>`}
       ${st.msg ? `<p class="tp-err" role="alert">${esc(st.msg)}</p>` : ''}
       ${st.busy ? '<p class="tp-busy" role="status">送出中，請稍等…</p>' : ''}
@@ -127,6 +148,7 @@ function renderDone(box, ev){
     <h1>${esc(d.name)}　${d.k === 'in' ? '上班' : '下班'}${d.dup ? '' : '簽到完成'}</h1>
     <p class="when">${esc(d.at)}</p>
     ${d.dup ? `<p>${esc(d.message)}</p>` : d.k === 'out' ? `<p>今天上班 ${esc(d.in)}${d.y ? '（昨天）' : ''}、下班 ${esc(d.at)}，辛苦了！</p>` : '<p>下班時記得再掃一次 QR Code，按「下班」。</p>'}
+    ${d.added ? `<p class="tp-apollo">已經把「${esc(d.name)}」加進這個檔期的名單；下次簽到打一樣的名字就好。</p>` : ''}
     ${d.inner ? '<p class="tp-apollo"><b>Apollo 的上下班卡照常要打。</b>這裡只統計檔期支援的時數，不會寫進 Apollo。</p>' : ''}
     <p class="tp-ev-s">${esc(ev.name)}</p>
     <button class="ap-btn" type="button" data-tp="back">完成</button>
@@ -140,26 +162,28 @@ function ask(k){
   if (!clean(st.n)) { st.msg = '請先輸入你的名字'; render(); const j = $('#tp-n'); if (j) j.focus(); return; }
   st.msg = ''; st.ask = k; render();
 }
-async function punch(k, name){
+async function punch(k, name, extra){
   st.busy = k; st.msg = ''; render();
   try {
-    const j = await api('tmpPunch', {n:name, k, d:DEV});
+    const j = await api('tmpPunch', Object.assign({n:name, k, d:DEV}, extra || {}));
     lsSet(ME_KEY, j.name || name);
     remember(j.name || name, j.k || k);
     st.n = j.name || name;
-    st.done = {k:j.k || k, name:j.name || name, at:j.at, in:j.in, y:j.y, dup:!!j.dup, inner:!!j.inner, message:j.message || ''};
-    st.ask = ''; st.pick = null; st.busy = '';
+    st.done = {k:j.k || k, name:j.name || name, at:j.at, in:j.in, y:j.y, dup:!!j.dup, inner:!!j.inner, added:!!j.added, message:j.message || ''};
+    st.ask = ''; st.pick = null; st.nw = null; st.same = null; st.busy = '';
     render();
     return;
   } catch (e) {
     st.ask = '';
     if (e.code === 'pick' && e.j && Array.isArray(e.j.choices) && e.j.choices.length) { st.pick = {k, choices:e.j.choices.map(String)}; st.busy = ''; render(); return; }
-    st.pick = null;
+    if (e.code === 'new') { st.pick = null; st.nw = {k, name:(e.j && e.j.name) || name}; st.busy = ''; render(); const b = document.querySelector('[data-tp="nw"]'); if (b) b.focus(); return; }
+    if (e.code === 'same') { st.pick = null; st.same = {k, name:(e.j && e.j.name) || name, n:name}; st.busy = ''; render(); const b = document.querySelector('[data-tp="same"]'); if (b) b.focus(); return; }
+    st.pick = null; st.nw = null; st.same = null;
     st.msg = OLD.includes(e.code) ? '簽到系統還在更新，請先請現場負責人用紙本記下你的時間。' : e.message && !/fetch|network|json/i.test(e.message) ? e.message : '沒有送出（網路不穩）。請確認網路後再按一次；一直不行請找現場負責人。';
   }
   st.busy = '';
   render();
-  if (/找不到/.test(st.msg)) { const i = $('#tp-n'); if (i) { i.focus(); i.select(); } }
+  if (/找不到|停用/.test(st.msg)) { const i = $('#tp-n'); if (i) { i.focus(); i.select(); } }
 }
 
 document.addEventListener('click', e => {
@@ -168,7 +192,14 @@ document.addEventListener('click', e => {
   if (a === 'in' || a === 'out') ask(a);
   else if (a === 'go') punch(st.ask, clean(st.n));
   else if (a === 'pick') punch(st.pick.k, b.dataset.n);
-  else if (a === 'cancel') { st.ask = ''; st.pick = null; st.msg = ''; render(); const i = $('#tp-n'); if (i) i.focus(); }
+  else if (a === 'nw') punch(st.nw.k, st.nw.name, {nw:b.dataset.v});
+  else if (a === 'same') punch(st.same.k, st.same.n, {same:1});
+  else if (a === 'notsame') {
+    const nm = st.same.name; st.same = null;
+    st.msg = `請在名字後面加註記再按一次，例如「${nm}（A11）」或「${nm}2」，跟另一位分開。`;
+    render(); const i = $('#tp-n'); if (i) { i.focus(); const L = i.value.length; try { i.setSelectionRange(L, L); } catch {} }
+  }
+  else if (a === 'cancel') { st.ask = ''; st.pick = null; st.nw = null; st.same = null; st.msg = ''; render(); const i = $('#tp-n'); if (i) { i.focus(); i.select(); } }
   else if (a === 'back') { st.done = null; st.msg = ''; render(); }
   else if (a === 'reload') { st.err = ''; render(); load(); }
 });
@@ -182,11 +213,11 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.id === 'tp-n') { e.preventDefault(); ask(guessNext()); }
-  else if (e.key === 'Escape' && (st.ask || st.pick) && !st.busy) { st.ask = ''; st.pick = null; render(); const i = $('#tp-n'); if (i) i.focus(); }
+  else if (e.key === 'Escape' && panel() && !st.busy) { st.ask = ''; st.pick = null; st.nw = null; st.same = null; render(); const i = $('#tp-n'); if (i) i.focus(); }
 });
 // 時鐘每 15 秒更新；切回這個分頁時重新讀（檔期是否開放、時間校正）
 setInterval(() => { const c = $('#tp-clock'); if (c) c.textContent = tw(nowMs()).slice(11, 16); }, 15000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && st.info && !st.busy && !st.done && !st.ask) load(true); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && st.info && !st.busy && !st.done && !panel()) load(true); });
 render();
 if (T) load();
 })();

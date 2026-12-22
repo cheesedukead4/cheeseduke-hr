@@ -12,6 +12,9 @@
  * 掃現場的 QR Code（temp.html#t=代碼），打自己的名字按上班／下班（雲端後端第 51 版 tmpInfo／tmpPunch 寫進 tmpp）。
  * v125（同一天）：使用者「把公司內部支援的也加入但只需要計算時數」「手機的先不用 先輸入名字即可」→ 名單分臨時工／公司支援（從員工名單選），
  *   簽到只打名字；同一支手機同一天幫好幾個人簽會標出來（不擋）。公司支援不取代 Apollo 打卡、不寫回 Apollo。
+ * v126（同一天）：使用者「我這邊可以不用打名單只要他們打卡完就有資料」→ 名單可以不先建：名單上沒有的人第一次按「上班」會自己選臨時工／公司支援，
+ *   自動加進名單（auto，雲端後端第 52 版）；這裡標「新加入」等人事確認（chk）。名字打錯可以「合併」（紀錄搬過去、記下原本的名字），
+ *   亂簽的可以「移除」（gone：名單、統計都不列，紀錄還在，可以恢復）。名單 devs＝用過的手機（後端用來問「是不是同一個人」）。
  * 人事在這裡：建檔期、名單、看今天誰到了、補登／修改（一定要寫原因，本人按的原始時間不動）、統計時數和應付薪資、匯出 Excel、印 QR Code 海報。
  * 權限：temp（檔期臨時工）。沒有這個權限看不到這一頁（時薪、金額只有人事看得到；公開簽到頁不列名單）。
  * 計算規則在 temp-core.js（滿 4 小時扣 30 分休息、超過 8 小時照勞基法 ×1.34／×1.67、基本工資提醒）。
@@ -26,7 +29,7 @@ const EV_KEY = 'tmp_board_ev', TAB_KEY = 'tmp_board_tab';
 const lsGet = k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 const TABS = [['today', '今天'], ['list', '名單'], ['stat', '統計・薪資'], ['link', '簽到 QR Code'], ['set', '檔期設定']];
-const B = {ev:lsGet(EV_KEY), tab:TABS.some(t => t[0] === lsGet(TAB_KEY)) ? lsGet(TAB_KEY) : 'today', day:'', newEv:false, conf:'', confT:0, open:new Set(), edit:null, ctx:{}, paste:false, sq:'', manual:false};
+const B = {ev:lsGet(EV_KEY), tab:TABS.some(t => t[0] === lsGet(TAB_KEY)) ? lsGet(TAB_KEY) : 'today', day:'', newEv:false, conf:'', confT:0, open:new Set(), edit:null, wk:null, ctx:{}, paste:false, sq:'', manual:false};
 const toast = m => { if (B.ctx.toast) B.ctx.toast(m); };
 const can = () => !!AU && AU.can('temp');
 const me = () => (AU && (AU.name() || AU.email())) || '人資';
@@ -49,7 +52,10 @@ function curEv(){
   return all.find(e => e.id === B.ev) || all.find(e => e.start <= t && t <= (e.end || e.start)) || all.filter(e => e.start > t).sort((a, b) => a.start < b.start ? -1 : 1)[0] || all[0] || null;
 }
 const byOrder = (a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.name).localeCompare(String(b.name), 'zh-Hant');
-const workersAll = ev => ST.list('tmp').filter(x => x && x.kind === 'wk' && x.ev === ev.id && x.name).sort((a, b) => (+!!a.inner - +!!b.inner) || byOrder(a, b));   // 臨時工在前、公司支援在後
+const workersAny = ev => ST.list('tmp').filter(x => x && x.kind === 'wk' && x.ev === ev.id && x.name);
+const workersAll = ev => workersAny(ev).filter(w => !w.gone).sort((a, b) => (+!!a.inner - +!!b.inner) || byOrder(a, b));   // 臨時工在前、公司支援在後；移除、合併掉的不列
+const nameOf = (ev, id) => (workersAny(ev).find(w => w.id === id) || {}).name || '（已刪除）';
+const isNew = w => !!(w.auto && !w.chk);   // 簽到時自己加入、人事還沒確認
 const recsOf = ev => ST.list('tmpp').filter(r => r && r.ev === ev.id && r.date);
 const recOf = (d, wid) => ST.get('tmpp', d + '|' + wid);
 const isOpen = r => !!(r && !r.void && r.in > 0 && !(r.out > 0));
@@ -126,7 +132,7 @@ function renderBody(ev){
 function newEvForm(first){
   const t = today(), mw = TC.minWage(cfg(), +t.slice(0, 4));
   return `<div class="ov-h"><h2>${first ? '還沒有檔期：先建一個' : '新增檔期'}</h2></div>
-    ${hint('tb-new', '一個檔期（例如百貨週年慶、市集）一組名單、一個簽到 QR Code。', '建好以後到「名單」加臨時工和來支援的公司同事（只要名字），再到「簽到 QR Code」印海報貼在現場。大家用自己的手機掃碼、打自己的名字就能簽到，不用登入。')}
+    ${hint('tb-new', '一個檔期（例如百貨週年慶、市集）一組名單、一個簽到 QR Code。', '建好以後到「簽到 QR Code」印海報貼在現場。大家用自己的手機掃碼、打自己的名字就能簽到，不用登入。名單可以先在「名單」建，也可以不建：名單上沒有的人第一次簽到會選「臨時工」或「公司支援」，自動加進名單。')}
     <div class="tb-form">
       <label class="tb-f wide">檔期名稱<input class="inp" id="tb-n-name" data-keep="1" maxlength="40" placeholder="例如 新光 A11 週年慶"></label>
       <label class="tb-f wide">地點<input class="inp" id="tb-n-place" data-keep="1" maxlength="40" placeholder="例如 新光三越 A11 B2（選填）"></label>
@@ -147,15 +153,20 @@ function createEv(){
   const ev = {id:rid('te'), kind:'ev', name, place:v('tb-n-place').trim(), start, end, rate, t:newToken(), on:true, at:Date.now(), by:me()};
   ST.save('tmp', ev);
   B.ev = ev.id; lsSet(EV_KEY, ev.id); B.newEv = false; setTab('list');
-  toast(`已建立「${name}」，接著加名單`);
+  toast(`已建立「${name}」。名單可以先加，也可以讓大家第一次簽到時自己加入`);
 }
 
 /* ---------- 今天 ---------- */
-const KIND = w => w.inner ? `<span class="chip tb-inner">公司支援${w.dept ? '・' + esc(w.dept) : ''}</span>` : '';
+const KIND = w => (w.inner ? `<span class="chip tb-inner">公司支援${w.dept ? '・' + esc(w.dept) : ''}</span>` : '') + (isNew(w) ? ' <span class="chip warn tb-new">新加入</span>' : '');
+/** 簽到時自己加入、還沒確認的人：提醒列 */
+function newBar(ev){
+  const n = workersAll(ev).filter(isNew).length;
+  return n ? `<p class="tb-alert"><span>有 <b>${n}</b> 位是簽到時自己加入名單的，請看名字有沒有打錯、身分對不對。</span>${B.tab === 'list' ? `<button class="btn sm primary" type="button" data-tb="chkall">全部確認</button>` : `<button class="btn sm" type="button" data-tb-tab="list">到「名單」確認 →</button>`}</p>` : '';
+}
 /** 同一支手機也幫誰簽（看板提醒，不擋） */
 function shareChip(ev, r, sh){
   const ids = r && sh && sh.get(r.id); if (!ids || !ids.length) return '';
-  const nm = ids.map(id => (workersAll(ev).find(w => w.id === id) || {}).name || '（已刪除）');
+  const nm = ids.map(id => nameOf(ev, id));
   return ` <span class="chip warn" title="只靠名字就能幫別人簽，請確認是不是本人簽的">同一支手機也幫 ${esc(nm.slice(0, 3).join('、'))}${nm.length > 3 ? ` 等 ${nm.length} 人` : ''} 簽</span>`;
 }
 function todayHtml(ev){
@@ -163,8 +174,9 @@ function todayHtml(ev){
   const rows = ws.map(w => ({w, s:stateOf(ev, w, d)}));
   const cnt = k => rows.filter(x => x.s.k === k).length;
   const inRange = d >= ev.start && d <= (ev.end || ev.start), hol = window.HRHol && HRHol.names[d];
-  const older = recsOf(ev).filter(r => isOpen(r) && r.date < d && !(r.date === addDays(today(), -1) && Date.now() - r.in <= OPEN_MS)).sort((a, b) => a.date < b.date ? -1 : 1);
-  const wName = id => (workersAll(ev).find(w => w.id === id) || {}).name || '（已刪除）';
+  const live = new Set(workersAll(ev).map(w => w.id));
+  const older = recsOf(ev).filter(r => live.has(r.w) && isOpen(r) && r.date < d && !(r.date === addDays(today(), -1) && Date.now() - r.in <= OPEN_MS)).sort((a, b) => a.date < b.date ? -1 : 1);
+  const wName = id => nameOf(ev, id);
   const sh = TC.sharedDevices(recsOf(ev));
   const cell = (x) => {
     const r = x.s.r, c = r && r.in > 0 && r.out > 0 ? TC.dayCalc(r, rateOf(ev, x.w)) : null;
@@ -184,13 +196,14 @@ function todayHtml(ev){
       <input class="inp" type="date" id="tb-day" value="${esc(d)}" aria-label="日期">
       <button class="btn sm" type="button" data-tb="day|1" aria-label="後一天">›</button>
       ${d !== today() ? '<button class="btn sm" type="button" data-tb="day|0">今天</button>' : ''}</div></div>
+    ${newBar(ev)}
     <p class="tb-sum">${dmd(d)}${d === today() ? '・今天' : ''}${hol ? `・<b>${esc(hol)}</b>（政府放假日）` : ''}${inRange ? '' : '・<b class="tb-warn">不在檔期內</b>'}
       ・上班中 <b>${cnt('in')}</b>・已下班 <b>${cnt('out')}</b>${d === today() ? `・還沒來 <b>${cnt('none')}</b>` : ''}${cnt('miss') ? `・<b class="tb-bad">沒簽退 ${cnt('miss')}</b>` : ''}</p>
     ${ws.length ? `<div class="tb-scroll"><table class="tb-tbl"><thead><tr><th scope="col">姓名</th><th scope="col">上班</th><th scope="col">下班</th><th scope="col">休息</th><th scope="col">工時</th><th scope="col">狀態</th><th scope="col"><span class="vh">動作</span></th></tr></thead>
-      <tbody>${rows.map(cell).join('')}</tbody></table></div>` : `<p class="tb-empty">還沒有名單。<button class="link" type="button" data-tb-tab="list">到「名單」加人 →</button></p>`}
+      <tbody>${rows.map(cell).join('')}</tbody></table></div>` : `<p class="tb-empty">還沒有人簽到。名單可以不先建：大家掃 QR Code、打名字按「上班」就會自動加進來。<button class="link" type="button" data-tb-tab="link">印簽到 QR Code →</button></p>`}
     ${older.length ? `<div class="tb-older"><h3>之前沒簽退的（${older.length}）</h3><p class="tb-sub">沒有下班時間不能算時數和薪資，請問本人或現場負責人後補上。</p>
       <ul>${older.map(r => `<li>${dmd(r.date)} <b>${esc(wName(r.w))}</b> 上班 ${hmOf(r.in)} <button class="btn sm" type="button" data-tb="edit|${esc(r.date)}|${esc(r.w)}">補下班時間</button></li>`).join('')}</ul></div>` : ''}
-    ${hint('tb-today', '大家自己掃 QR Code、打名字簽到，這裡每 30 秒自動更新。', '按「補登」「修改」可以補打卡或改時間，一定要寫原因；本人按的原始時間會留著。休息後面有＊的是人事改過的分鐘數（沒有＊＝自動：滿 4 小時扣 30 分）。只靠名字就能幫別人簽，所以同一支手機同一天幫好幾個人簽會標「同一支手機也幫…簽」，請確認是不是本人。昨天晚上上班、還沒簽退的人，今天會顯示「上班中（昨天…）」，16 小時內本人還能自己按下班。')}`;
+    ${hint('tb-today', '大家自己掃 QR Code、打名字簽到，這裡每 30 秒自動更新。', '名單上沒有的人第一次簽到會自己選身分、自動加入，標「新加入」，請到「名單」確認。按「補登」「修改」可以補打卡或改時間，一定要寫原因；本人按的原始時間會留著。休息後面有＊的是人事改過的分鐘數（沒有＊＝自動：滿 4 小時扣 30 分）。只靠名字就能幫別人簽，所以同一支手機同一天幫好幾個人簽會標「同一支手機也幫…簽」，請確認是不是本人。昨天晚上上班、還沒簽退的人，今天會顯示「上班中（昨天…）」，16 小時內本人還能自己按下班。')}`;
 }
 
 /* ---------- 名單 ---------- */
@@ -207,12 +220,14 @@ function nameChips(w, iss){
 }
 function listHtml(ev){
   const ws = workersAll(ev), tw = ws.filter(w => !w.inner), iw = ws.filter(w => w.inner), iss = nameIssues(ws);
+  const gone = workersAny(ev).filter(w => w.gone).sort(byOrder);
   const mw = TC.minWage(cfg(), +String(ev.start || today()).slice(0, 4));
-  const del = w => { const cf = B.conf === 'del|' + w.id; return hasRecs(w.id) ? '<span class="tb-sub">有紀錄</span>' : `<button class="btn sm${cf ? ' danger-solid' : ' danger'}" type="button" data-tb="del|${esc(w.id)}">${cf ? '確定刪除？' : '刪除'}</button>`; };
-  const nameIn = w => `<input class="inp" id="tb-w-name-${esc(w.id)}" data-w="${esc(w.id)}" data-f="name" value="${esc(w.name)}" maxlength="30" aria-label="姓名">${nameChips(w, iss)}`;
+  const del = w => `${isNew(w) ? `<button class="btn sm primary" type="button" data-tb="chk|${esc(w.id)}" aria-label="確認 ${esc(w.name)}">確認</button> ` : ''}<button class="btn sm" type="button" data-tb="wk|${esc(w.id)}" aria-label="${esc(w.name)}：改身分、合併、移除">更多</button>`;
+  const nameIn = w => `<input class="inp" id="tb-w-name-${esc(w.id)}" data-w="${esc(w.id)}" data-f="name" value="${esc(w.name)}" maxlength="30" aria-label="姓名">${isNew(w) ? '<span class="chip warn tb-new" title="簽到時自己加入名單的">新加入</span>' : ''}${nameChips(w, iss)}`;
   const onIn = w => `<label class="tb-chk"><input type="checkbox" data-w="${esc(w.id)}" data-f="on"${w.on !== false ? ' checked' : ''}> <span class="vh">${esc(w.name)}</span>可以</label>`;
   return `<div class="ov-h"><h2>名單</h2><span class="tb-sub">${ws.filter(w => w.on !== false).length} 人可以簽到（臨時工 ${tw.filter(w => w.on !== false).length}、公司支援 ${iw.filter(w => w.on !== false).length}）</span></div>
-    ${hint('tb-list', '只要名字；簽到時本人打自己的名字（空白不管）。', '簽到頁不會列出名單，打的名字要跟這裡一樣才簽得到。同名的人請在名字後面加註記分開，例如「王小明（A11）」「王小明（東橋）」，簽到時打「王小明」會讓他選自己。有簽到紀錄的人不能刪除（出勤紀錄要保存 5 年），不用了取消勾「可以簽到」。')}
+    ${newBar(ev)}
+    ${hint('tb-list', '名單可以不先建：名單上沒有的人第一次簽到會自己選身分、自動加進來（標「新加入」）。', '想先建也可以，只要名字。簽到頁不會列出名單。自動加入的人請看名字有沒有打錯、身分對不對，再按「確認」；打錯的按「更多」→「合併」到正確的名字（紀錄會搬過去），亂簽的按「更多」→「移除」（名單和統計都不列，紀錄還留著）。同名的人請在名字後面加註記分開，例如「王小明（A11）」「王小明（東橋）」，簽到時打「王小明」會讓他選自己。不用了取消勾「可以簽到」。')}
     <h3 class="tb-h3">臨時工（算時數和薪資）</h3>
     <div class="tb-form tb-add">
       <label class="tb-f">姓名<input class="inp" id="tb-a-name" data-keep="1" maxlength="30"></label>
@@ -225,12 +240,12 @@ function listHtml(ev){
       <div class="tb-acts"><button class="btn primary" type="button" data-tb="paste-add">加入這些人</button><button class="btn" type="button" data-tb="paste">取消</button></div></div>` : ''}
     <p class="tb-err" id="tb-a-err" role="alert" hidden></p>
     <p class="tb-sub">時薪空白＝用檔期的預設時薪（${ev.rate ? esc(ev.rate) + ' 元' : '還沒設'}）；時薪只有這裡看得到。</p>
-    ${tw.length ? `<div class="tb-scroll"><table class="tb-tbl tb-list"><thead><tr><th scope="col">姓名</th><th scope="col">時薪</th><th scope="col">可以簽到</th><th scope="col"><span class="vh">刪除</span></th></tr></thead><tbody>
+    ${tw.length ? `<div class="tb-scroll"><table class="tb-tbl tb-list"><thead><tr><th scope="col">姓名</th><th scope="col">時薪</th><th scope="col">可以簽到</th><th scope="col"><span class="vh">動作</span></th></tr></thead><tbody>
       ${tw.map(w => { const r = rateOf(ev, w);
         return `<tr${w.on === false ? ' class="tb-off"' : ''}>
           <td>${nameIn(w)}</td>
           <td><input class="inp tb-rate" id="tb-w-rate-${esc(w.id)}" data-w="${esc(w.id)}" data-f="rate" value="${esc(w.rate || '')}" inputmode="decimal" placeholder="${ev.rate ? esc(ev.rate) : ''}" aria-label="${esc(w.name)}的時薪（空白＝檔期預設）">${r && mw && r < mw ? `<span class="chip danger">低於基本工資 ${mw}</span>` : ''}</td>
-          <td>${onIn(w)}</td><td>${del(w)}</td></tr>`; }).join('')}</tbody></table></div>` : '<p class="tb-empty">還沒有臨時工。在上面輸入姓名按「加入」。</p>'}
+          <td>${onIn(w)}</td><td>${del(w)}</td></tr>`; }).join('')}</tbody></table></div>` : '<p class="tb-empty">還沒有臨時工。可以在上面先加，或等他們第一次簽到自動加入。</p>'}
     <h3 class="tb-h3">公司支援（只算時數，不算薪資）</h3>
     <p class="tb-sub">公司同事來支援，一樣掃同一張 QR Code 簽到。這裡只統計支援檔期的時數，<b>不取代 Apollo 打卡、也不會寫進 Apollo</b>，請提醒同事 Apollo 的卡照常要打。</p>
     <div class="tb-form tb-add">
@@ -244,11 +259,14 @@ function listHtml(ev){
         <button class="btn primary" type="button" data-tb="add-inner">加入</button>
       </div></details>
     <p class="tb-err" id="tb-i-err" role="alert" hidden></p>
-    ${iw.length ? `<div class="tb-scroll"><table class="tb-tbl tb-list"><thead><tr><th scope="col">姓名</th><th scope="col">部門</th><th scope="col">可以簽到</th><th scope="col"><span class="vh">刪除</span></th></tr></thead><tbody>
+    ${iw.length ? `<div class="tb-scroll"><table class="tb-tbl tb-list"><thead><tr><th scope="col">姓名</th><th scope="col">部門</th><th scope="col">可以簽到</th><th scope="col"><span class="vh">動作</span></th></tr></thead><tbody>
       ${iw.map(w => `<tr${w.on === false ? ' class="tb-off"' : ''}>
           <td>${nameIn(w)}</td>
           <td><input class="inp" id="tb-w-dept-${esc(w.id)}" data-w="${esc(w.id)}" data-f="dept" value="${esc(w.dept || '')}" maxlength="20" aria-label="${esc(w.name)}的部門"></td>
-          <td>${onIn(w)}</td><td>${del(w)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="tb-empty">還沒有來支援的同事。</p>'}`;
+          <td>${onIn(w)}</td><td>${del(w)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="tb-empty">還沒有來支援的同事。</p>'}
+    ${gone.length ? `<details class="tb-fix tb-gone"><summary>已移除、合併掉的名字（${gone.length}）</summary><ul>${gone.map(w => `<li><b>${esc(w.name)}</b>${w.inner ? '（公司支援）' : ''}　${w.mergedTo ? `已合併到「${esc(nameOf(ev, w.mergedTo))}」` : '已移除'}・${esc(when(w.goneAt))} ${esc(w.goneBy || '')}
+      ${w.mergedTo ? '' : ` <button class="btn sm" type="button" data-tb="undo|${esc(w.id)}">恢復</button>`}</li>`).join('')}</ul>
+      <p class="tb-sub">這些名字不能再用來簽到。移除的人簽到紀錄還留著，按「恢復」會回到名單和統計。</p></details>` : ''}`;
 }
 /** 員工名單（班表頁匯入的 staff，在職的）搜尋結果；已經在這個檔期名單上的不列 */
 function staffPicks(ev){
@@ -323,6 +341,7 @@ function flagChips(f){
   f.week.forEach(x => a.push(`<span class="chip warn">${md(x.week)} 那週 ${H(x.work)} 小時（超過 40）</span>`));
   if (f.run7) a.push(`<span class="chip warn">連續上班 ${f.run7} 天</span>`);
   if (f.shared) a.push(`<span class="chip warn">同一支手機也幫別人簽 ${f.shared} 天</span>`);
+  if (f.noRate) a.push('<span class="chip danger">沒有時薪，沒算錢</span>');
   return a.join(' ');
 }
 function statHtml(ev){
@@ -337,7 +356,7 @@ function statHtml(ev){
       ${ds.map(d => { const {rec:r, c, shared} = row.cells[d];
         const note = [c && c.miss === 'out' ? `沒簽退（沒算${pay ? '錢' : '時數'}）` : '', c && c.over ? '超過 12 小時' : '', hol(d) ? `政府放假日：${hol(d)}` : '', shared ? '同一支手機也幫別人簽' : '', r.fix && r.fix.length ? '人事改過：' + r.fix.map(f => f.why).join('；') : ''].filter(Boolean);
         return `<tr><td>${dmd(d)}</td><td class="tb-t">${r.in > 0 ? hmOf(r.in) : ''}</td><td class="tb-t">${outText(r)}</td><td class="tb-t">${c && !c.miss ? c.brk + ' 分' + (c.auto ? '' : '＊') : ''}</td>
-          <td class="tb-t">${c && !c.miss ? H(c.work) : ''}</td><td class="tb-t">${c && c.ot1 ? H(c.ot1) : ''}</td><td class="tb-t">${c && c.ot2 ? H(c.ot2) : ''}</td>${pay ? `<td class="tb-t">${c && !c.miss ? TC.money(c.pay) : ''}</td>` : ''}
+          <td class="tb-t">${c && !c.miss ? H(c.work) : ''}</td><td class="tb-t">${c && c.ot1 ? H(c.ot1) : ''}</td><td class="tb-t">${c && c.ot2 ? H(c.ot2) : ''}</td>${pay ? `<td class="tb-t">${c && !c.miss ? (row.rate ? TC.money(c.pay) : '沒算') : ''}</td>` : ''}
           <td>${note.map(n => `<span class="tb-note">${esc(n)}</span>`).join('')} <button class="btn sm" type="button" data-tb="edit|${esc(d)}|${esc(row.w.id)}">修改</button></td></tr>`; }).join('') || `<tr><td colspan="${pay ? 9 : 8}">沒有簽到紀錄</td></tr>`}
       </tbody></table></td></tr>`;
   };
@@ -346,13 +365,14 @@ function statHtml(ev){
   const totCells = x => `<td class="tb-t">${x.days}</td><td class="tb-t">${H(x.work)}</td><td class="tb-t">${H(x.norm)}</td><td class="tb-t">${H(x.ot1)}</td><td class="tb-t">${H(x.ot2)}</td>`;
   const head = '<th scope="col">姓名</th><th scope="col">天數</th><th scope="col">工時</th><th scope="col">正常</th><th scope="col">加班 ×1.34</th><th scope="col">加班 ×1.67</th>';
   return `<div class="ov-h"><h2>時數與應付薪資</h2><button class="btn primary sm" type="button" data-tb="xlsx"${sm.rows.length ? '' : ' disabled'}>匯出 Excel</button></div>
-    <p class="tb-sum">${dmd(ev.start)}–${dmd(ev.end || ev.start)}・臨時工 <b>${T.people}</b> 人 <b>${H(T.work)}</b> 小時（加班 ×1.34 <b>${H(T.ot1)}</b>、×1.67 <b>${H(T.ot2)}</b>）・應付合計 <b>${TC.money(T.pay)}</b> 元
+    <p class="tb-sum">${dmd(ev.start)}–${dmd(ev.end || ev.start)}・臨時工 <b>${T.people}</b> 人 <b>${H(T.work)}</b> 小時（加班 ×1.34 <b>${H(T.ot1)}</b>、×1.67 <b>${H(T.ot2)}</b>）・應付合計 <b>${TC.money(T.pay)}</b> 元${T.noRate ? `<b class="tb-bad">（不含 ${T.noRate} 位沒有時薪的）</b>` : ''}
       ${rI.length ? `｜公司支援 <b>${I.people}</b> 人 <b>${H(I.work)}</b> 小時｜總工時 <b>${H(sm.tot.work)}</b> 小時` : ''}${sm.tot.miss ? `・<b class="tb-bad">沒簽退 ${sm.tot.miss} 筆沒算</b>` : ''}</p>
+    ${T.noRate ? `<p class="tb-alert"><span>${T.noRate} 位臨時工沒有時薪，應付金額沒算他們。${ev.rate ? '請到「名單」填他們的時薪。' : '這個檔期還沒設預設時薪（自動加入的臨時工都用預設時薪）。'}</span><button class="btn sm" type="button" data-tb-tab="${ev.rate ? 'list' : 'set'}">${ev.rate ? '到「名單」填 →' : '到「檔期設定」填預設時薪 →'}</button></p>` : ''}
     ${holDays.length ? `<p class="tb-alert">${holDays.map(d => `${dmd(d)} ${esc(hol(d))}`).join('、')} 有人上班：如果是勞基法的國定假日，臨時工出勤要加倍發工資，這裡沒有自動算，請自己確認。</p>` : ''}
     <h3 class="tb-h3">臨時工</h3>
     ${rT.length ? `<div class="tb-scroll"><table class="tb-tbl tb-stat"><thead><tr>${head}<th scope="col">時薪</th><th scope="col">應付（元）</th><th scope="col">提醒</th></tr></thead><tbody>
       ${rT.map(row => `<tr>${nameCell(row)}${hrsCells(row.tot)}
-          <td class="tb-t">${row.rate ? esc(row.rate) : '<span class="chip danger">沒設</span>'}</td><td class="tb-t"><b>${TC.money(row.tot.pay)}</b></td><td>${flagChips(row.flags)}</td></tr>${B.open.has(row.w.id) ? detail(row, 9) : ''}`).join('')}
+          <td class="tb-t">${row.rate ? esc(row.rate) : '<span class="chip danger">沒設</span>'}</td><td class="tb-t">${row.flags.noRate ? '沒算' : `<b>${TC.money(row.tot.pay)}</b>`}</td><td>${flagChips(row.flags)}</td></tr>${B.open.has(row.w.id) ? detail(row, 9) : ''}`).join('')}
       <tr class="tb-total"><th scope="row">臨時工合計</th>${totCells(T)}<td></td><td class="tb-t"><b>${TC.money(T.pay)}</b></td><td></td></tr>
       </tbody></table></div>` : '<p class="tb-empty">沒有臨時工。</p>'}
     ${rI.length ? `<h3 class="tb-h3">公司支援（只算時數）</h3>
@@ -378,15 +398,15 @@ async function exportXlsx(){
       for (const d of ds) {
         const {rec:r, c, shared} = row.cells[d], ok = c && !c.miss;
         const note = [c && c.miss === 'out' ? `沒簽退（沒算${inner ? '時數' : '錢'}）` : '', c && c.over ? '超過 12 小時' : '', ok && !c.auto ? '休息人事改過' : '', hol(d) ? '政府放假日：' + hol(d) : '', shared ? '同一支手機也幫別人簽' : '', r.fix && r.fix.length ? '人事修改：' + r.fix.map(f => f.why).join('；') : ''].filter(Boolean).join('；');
-        rows.push([kind, row.w.name, dept, d, wd(d), r.in > 0 ? hmOf(r.in) : '', outText(r), ok ? c.brk : '', ok ? h2(c.work) : '', ok ? h2(c.norm) : '', ok ? h2(c.ot1) : '', ok ? h2(c.ot2) : '', inner ? '' : row.rate || '', inner || !ok ? '' : c.pay, note]);
+        rows.push([kind, row.w.name, dept, d, wd(d), r.in > 0 ? hmOf(r.in) : '', outText(r), ok ? c.brk : '', ok ? h2(c.work) : '', ok ? h2(c.norm) : '', ok ? h2(c.ot1) : '', ok ? h2(c.ot2) : '', inner ? '' : row.rate || '', inner || !ok || !row.rate ? '' : c.pay, note]);
       }
-      const x = row.tot, fl = [row.flags.low.map(l => `時薪低於 ${l.y} 年基本工資 ${l.mw}`).join('、'), row.flags.week.length ? '一週超過 40 小時' : '', row.flags.run7 ? `連續上班 ${row.flags.run7} 天` : ''].filter(Boolean).join('；');
-      rows.push([kind, row.w.name + ' 小計', dept, `${x.days} 天`, '', '', '', '', h2(x.work), h2(x.norm), h2(x.ot1), h2(x.ot2), inner ? '' : row.rate || '', inner ? '' : x.pay, fl]);
+      const x = row.tot, fl = [row.flags.noRate ? '沒有時薪，沒算錢' : '', row.flags.low.map(l => `時薪低於 ${l.y} 年基本工資 ${l.mw}`).join('、'), row.flags.week.length ? '一週超過 40 小時' : '', row.flags.run7 ? `連續上班 ${row.flags.run7} 天` : ''].filter(Boolean).join('；');
+      rows.push([kind, row.w.name + ' 小計', dept, `${x.days} 天`, '', '', '', '', h2(x.work), h2(x.norm), h2(x.ot1), h2(x.ot2), inner ? '' : row.rate || '', inner || row.flags.noRate ? '' : x.pay, fl]);
     }
   };
   const rT = sm.rows.filter(r => !r.inner), rI = sm.rows.filter(r => r.inner), T = sm.totT, I = sm.totI;
   const span = `${ev.name}（${ev.start}～${ev.end}）`;
-  if (rT.length) { block(rT, false); rows.push(['臨時工', '臨時工合計', '', `${T.people} 人`, '', '', '', '', h2(T.work), h2(T.norm), h2(T.ot1), h2(T.ot2), '', T.pay, span]); }
+  if (rT.length) { block(rT, false); rows.push(['臨時工', '臨時工合計', '', `${T.people} 人`, '', '', '', '', h2(T.work), h2(T.norm), h2(T.ot1), h2(T.ot2), '', T.pay, span + (T.noRate ? `；不含 ${T.noRate} 位沒有時薪的` : '')]); }
   if (rI.length) { block(rI, true); rows.push(['公司支援', '公司支援合計', '', `${I.people} 人`, '', '', '', '', h2(I.work), h2(I.norm), h2(I.ot1), h2(I.ot2), '', '', '只算時數，不算薪資、不寫進 Apollo']); }
   rows.push(['', '總工時', '', `${sm.tot.people} 人`, '', '', '', '', h2(sm.tot.work), h2(sm.tot.norm), h2(sm.tot.ot1), h2(sm.tot.ot2), '', '', span]);
   try {
@@ -421,7 +441,7 @@ function linkHtml(ev){
       <button class="btn sm${cf === 'regen' ? ' danger-solid' : ''}" type="button" data-tb="regen">${cf === 'regen' ? '確定換新？舊的 QR Code 馬上不能用' : '換新的 QR Code'}</button>
       ${off ? '' : `<button class="btn sm danger" type="button" data-tb="off">${cf === 'off' ? '確定停用簽到？' : '停用簽到'}</button>`}
     </div>
-    ${hint('tb-link', '一個檔期一個 QR Code；臨時工和公司支援的同事都掃這一張。連結不用登入，簽到頁不會列出名單。', '本人打自己的名字（要跟名單上的一樣，空白不管）。同一支手機名字打錯 5 次會鎖 15 分鐘。只靠名字就能幫別人代簽，所以每一筆都記下是哪一支手機按的，同一支手機同一天幫好幾個人簽，「今天」「統計」會標出來。時薪、金額不會出現在簽到頁。QR Code 外流（例如被拍照傳出去）就按「換新的 QR Code」，舊的馬上失效，再重新印海報。檔期結束後簽到頁就不能再簽「上班」；不用了可以停用。上下班時間用系統收到的時間，本人不能改。')}`;
+    ${hint('tb-link', '一個檔期一個 QR Code；臨時工和公司支援的同事都掃這一張。連結不用登入，簽到頁不會列出名單。', '本人打自己的名字（空白不管）。名單上沒有的名字，第一次按「上班」會請他確認名字、選臨時工或公司支援，自動加進名單（同一支手機一天最多加 5 個名字）；按「下班」打錯名字不會新增，同一支手機打錯 5 次鎖 15 分鐘。同一個名字換一支手機簽，會問他是不是同一個人。只靠名字就能幫別人代簽，所以每一筆都記下是哪一支手機按的，同一支手機同一天幫好幾個人簽，「今天」「統計」會標出來。時薪、金額不會出現在簽到頁。QR Code 外流（例如被拍照傳出去）就按「換新的 QR Code」，舊的馬上失效，再重新印海報。檔期結束後簽到頁就不能再簽「上班」；不用了可以停用。上下班時間用系統收到的時間，本人不能改。')}`;
 }
 function poster(ev){
   const url = linkOf(ev.t), svg = TC.qrSvg(url, {label:'簽到 QR Code'});
@@ -474,11 +494,10 @@ function saveEv(patch){
 function openEdit(d, wid){
   const ev = curEv(), w = ev && workersAll(ev).find(x => x.id === wid);
   if (!w || !TC.isDate(d)) return;
-  B.edit = {d, wid, back:document.activeElement};
-  let m = document.getElementById('tbm');
-  if (!m) { m = document.createElement('div'); m.className = 'modal'; m.id = 'tbm'; document.body.appendChild(m); bindModal(m); }
+  B.wk = null; B.edit = {d, wid, back:document.activeElement};
+  const m = modalEl();
   const r = recOf(d, wid) || {}, nextDay = r.out > 0 && dayOf(r.out) !== d;
-  const sh = r.id ? TC.sharedDevices(recsOf(ev)).get(r.id) : null, shN = (sh || []).map(id => (workersAll(ev).find(x => x.id === id) || {}).name || '（已刪除）');
+  const sh = r.id ? TC.sharedDevices(recsOf(ev)).get(r.id) : null, shN = (sh || []).map(id => nameOf(ev, id));
   const orig = (r.in0 || r.out0 ? `本人簽到 ${r.in0 ? hmOf(r.in0) : '—'}、簽退 ${r.out0 ? hmOf(r.out0) + (dayOf(r.out0) !== d ? '（隔天）' : '') : '—'}` : '本人沒有用簽到頁簽到')
     + (shN.length ? `・同一支手機這天也幫 ${shN.join('、')} 簽` : '');
   m.innerHTML = `<div class="scrim" data-tbm="close"></div>
@@ -505,8 +524,97 @@ function openEdit(d, wid){
 }
 function closeEdit(){
   const m = document.getElementById('tbm'); if (m) m.hidden = true;
-  const back = B.edit && B.edit.back; B.edit = null;
+  const back = (B.edit && B.edit.back) || (B.wk && B.wk.back); B.edit = null; B.wk = null;
   if (back && back.isConnected) back.focus();
+}
+function modalEl(){
+  let m = document.getElementById('tbm');
+  if (!m) { m = document.createElement('div'); m.className = 'modal'; m.id = 'tbm'; document.body.appendChild(m); bindModal(m); }
+  return m;
+}
+/** 名單上一個人：改身分、合併到別的名字、移除／刪除 */
+function openWk(wid, keepBack){
+  const ev = curEv(), w = ev && workersAll(ev).find(x => x.id === wid);
+  if (!w) { closeEdit(); return; }
+  const back = keepBack && B.wk ? B.wk.back : document.activeElement;
+  B.edit = null; B.wk = {wid, back, conf:''};
+  const m = modalEl(), recs = ST.list('tmpp').filter(r => r && r.w === wid), days = recs.filter(r => !r.void && r.in > 0).length;
+  const others = workersAll(ev).filter(x => x.id !== wid);
+  const src = w.auto ? `簽到時自己加入（${when(w.at)}）` : `${esc(w.by || '')} 加入（${when(w.at)}）`;
+  m.innerHTML = `<div class="scrim" data-tbm="close"></div>
+    <div class="m-panel narrow" role="dialog" aria-modal="true" aria-labelledby="tbm-title">
+      <div class="p-head"><div class="p-title"><h2 id="tbm-title">${esc(w.name)}</h2></div><button class="btn icon" type="button" data-tbm="close" aria-label="關閉">✕</button></div>
+      <div class="m-body">
+        <p class="tb-sub">${src}・簽到 ${days} 天${(w.devs || []).length ? `・用過 ${w.devs.length} 支手機` : ''}${w.chk ? `・${esc(w.chkBy || '')} 確認過` : ''}</p>
+        <h3 class="tb-h3">身分</h3>
+        <p>現在是<b>${w.inner ? '公司支援（只算時數）' : '臨時工（算時數和薪資）'}</b>
+          <button class="btn sm" type="button" data-tbm="kind">${w.inner ? '改成臨時工' : '改成公司支援'}</button></p>
+        <h3 class="tb-h3">合併（名字打錯、同一個人有兩個名字）</h3>
+        ${others.length ? `<div class="tb-form"><label class="tb-f wide">把「${esc(w.name)}」的簽到紀錄搬到<select class="inp" id="tbm-to"><option value="">選正確的名字</option>${others.map(x => `<option value="${esc(x.id)}">${esc(x.name)}${x.inner ? '（公司支援）' : ''}</option>`).join('')}</select></label>
+          <button class="btn sm" type="button" data-tbm="merge">合併</button></div>
+          <p class="tb-sub">合併後「${esc(w.name)}」從名單拿掉、不能再用來簽到；每一筆紀錄會記下原本的名字。</p>` : '<p class="tb-sub">名單上沒有別人可以合併。</p>'}
+        <h3 class="tb-h3">${recs.length ? '移除' : '刪除'}</h3>
+        <p><button class="btn sm danger" type="button" data-tbm="gone">${recs.length ? '從名單和統計移除' : '刪除'}</button></p>
+        <p class="tb-sub">${recs.length ? '例如亂簽的、不是我們的人。簽到紀錄還留著（出勤紀錄要保存 5 年），可以在名單最下面「已移除」恢復。' : '還沒有簽到紀錄，可以直接刪除。'}</p>
+        <p class="tb-err" id="tbm-err" role="alert" hidden></p>
+      </div>
+      <div class="m-foot"><button class="btn" type="button" data-tbm="close">關閉</button></div>
+    </div>`;
+  m.hidden = false;
+  const f = m.querySelector('[data-tbm="kind"]'); if (f) f.focus();
+}
+/** 兩次確認：第一次按改字，5 秒內再按才做 */
+function wkConfirm(b, key, text){
+  const W = B.wk;
+  if (W.conf === key && Date.now() - W.confT < 5000) { W.conf = ''; return true; }
+  W.conf = key; W.confT = Date.now(); b.dataset.t0 = b.dataset.t0 || b.textContent; b.textContent = text; b.classList.add('danger-solid');
+  setTimeout(() => { if (B.wk === W && W.conf === key && Date.now() - W.confT >= 5000) { W.conf = ''; b.textContent = b.dataset.t0; b.classList.remove('danger-solid'); } }, 5100);
+  return false;
+}
+function wkAct(k, b){
+  const ev = curEv(), W = B.wk, w = ev && W && workersAll(ev).find(x => x.id === W.wid);
+  if (!w) { closeEdit(); return; }
+  const err = document.getElementById('tbm-err'), fail = m => { err.textContent = m; err.hidden = false; };
+  const stamp = {updatedAt:Date.now(), updatedBy:me()};
+  if (k === 'kind') {
+    const nw = Object.assign({}, w, stamp, {inner:!w.inner});
+    if (nw.inner) {
+      const base = TC.nameBase(TC.nameKey(w.name));   // 「王小明（A11）」用「王小明」對員工名單
+      const hit = ST.list('staff').filter(x => x && x.id && x.on !== false && TC.nameKey(x.name) === base);
+      if (hit.length === 1 && !nw.sid) { nw.sid = hit[0].id; nw.dept = nw.dept || String(hit[0].dept || '').slice(0, 20); }
+    } else if (nw.rate == null) nw.rate = '';
+    ST.save('tmp', nw);
+    toast(nw.inner ? `${w.name} 改成公司支援（只算時數）` : `${w.name} 改成臨時工${rateOf(ev, nw) ? '' : '；還沒有時薪，請填'}`);
+    render(); openWk(w.id, true);
+  } else if (k === 'merge') {
+    const to = (document.getElementById('tbm-to') || {}).value, dst = to && workersAll(ev).find(x => x.id === to);
+    if (!dst) return fail('請先選要合併到哪一個名字。');
+    const mine = ST.list('tmpp').filter(r => r && r.w === w.id), clash = [];
+    const move = [], drop = [];
+    for (const r of mine) {
+      if (r.void) continue;   // 作廢的留在原本的名字下
+      const o = recOf(r.date, dst.id);
+      if (o && !o.void) { clash.push(r.date); continue; }
+      const nr = Object.assign({}, r, {id:r.date + '|' + dst.id, w:dst.id, w0:w.id, n0:w.name}, stamp);
+      nr.fix = (Array.isArray(r.fix) ? r.fix : []).concat([{at:Date.now(), by:me(), why:`合併名字：「${w.name}」→「${dst.name}」`, chg:''}]);
+      move.push(nr); drop.push(r.id);
+      if (o && o.void) { move.push(Object.assign({}, o, {id:o.date + '|' + w.id, w:w.id}, stamp)); }   // 對方那天作廢的換過來，兩筆都留著
+    }
+    if (clash.length) return fail(`這幾天兩個名字都有簽到，不能直接合併：${clash.sort().map(md).join('、')}。請先到「修改」把多的那一天作廢再合併。`);
+    if (!wkConfirm(b, 'merge', `確定把「${w.name}」合併到「${dst.name}」？`)) return;
+    if (move.length) ST.saveMany('tmpp', move);
+    const keepIds = new Set(move.map(r => r.id)), del = drop.filter(id => !keepIds.has(id));
+    if (del.length) ST.removeMany('tmpp', del);
+    const devs = [...new Set([].concat(dst.devs || [], w.devs || []))].slice(-5);
+    ST.saveMany('tmp', [Object.assign({}, dst, stamp, {devs}), Object.assign({}, w, stamp, {on:false, gone:true, mergedTo:dst.id, goneAt:Date.now(), goneBy:me()})]);
+    closeEdit(); toast(`已把「${w.name}」合併到「${dst.name}」（${drop.length} 天紀錄）`); render();
+  } else if (k === 'gone') {
+    const has = hasRecs(w.id);
+    if (!wkConfirm(b, 'gone', has ? `確定移除「${w.name}」？` : `確定刪除「${w.name}」？`)) return;
+    if (has) ST.save('tmp', Object.assign({}, w, stamp, {on:false, gone:true, goneAt:Date.now(), goneBy:me()}));
+    else ST.remove('tmp', w.id);
+    closeEdit(); toast(has ? `已移除「${w.name}」，紀錄還留著` : `已刪除「${w.name}」`); render();
+  }
 }
 function saveEdit(){
   const E = B.edit; if (!E) return;
@@ -546,18 +654,19 @@ function saveEdit(){
   render();
 }
 function bindModal(m){
-  m.addEventListener('click', e => { const b = e.target.closest('[data-tbm]'); if (!b) return; if (b.dataset.tbm === 'close') closeEdit(); else if (b.dataset.tbm === 'save') saveEdit(); });
+  m.addEventListener('click', e => { const b = e.target.closest('[data-tbm]'); if (!b) return; const k = b.dataset.tbm; if (k === 'close') closeEdit(); else if (k === 'save') saveEdit(); else if (B.wk) wkAct(k, b); });
   m.addEventListener('keydown', e => {
     if (e.key === 'Escape') { e.preventDefault(); closeEdit(); return; }
-    if (e.key === 'Enter' && e.target.matches('input:not([type="checkbox"])')) { e.preventDefault(); saveEdit(); return; }
+    if (e.key === 'Enter' && B.edit && e.target.matches('input:not([type="checkbox"])')) { e.preventDefault(); saveEdit(); return; }
     if (e.key === 'Tab') {   // 鍵盤焦點留在對話框裡
-      const f = [...m.querySelectorAll('button, input, summary')].filter(x => !x.disabled && x.offsetParent !== null);
+      const f = [...m.querySelectorAll('button, input, select, summary')].filter(x => !x.disabled && x.offsetParent !== null);
       if (!f.length) return;
       if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
       else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
     }
   });
   m.addEventListener('input', () => { const er = document.getElementById('tbm-err'); if (er) er.hidden = true; });
+  m.addEventListener('change', () => { const er = document.getElementById('tbm-err'); if (er) er.hidden = true; });
 }
 
 /* ---------- 事件 ---------- */
@@ -603,7 +712,19 @@ function onAct(a, el){
     if (bad.length) { const t2 = document.getElementById('tb-paste'); if (t2) t2.value = bad.join('\n'); }
     toast(msg);
   }
-  else if (k === 'del') { if (!confirm2(a)) return; if (!hasRecs(x)) ST.remove('tmp', x); render(); }
+  else if (k === 'wk') openWk(x);
+  else if (k === 'chk' || k === 'chkall') {
+    const ws = ev ? workersAll(ev).filter(w => isNew(w) && (k === 'chkall' || w.id === x)) : [];
+    if (!ws.length) return;
+    ST.saveMany('tmp', ws.map(w => Object.assign({}, w, {chk:true, chkAt:Date.now(), chkBy:me()})));
+    toast(ws.length > 1 ? `已確認 ${ws.length} 位` : `已確認 ${ws[0].name}`); render();
+  }
+  else if (k === 'undo' && ev) {
+    const w = workersAny(ev).find(z => z.id === x && z.gone && !z.mergedTo); if (!w) return;
+    if (workersAll(ev).some(z => TC.nameKey(z.name) === TC.nameKey(w.name))) { toast(`名單上已經有「${w.name}」了，請先改名再恢復`); return; }
+    const nw = Object.assign({}, w, {on:true, updatedAt:Date.now(), updatedBy:me()}); delete nw.gone; delete nw.goneAt; delete nw.goneBy;
+    ST.save('tmp', nw); toast(`已恢復「${w.name}」`); render();
+  }
   else if (k === 'open') { if (B.open.has(x)) B.open.delete(x); else B.open.add(x); render(); }
   else if (k === 'xlsx') exportXlsx();
   else if (k === 'poster' && ev) poster(ev);

@@ -11,6 +11,8 @@
  * v125（同一天，使用者：「把公司內部支援的也加入但只需要計算時數」「手機的先不用 先輸入名字即可」）：
  *   名單上 inner: true＝公司支援：一樣簽到、一樣扣休息、一樣算加班時數，但不算錢（rateOf 回傳 0、不提醒基本工資），合計分開算。
  *   簽到只打名字（nameKey 比對，後端 tmpNameKey_ 同一套）；同一支手機（dIn／dOut 裝置代碼）同一天幫兩個人以上簽 → shared 提醒，不擋。
+ * v126（同一天，使用者：「我這邊可以不用打名單只要他們打卡完就有資料」）：名單上的人可能是簽到時自動加入的（auto）；
+ *   臨時工沒有時薪（個人、檔期都沒填）就標 noRate，不當成 0 元（合計另外說「不含」）。名單裡 gone（移除、合併掉）的人不列。
  * 時間：一律用台灣時間（UTC+8，沒有夏令時間），紀錄存毫秒。
  */
 (function (root) {
@@ -119,7 +121,7 @@ function summary(ev, workers, recs, cfg){
   const days = [...new Set(daysOf(ev.start, ev.end).concat(mine.map(r => r.date)))].sort();
   const byW = new Map();
   for (const r of mine) { if (!byW.has(r.w)) byW.set(r.w, []); byW.get(r.w).push(r); }
-  const z = () => ({work:0, norm:0, ot1:0, ot2:0, pay:0, miss:0, over:0, people:0, days:0});
+  const z = () => ({work:0, norm:0, ot1:0, ot2:0, pay:0, miss:0, over:0, people:0, days:0, noRate:0});
   const tot = z(), totT = z(), totI = z(), share = sharedDevices(mine);
   const rows = workers.map(w => {
     const inner = !!w.inner, rate = rateOf(ev, w), cells = {}, t = {work:0, norm:0, ot1:0, ot2:0, pay:0, days:0, miss:0, over:0, shared:0};
@@ -142,10 +144,11 @@ function summary(ev, workers, recs, cfg){
     for (const d of worked) { run = prev && addDays(prev, 1) === d ? run + 1 : 1; best = Math.max(best, run); prev = d; }
     if (!Object.keys(cells).length && rate > 0) { const y = +String(ev.start || dayOf(Date.now())).slice(0, 4), mw = minWage(cfg, y); if (mw && rate < mw) lowYears.add(y); }
     const flags = {low:[...lowYears].map(y => ({y, mw:minWage(cfg, y)})), miss:t.miss, over:t.over,
-      week:[...weeks].filter(([, m]) => m > RULE.week).map(([k, m]) => ({week:k, work:m})), run7: best >= 7 ? best : 0, shared:t.shared};
+      week:[...weeks].filter(([, m]) => m > RULE.week).map(([k, m]) => ({week:k, work:m})), run7: best >= 7 ? best : 0, shared:t.shared,
+      noRate: !inner && !(rate > 0) && (t.days > 0 || t.miss > 0)};
     for (const T of [tot, inner ? totI : totT]) {
       if (t.days || t.miss) T.people++;
-      T.work += t.work; T.norm += t.norm; T.ot1 += t.ot1; T.ot2 += t.ot2; T.pay += t.pay; T.miss += t.miss; T.over += t.over; T.days += t.days;
+      T.work += t.work; T.norm += t.norm; T.ot1 += t.ot1; T.ot2 += t.ot2; T.pay += t.pay; T.miss += t.miss; T.over += t.over; T.days += t.days; if (flags.noRate) T.noRate++;
     }
     return {w, inner, rate, cells, tot:t, flags};
   });

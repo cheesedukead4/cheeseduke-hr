@@ -78,3 +78,9 @@
 .tb-manual{margin:8px 0}
 .tb-manual summary{cursor:pointer;font-size:14px;color:var(--ink-2)}
 .tb-manual .tb-form{margin-top:8px}
+/* v126：簽到時自己加入的人（新加入）、已移除的名字、名單的「更多」對話框 */
+.chip.tb-new{margin-left:4px}
+.tb-gone{margin-top:16px}
+.tb-gone li{margin:4px 0}
+#tbm .tb-h3{margin-top:14px}
+#tbm select.inp{min-width:12em}
