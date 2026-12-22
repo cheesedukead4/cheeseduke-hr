@@ -40,7 +40,24 @@
 .tp-ev-s{font-size:13.5px}
 .tp-done .ap-btn{margin-top:14px;min-width:160px}
 .tp-toast{position:fixed;left:50%;bottom:calc(100px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:90;background:var(--ink);color:var(--bg);border-radius:10px;padding:10px 16px;font-size:14px;box-shadow:0 6px 20px rgba(0,0,0,.2)}
+/* v127：下班前填休息、暫離、工作內容；選部門 */
+.tp-form h2:focus{outline:none}
+.tp-fs{border:0;margin:16px 0 0;padding:0;min-width:0}
+.tp-fs legend,.tp-job > label{padding:0;margin-bottom:8px;font-size:17px;font-weight:700;color:var(--ink)}
+.tp-fs .ap-opts{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.tp-fs .ap-opts label{position:relative;justify-content:center;min-height:48px;padding:6px 4px;border-radius:12px;font-size:16px;font-weight:500;white-space:nowrap}
+.tp-fs .ap-opts input{position:absolute;opacity:0;pointer-events:none}
+.tp-fs .ap-opts label:has(input:focus-visible){outline:3px solid var(--cd-green);outline-offset:2px}
+.tp-x{margin:10px 0 0;font-size:16px}
+.tp-x input{width:5em;min-height:46px;margin-left:6px;border:1px solid var(--control);border-radius:10px;background:var(--surface);color:var(--ink);padding:8px 12px;font-size:18px}
+.tp-job{margin-top:18px;display:block}
+.tp-job > label{display:block}
+.tp-job textarea{font-size:17px}
+.tp-depts{grid-template-columns:1fr 1fr}
+.tp-sum{padding:10px 12px;border-radius:10px;background:var(--col);color:var(--ink)!important;line-height:1.7;overflow-wrap:anywhere}
+@media (max-width:360px){.tp-fs .ap-opts{grid-template-columns:1fr 1fr}}
 @media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]) .tp-fs .ap-opts label:has(input:focus-visible){outline-color:var(--cd-gold)}
   :root:not([data-theme="light"]) .tp-btn.tp-in.next{background:var(--cd-gold);border-color:var(--cd-gold);color:var(--cd-green-dark)}
   :root:not([data-theme="light"]) .tp-btn.tp-out.next{background:var(--cd-gold-light);border-color:var(--cd-gold-light);color:var(--cd-green-dark)}
   :root:not([data-theme="light"]) .tp-ok{background:var(--cd-gold);color:var(--cd-green-dark)!important}

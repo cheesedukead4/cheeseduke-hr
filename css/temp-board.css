@@ -84,3 +84,33 @@
 .tb-gone li{margin:4px 0}
 #tbm .tb-h3{margin-top:14px}
 #tbm select.inp{min-width:12em}
+/* v127：每月總表（照使用者的「支援總表」） */
+.tb-mtop{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.tb-mtop .tb-mon{margin-left:0;width:auto}
+.tb-mtop > .btn{margin-left:auto}
+.tb-kinds{margin-top:0}
+.tb-kinds .pv-tab[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.tb-kinds .pv-tab[aria-pressed="true"] span{color:inherit;opacity:.85}
+.tb-sheet caption{padding:9px 12px;background:var(--cd-green);color:var(--cd-bg);font-family:var(--head);font-size:17px;font-weight:700;letter-spacing:.06em;text-align:center}
+.tb-sheet thead th{text-align:center!important;vertical-align:bottom}
+.tb-sheet thead small{font-weight:400}
+.tb-sheet .tb-tbl th,.tb-sheet .tb-tbl td{padding:4px 8px;border-right:1px solid var(--line)}
+.tb-sheet .tb-tbl tr > :last-child{border-right:0}
+.tb-sheet tbody tr:hover > *{background:var(--col)}
+.tb-sheet .tb-tbl tbody tr:last-child > *{border-bottom:1px solid var(--line)}
+.tb-d{font-variant-numeric:tabular-nums}
+.tb-wd{margin-left:6px;font-size:12px;color:var(--ink-3)}
+.tb-auto{margin-left:4px;font-size:11.5px;color:var(--ink-3)}
+.tb-cell.inp{height:30px;width:100%;min-width:92px;padding:2px 6px;font-size:13.5px;background:transparent;border-color:transparent}
+.tb-cell.inp:hover{border-color:var(--control)}
+.tb-cell.inp:focus{border-color:var(--control);background:var(--surface)}
+.tb-sheet .tb-cell[data-f="dept"]{width:120px}
+.tb-job{width:46%}
+.tb-job .tb-cell.inp{min-width:220px}
+.tb-none{text-align:center!important;padding:22px 10px!important;color:var(--ink-2)}
+.tb-card .ov-h .tb-evsel{margin-left:auto;font-size:13.5px}
+.tb-card .ov-h .tb-evsel + .btn{margin-left:0}
+@media (max-width:640px){
+  .tb-sheet caption{text-align:left}
+  .tb-kinds .pv-tab{height:auto;min-height:34px;padding:5px 12px;text-align:left}
+}

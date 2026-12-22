@@ -13,6 +13,10 @@
  *   簽到只打名字（nameKey 比對，後端 tmpNameKey_ 同一套）；同一支手機（dIn／dOut 裝置代碼）同一天幫兩個人以上簽 → shared 提醒，不擋。
  * v126（同一天，使用者：「我這邊可以不用打名單只要他們打卡完就有資料」）：名單上的人可能是簽到時自動加入的（auto）；
  *   臨時工沒有時薪（個人、檔期都沒填）就標 noRate，不當成 0 元（合計另外說「不含」）。名單裡 gone（移除、合併掉）的人不列。
+ * v127（同一天，使用者貼「支援總表」截圖：「要做成這樣」「所以打卡要再調整」）：
+ *   每月總表（sheetRows）：總時數＝簽退－簽到－休息－暫離（分鐘，照畫面上的時、分算，不管秒）。
+ *   下班時本人自己填休息（brk、brk0）、暫離（lv、lv0）、工作內容（job、job0）；有填休息就照填的，沒填才自動扣 30 分。
+ *   名單 mig: true＝移工（inner 也是 true：只算時數，不算錢）；合計分外包（臨時工）totT、公司支援 totI、移工 totM。
  * 時間：一律用台灣時間（UTC+8，沒有夏令時間），紀錄存毫秒。
  */
 (function (root) {
@@ -91,20 +95,25 @@ function sharedDevices(recs){
   }
   return out;
 }
+/** 名單上的身分：temp 外包（臨時工，算錢）、inner 公司支援、mig 移工（後兩個只算時數） */
+const kindOf = w => w && w.mig ? 'mig' : w && w.inner ? 'inner' : 'temp';
+/** 分鐘 → 「4:30」 */
+const hm = min => `${Math.floor(min / 60)}:${pad(Math.round(min) % 60)}`;
 const brkSet = rec => rec && rec.brk !== null && rec.brk !== undefined && rec.brk !== '' && Number(rec.brk) >= 0;
 
-/** 一天：{ span 上下班之間, brk 休息, auto 自動扣的, work 工時, norm 正常, ot1 ×1.34, ot2 ×1.67, over 超過 12 小時, pay }（分鐘）；沒簽到／沒簽退回傳 { miss } */
+/** 一天：{ span 上下班之間, brk 休息, lv 暫離, auto 休息是自動扣的, work 工時, norm 正常, ot1 ×1.34, ot2 ×1.67, over 超過 12 小時, pay }（分鐘）；沒簽到／沒簽退回傳 { miss } */
 function dayCalc(rec, rate){
   if (!rec || rec.void) return null;
   if (!(rec.in > 0)) return {miss:'in'};
   if (!(rec.out > 0)) return {miss:'out'};
-  const span = Math.max(0, Math.floor((rec.out - rec.in) / 60000));
+  const span = Math.max(0, Math.floor(rec.out / 60000) - Math.floor(rec.in / 60000));   // 照畫面上的時、分算（秒不算），跟「簽退－簽到」對得起來
+  const lv = Math.min(span, Math.max(0, Math.round(Number(rec.lv) || 0)));
   const auto = !brkSet(rec);
-  const brk = Math.min(span, auto ? (span >= RULE.brkAfter ? RULE.brk : 0) : Math.round(Number(rec.brk)));
-  const work = span - brk;
+  const brk = Math.min(span - lv, auto ? (span - lv >= RULE.brkAfter ? RULE.brk : 0) : Math.round(Number(rec.brk)));
+  const work = span - brk - lv;
   const norm = Math.min(work, RULE.std), ot1 = Math.min(Math.max(work - RULE.std, 0), RULE.ot1), ot2 = Math.max(work - RULE.std - RULE.ot1, 0);
   const pay = rate > 0 ? Math.round(rate * (norm + ot1 * RULE.r1 + ot2 * RULE.r2) / 60) : 0;
-  return {span, brk, auto, work, norm, ot1, ot2, over: work > RULE.max, pay};
+  return {span, brk, lv, auto, work, norm, ot1, ot2, over: work > RULE.max, pay};
 }
 /** 星期一開始的那一週的第一天 */
 const weekOf = d => { const n = new Date(d + 'T00:00:00Z').getUTCDay(); return addDays(d, -((n + 6) % 7)); };
@@ -112,7 +121,7 @@ const weekOf = d => { const n = new Date(d + 'T00:00:00Z').getUTCDay(); return a
 /**
  * 一個檔期的統計：
  *   days 要列的日期（檔期每一天＋有紀錄的日子）、rows 每個人 { w, inner, rate, cells: { 日期: { rec, c, shared } }, tot, flags }
- *   tot 全部合計（pay 只有臨時工的）、totT 臨時工合計、totI 公司支援合計（沒有錢）
+ *   tot 全部合計（pay 只有臨時工的）、totT 臨時工合計、totI 公司支援合計、totM 移工合計（後兩個沒有錢）
  *   flags：low 時薪低於基本工資（那一年）、miss 沒簽退幾天、over 超過 12 小時幾天、week 一週超過 40 小時（週一日期）、run7 連續上班 7 天以上、
  *          shared 同一支手機同一天也幫別人簽的天數
  */
@@ -122,7 +131,7 @@ function summary(ev, workers, recs, cfg){
   const byW = new Map();
   for (const r of mine) { if (!byW.has(r.w)) byW.set(r.w, []); byW.get(r.w).push(r); }
   const z = () => ({work:0, norm:0, ot1:0, ot2:0, pay:0, miss:0, over:0, people:0, days:0, noRate:0});
-  const tot = z(), totT = z(), totI = z(), share = sharedDevices(mine);
+  const tot = z(), totT = z(), totI = z(), totM = z(), share = sharedDevices(mine);
   const rows = workers.map(w => {
     const inner = !!w.inner, rate = rateOf(ev, w), cells = {}, t = {work:0, norm:0, ot1:0, ot2:0, pay:0, days:0, miss:0, over:0, shared:0};
     const lowYears = new Set(), weeks = new Map();
@@ -146,13 +155,26 @@ function summary(ev, workers, recs, cfg){
     const flags = {low:[...lowYears].map(y => ({y, mw:minWage(cfg, y)})), miss:t.miss, over:t.over,
       week:[...weeks].filter(([, m]) => m > RULE.week).map(([k, m]) => ({week:k, work:m})), run7: best >= 7 ? best : 0, shared:t.shared,
       noRate: !inner && !(rate > 0) && (t.days > 0 || t.miss > 0)};
-    for (const T of [tot, inner ? totI : totT]) {
+    for (const T of [tot, w.mig ? totM : inner ? totI : totT]) {
       if (t.days || t.miss) T.people++;
       T.work += t.work; T.norm += t.norm; T.ot1 += t.ot1; T.ot2 += t.ot2; T.pay += t.pay; T.miss += t.miss; T.over += t.over; T.days += t.days; if (flags.noRate) T.noRate++;
     }
     return {w, inner, rate, cells, tot:t, flags};
   });
-  return {days, rows, tot, totT, totI};
+  return {days, rows, tot, totT, totI, totM};
+}
+
+/**
+ * 每月總表（照使用者的「支援總表」）：一筆簽到一列，日期、簽到時間排序。
+ *   month 'YYYY-MM'、kind temp|inner|mig；回傳 { rows: [{ rec, w, c }], work 總分鐘, people 人數, open 還沒簽退幾筆 }
+ */
+function sheetRows(ev, workers, recs, month, kind){
+  const byId = new Map(workers.filter(w => kindOf(w) === kind).map(w => [w.id, w]));
+  const rows = (recs || []).filter(r => r && r.ev === ev.id && !r.void && String(r.date || '').slice(0, 7) === month && byId.has(r.w))
+    .map(r => ({rec:r, w:byId.get(r.w), c:dayCalc(r, 0)}))
+    .sort((a, b) => a.rec.date < b.rec.date ? -1 : a.rec.date > b.rec.date ? 1 : (a.rec.in || 0) - (b.rec.in || 0) || String(a.w.name).localeCompare(String(b.w.name), 'zh-Hant'));
+  const ok = rows.filter(x => !x.c.miss);
+  return {rows, work:ok.reduce((n, x) => n + x.c.work, 0), people:new Set(rows.map(x => x.w.id)).size, open:rows.length - ok.length};
 }
 
 /* ================= QR Code（位元組模式；照 ISO/IEC 18004，參考 Nayuki 的 QR Code generator 寫法） ================= */
@@ -304,7 +326,7 @@ function qrSvg(text, opt){
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges" role="img" aria-label="${opt && opt.label ? String(opt.label).replace(/[&<>"]/g, '') : '簽到 QR Code'}"><rect width="${n}" height="${n}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
 }
 
-const TC = {TZ, pad, isDate, dayOf, hmOf, msOf, addDays, md, wd, daysOf, weekOf, RULE, MIN_WAGE, minWage, rateOf, hrs, fmtH, money, brkSet, dayCalc, summary,
+const TC = {kindOf, hm, sheetRows, TZ, pad, isDate, dayOf, hmOf, msOf, addDays, md, wd, daysOf, weekOf, RULE, MIN_WAGE, minWage, rateOf, hrs, fmtH, money, brkSet, dayCalc, summary,
   nameKey, nameBase, findByName, sameNames, sharedDevices,
   qr, qrSvg, _qrInternals:{ECC_PER_BLOCK, NUM_BLOCKS, rawModules, dataCodewords, gfMul, rsDivisor, rsRemainder}};
 if (typeof module === 'object' && module.exports) module.exports = TC; else root.TempCore = TC;

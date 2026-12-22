@@ -1270,6 +1270,38 @@ async function xlsxBlob(sheet, rows, widths){
   z.file('xl/sharedStrings.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><sst xmlns="${ns}" count="${used}" uniqueCount="${sst.length}">${sst.map(t => `<si><t xml:space="preserve">${t}</t></si>`).join('')}</sst>`);
   return z.generateAsync({type:'blob', compression:'DEFLATE', mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
 }
+/**
+ * 好幾個工作表、有格式的 .xlsx（檔期簽到的每月總表 v127）；不是給 Apollo 讀的，時間、日期是真的數值，Excel 可以加總。
+ *   sheets: [{ name, title: 第 1 列大標題, cols: 欄數, widths, rows: [[格子]] }]，第 1 列標題合併置中、第 1～2 列凍結。
+ *   格子：null ／ { v: 值, s: 樣式, f: 公式 }；樣式：text、head、date（v＝Excel 日期序號）、time（v＝一天的比例）、sum（粗體 [h]:mm）、b（粗體文字）
+ */
+async function xlsxBook(sheets){
+  const JSZip = await loadJSZip(), z = new JSZip(), H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const S = {text:1, title:2, head:3, date:4, time:5, sum:6, b:7};
+  const cell = (x, r, c) => {
+    if (!x || ((x.v == null || x.v === '') && !x.f)) return '';
+    const at = `r="${colName(c) + (r + 1)}" s="${S[x.s] || 1}"`, f = x.f ? `<f>${xesc(x.f)}</f>` : '';
+    return typeof x.v === 'number' ? `<c ${at}>${f}<v>${x.v}</v></c>` : x.f ? `<c ${at}>${f}</c>` : `<c ${at} t="inlineStr"><is><t xml:space="preserve">${xesc(x.v)}</t></is></c>`;
+  };
+  // 工作表名稱：Excel 不准 \ / ? * [ ] :，最多 31 個字，不能重複
+  const names = [];
+  for (const sh of sheets) { let n = String(sh.name).replace(/[\\/?*[\]:]/g, '-').replace(/^'+|'+$/g, '').slice(0, 31) || '工作表'; while (names.includes(n)) n = n.slice(0, 28) + '_' + (names.length + 1); names.push(n); }
+  sheets.forEach((sh, i) => {
+    const rows = [[{v:sh.title, s:'title'}]].concat(sh.rows);
+    const data = rows.map((row, r) => `<row r="${r + 1}"${r === 0 ? ' ht="28" customHeight="1"' : ''}>${row.map((x, c) => cell(x, r, c)).join('')}</row>`).join('');
+    z.file(`xl/worksheets/sheet${i + 1}.xml`, `${H}<worksheet xmlns="${main}"><sheetViews><sheetView workbookViewId="0"${i ? '' : ' tabSelected="1"'}><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${sh.widths.map((w, c) => `<col min="${c + 1}" max="${c + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${data}</sheetData><mergeCells count="1"><mergeCell ref="A1:${colName(sh.cols - 1)}1"/></mergeCells></worksheet>`);
+  });
+  z.file('[Content_Types].xml', `${H}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`);
+  z.file('_rels/.rels', `${H}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
+  z.file('xl/workbook.xml', `${H}<workbook xmlns="${main}" xmlns:r="${rel}"><sheets>${names.map((n, i) => `<sheet name="${xesc(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets><calcPr calcId="0" fullCalcOnLoad="1"/></workbook>`);
+  z.file('xl/_rels/workbook.xml.rels', `${H}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${rel}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="${rel}/styles" Target="styles.xml"/></Relationships>`);
+  const font = (sz, b, col) => `<font>${b ? '<b/>' : ''}<sz val="${sz}"/><color rgb="FF${col}"/><name val="Microsoft JhengHei"/><family val="2"/></font>`;
+  const xf = (num, fo, fi, al) => `<xf numFmtId="${num}" fontId="${fo}" fillId="${fi}" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"${al || ''}/></xf>`;
+  const side = n => `<${n} style="thin"><color rgb="FFD8CDB4"/></${n}>`;
+  z.file('xl/styles.xml', `${H}<styleSheet xmlns="${main}"><numFmts count="3"><numFmt numFmtId="164" formatCode="yyyy/m/d"/><numFmt numFmtId="165" formatCode="h:mm"/><numFmt numFmtId="166" formatCode="[h]:mm"/></numFmts><fonts count="4">${font(11, 0, '1E160E')}${font(16, 1, 'F5EDD8')}${font(11, 1, '0F3F25')}${font(11, 1, '1E160E')}</fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0F3F25"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF5EDD8"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>${['left', 'right', 'top', 'bottom'].map(side).join('')}<diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="8"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>${xf(49, 0, 0, ' wrapText="1"')}${xf(0, 1, 2, ' horizontal="center"')}${xf(0, 2, 3, ' horizontal="center" wrapText="1"')}${xf(164, 0, 0)}${xf(165, 0, 0)}${xf(166, 3, 3)}${xf(0, 3, 3)}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`);
+  return z.generateAsync({type:'blob', compression:'DEFLATE', mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
 function saveBlob(name, blob){
   const a = document.createElement('a'), url = URL.createObjectURL(blob);
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
@@ -1808,7 +1840,7 @@ function exportMatrix(){   // 跟原本的 Excel 班表一樣一個人好幾列�
 window.HRSched = {
   init: ctx => { B.ctx = ctx || {}; },
   render,
-  xlsx: xlsxBlob, saveBlob,   // 例行工作頁「出缺勤異常」的 Excel 也用這個
+  xlsx: xlsxBlob, xlsxBook, saveBlob,   // 例行工作頁「出缺勤異常」的 Excel 也用這個
   badge: () => { try { return deptNames().filter(n => { const st = statusRec(B.month, deptRec(n)); return st && st.st === 'sent' && !st.lock; }).length; } catch { return 0; } },
   /** Apollo 相關工作頁（2026-12-06 v98）看的狀態：那個月各部門送出／鎖定幾個、最近幾次送到 Apollo、上次從 Apollo 讀員工名單 */
   apStatus: m => {
