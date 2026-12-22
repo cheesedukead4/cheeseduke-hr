@@ -767,7 +767,7 @@ function apFieldsNote(imp){
   if (!imp || imp.src !== 'apollo' || !imp.fields) return '';
   const F = ['kind', 'start', 'title', 'phone'], L = {kind:'身分', start:'到職日', title:'職稱', phone:'電話'}, got = F.filter(f => imp.fields.includes(f));
   const miss = F.filter(f => !imp.fields.includes(f));
-  return `<br><span class="sc-sub">Apollo 這次有給：${got.length ? got.map(f => L[f]).join('、') : '（沒有身分、到職日、職稱、電話）'}${miss.length ? `；沒讀到 ${miss.map(f => L[f]).join('、')}，看板原本填的不會改` : ''}。${imp.oldExt ? `<b>電話要小幫手 ${AP114} 以上才讀得到</b>（現在是 ${esc(imp.oldExt)}），到 chrome://extensions 更新小幫手。` : ''}${got.includes('kind') ? `身分照 Apollo 的身份類別對照（含「部分工時」→兼職、「工讀」→工讀、全職→正職）${imp.kindMiss && imp.kindMiss.length ? `；對不到的「${imp.kindMiss.map(esc).join('」「')}」保留看板原本的` : ''}。` : ''}${imp.msg ? '<br>小幫手：' + esc(imp.msg) : ''}</span>`;
+  return `<br><span class="sc-sub">Apollo 這次有給：${got.length ? got.map(f => L[f]).join('、') : '（沒有身分、到職日、職稱、電話）'}${miss.length ? `；沒讀到 ${miss.map(f => L[f]).join('、')}，看板原本填的不會改` : ''}。${imp.oldExt ? `<b>電話要小幫手 ${AP114} 以上才讀得到</b>（現在是 ${esc(imp.oldExt)}），到 chrome://extensions 更新小幫手。` : ''}${imp.staleExt ? '<b>小幫手的檔案是新的，但 Chrome 還在跑舊程式，所以沒有電話</b>：到 chrome://extensions，在「104 小幫手」按「重新載入」（圓形箭頭），重新整理看板再讀一次。' : ''}${got.includes('kind') ? `身分照 Apollo 的身份類別對照（含「部分工時」→兼職、「工讀」→工讀、全職→正職）${imp.kindMiss && imp.kindMiss.length ? `；對不到的「${imp.kindMiss.map(esc).join('」「')}」保留看板原本的` : ''}。` : ''}${imp.msg ? '<br>小幫手：' + esc(imp.msg) : ''}</span>`;
 }
 const verN = v => String(v || '0').split('.').map(Number).reduce((a, n, i) => a + (n || 0) * [1e6, 1e3, 1][i], 0);
 function staffFromApollo(r){
@@ -817,6 +817,7 @@ async function apolloStaff(){
   const imp = staffFromApollo(r);
   if (imp.err) return fail(imp.err, []);
   if (imp.fields && !ph) imp.oldExt = String(pong.version || '舊版');
+  if (imp.fields && ph && r.rows[0] && !('phone' in r.rows[0])) imp.staleExt = true;   // 版本號是新的、背景還在跑舊程式（換了檔案、重開 Chrome，但沒按「重新載入」；2026-12-22 實際遇到）
   B.imp = imp; B.apSt = null;
   const p = impPlan();
   if (!imp.truncated && !p.add.length && !p.upd.length && !p.off.length) {   // 已經一樣：記下這次核對的時間（只讀到一部分時不算）
