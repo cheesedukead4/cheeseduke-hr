@@ -99,13 +99,13 @@ function pickHTML(I, dept, v){
   return `<div class="lf-pick2">${deptCtl}${ppl}${v ? '<div><button type="button" class="sg-btn" data-a="pick">不換了</button></div>' : ''}</div>`;
 }
 function viewHTML(v){
-  const chk = SC.checkStaff({month:st.m, days:allDays(), anchor:v.anchor, target:v.target});
-  const s = chk.sum, hol = new Set(v.hol || []);
-  const sp = SC.cleanSp(v.spCo, st.m).concat(SC.cleanSp(v.spOwn, st.m));
+  const sp = SC.cleanSp(v.spCo, st.m).concat(SC.cleanSp(v.spOwn, st.m)), lk = v.shop ? SC.lockDays(v.lk, sp, st.m) : [];
+  const chk = SC.checkStaff({month:st.m, days:allDays(), anchor:v.anchor, target:v.target, shop:!!v.shop, pt:SC.isPT(v), hol:v.hol || [], lk});
+  const s = chk.sum, hol = new Set(v.hol || []), ls = new Set(lk);
   const errs = chk.issues.filter(i => i.sev === 'err');
   const rows = SC.ddList(st.m).map(dd => {
     const date = SC.dateOf(st.m, dd), w = SC.wday(date), d = dayOf(dd), open = st.open === dd, dirty = Object.prototype.hasOwnProperty.call(st.edits, dd);
-    const tags = (hol.has(dd) ? ['國定假日'] : []).concat(sp.filter(x => x.d === dd).map(x => x.t));
+    const tags = (hol.has(dd) ? [v.shop ? '國定假日・雙倍薪' : '國定假日'] : []).concat(ls.has(dd) ? ['管制休假'] : []).concat(sp.filter(x => x.d === dd).map(x => x.t));
     const mk = chk.marks[dd];
     return `<li class="lf-day${w === 0 || w === 6 ? ' we' : ''}${dirty ? ' dirty' : ''}${open ? ' open' : ''}${mk ? ' m-' + mk : ''}${st.bad[dd] ? ' bad' : ''}" id="lf-d${dd}">
       <button type="button" class="lf-row" data-dd="${dd}" aria-expanded="${open}"${v.lock ? ' disabled' : ''}>

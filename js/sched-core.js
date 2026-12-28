@@ -185,9 +185,75 @@ function dayText(d){
   return [d.k === 'L' ? (d.lt || '請假') + (d.lv ? ` ${fmtH(d.lv)} 小時` : '') : KIND_LABEL[d.k], d.n].filter(Boolean).join('，');
 }
 
+/* ---------- 門市規則（v130，2026-12-28 使用者給的「門市班表」：直營部時數、管制休假、雙倍薪、請排班表主管確認的項目） ----------
+ * 只用在「班表設定 → 門市規則」勾的部門（_cfg.shops）。門市的應排時數另外存 _m.starget，其他部門還是 _m.target。
+ * 雲端後端 Code.gs 的 schShopRules_、schLock_ 是同一套規則，改一邊要改另一邊 */
+const SHOP = {ftMax:10, ftTell:7, ptMax:5, ptDay:8};
+const isPT = st => !!st && /兼職|工讀|計時|PT/i.test(st.kind || '');
+/** 管制休假的日子：人資填的 lk，加上標了「月會」的會議日 → ['04', …] */
+function lockDays(lk, sp, month){
+  const s = new Set((Array.isArray(lk) ? lk : []).map(String).filter(d => /^\d{2}$/.test(d) && +d >= 1 && +d <= daysIn(month)));
+  for (const x of sp || []) if (x && x.y === 'm' && /月會/.test(x.t)) s.add(x.d);
+  return [...s].sort();
+}
+/** 「4-10, 27-28」「2/27-28」→ ['04', …, '28']；寫了別的月份、超過這個月的丟掉 */
+function parseDays(v, month){
+  const out = new Set(), max = daysIn(month), m = +month.slice(5);
+  for (const t of String(v == null ? '' : v).replace(/\s*[-–—~～至到]\s*/g, '-').split(/[,，、;；\s]+/)) {
+    const r = /^(?:(\d{1,2})\/)?(\d{1,2})日?(?:-(?:(\d{1,2})\/)?(\d{1,2})日?)?$/.exec(t);
+    if (!r || (r[1] && +r[1] !== m) || (r[3] && +r[3] !== m)) continue;
+    const a = +r[2], b = r[4] ? +r[4] : a;
+    for (let i = Math.max(1, a); i <= Math.min(max, b); i++) out.add(pad(i));
+  }
+  return [...out].sort();
+}
+/** ['04', '05', '06', '28'] → [[4, 6], [28, 28]] */
+function dayRuns(list){
+  const out = [];
+  for (const d of (list || []).map(Number)) { const l = out[out.length - 1]; if (l && d === l[1] + 1) l[1] = d; else out.push([d, d]); }
+  return out;
+}
+const daysText = (list, sep) => dayRuns(list).map(([a, b]) => a === b ? String(a) : `${a}-${b}`).join(sep || ', ');
+function shopRules(o, issues, mark){
+  const month = o.month, days = o.days || {}, hs = new Set(o.hol || []), ls = new Set(o.lk || []), long = [], onHol = [], trip = [], lock = [];
+  for (const dd of ddList(month)) {
+    const d = days[dateOf(month, dd)];
+    if (!d) continue;
+    if (d.k === 'L' && ls.has(dd)) lock.push(dd);
+    if (!o.pt || !timed(d.k)) continue;
+    if (hoursOf(d) > SHOP.ptDay) long.push(dd);
+    if (hs.has(dd)) onHol.push(dd);
+    if (d.k === 'B' || d.bt > 0) trip.push(dd);
+  }
+  const add = (list, sev, a, b) => {
+    if (!list.length) return;
+    list.forEach(dd => mark(dateOf(month, dd), sev));
+    for (const g of o.each ? list.map(dd => [dd]) : [list]) issues.push({sev, text:`${a}${g.map(Number).join('、')} 日${b}`});
+  };
+  add(long, 'err', `兼職一天不能超過 ${SHOP.ptDay} 小時：`, '');
+  add(trip, 'err', '兼職不能排公差：', '（請壓在班表或申請加班）');
+  add(onHol, 'warn', '兼職不排國定假日（雙倍薪）：', '有排班，請跟主管回報');
+  add(lock, 'warn', '管制休假期間請假：', '');
+  // 連續上班幾天（連上、下個月的班表一起看）
+  const on = x => !!days[x] && timed(days[x].k), nd = daysIn(month), max = o.pt ? SHOP.ptMax : SHOP.ftMax;
+  for (let n = 1; n <= nd; n++) {
+    const s0 = dateOf(month, pad(n));
+    if (!on(s0)) continue;
+    let s = s0, e = s0;
+    if (n === 1) while (on(addDays(s, -1))) s = addDays(s, -1);
+    while (on(addDays(e, 1))) e = addDays(e, 1);
+    n += diffDays(s0, e);
+    const len = diffDays(s, e) + 1, tell = !o.pt && len >= SHOP.ftTell && len <= max;
+    if (len <= max && !tell) continue;
+    issues.push({sev: tell ? 'warn' : 'err', text:`${md(s)}–${md(e)} 連續上班 ${len} 天，${tell ? `連 ${SHOP.ftTell} 天以上請跟區店長報告` : `${o.pt ? '兼職' : '正職'}不能超過 ${max} 天`}`});
+    for (let x = addDays(s, tell ? SHOP.ftTell - 1 : max); x <= e; x = addDays(x, 1)) mark(x, tell ? 'warn' : 'err');
+  }
+}
+
 /* ---------- 四週變形工時檢查 ---------- */
 /**
- * o: { month, days: { 'YYYY-MM-DD': 一天 }（可以包含上、下個月）, anchor, target（本月應排時數，0＝不比對）, hol: ['25', …] }
+ * o: { month, days: { 'YYYY-MM-DD': 一天 }（可以包含上、下個月）, anchor, target（本月應排時數，0＝不比對）,
+ *      shop: 要檢查門市規則, pt: 兼職／工讀, hol: ['25', …], lk: 管制休假 ['04', …], each: 門市規則一天一條（LINE 比對用） }
  * 回傳 { sum: { work: 班表, bt: 公差, ot: 加班, lv: 補／特休, total: 班表＋公差, workDays, blank }, issues: [{ sev: 'err'|'warn', text }], marks: { DD: 'err'|'warn' } }
  */
 function checkStaff(o){
@@ -224,6 +290,7 @@ function checkStaff(o){
       if (gap < LIMITS.gap) { issues.push({sev:'warn', text:`${md(date)} 和前一天下班只隔 ${fmtH(round2(gap))} 小時（換班間隔至少 ${LIMITS.gap} 小時）`}); mark(date, 'warn'); }
     }
   }
+  if (o.shop) shopRules(o, issues, mark);
   // 每 4 週一個週期（跨月的週期用上、下個月的資料）
   const first = dateOf(month, '01'), last = dateOf(month, pad(daysIn(month)));
   const c0 = Math.floor(diffDays(anchor, first) / 28), c1 = Math.floor(diffDays(anchor, last) / 28);
@@ -266,11 +333,21 @@ function cleanSp(list, month){
   }).filter(Boolean).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0).slice(0, 40);
 }
 const spText = x => `${x.t}（${SP_TYPES[x.y]}${x.who ? '・' + x.who : ''}）`;
+/** 連續幾天同一個名稱的特殊日併成一段（春節 4–10 日）→ [{ a, b, x }]，依第一天排 */
+function spRuns(list){
+  const out = [], last = new Map();
+  for (const x of list || []) {
+    const k = spText(x), l = last.get(k);
+    if (l && +x.d === l.b + 1) l.b = +x.d; else { const n = {a:+x.d, b:+x.d, x}; last.set(k, n); out.push(n); }
+  }
+  return out;
+}
 /** 正職才比對「應排時數」（沒填身分也當正職） */
 const usesTarget = st => !st || !st.kind || /正職|全職/.test(st.kind);
 
 /* ---------- 班表格子（總表：一列一位員工，一欄一天）＋編輯視窗 ----------
  * opt: { month, staff: [{id, name, title, kind}], data: { 員工 id: { DD: 一天 } }, ctx: { 員工 id: { 'YYYY-MM-DD': 一天 } }（上、下個月，檢查用）,
+ *        shop: 是門市（檢查門市規則、標雙倍薪）, lk: 管制休假 ['04', …]（人資填的；月會日自動加）,
  *        shifts: 這個部門可以選的班別, allShifts: 全部班別（只用來顯示名稱）, anchor, target, hol: ['25'], readOnly, onChange(changes: [{sid, dd, v: 一天|null}]), onIssues(總數) }
  */
 function Grid(root, opt){
@@ -287,11 +364,13 @@ function Grid(root, opt){
     for (const [dd, v] of Object.entries(G.opt.data[sid] || {})) out[dateOf(G.opt.month, dd)] = v;
     return out;
   }
+  const locks = () => G.opt.shop ? lockDays(G.opt.lk, G.opt.sp, G.opt.month) : [];
   function runChecks(){
     G.checks = {};
     let n = 0;
     for (const st of G.opt.staff) {
-      const r = checkStaff({month:G.opt.month, days:allDays(st.id), anchor:G.opt.anchor, target: usesTarget(st) ? G.opt.target : 0, needCode:(G.opt.shifts || []).length > 0});
+      const r = checkStaff({month:G.opt.month, days:allDays(st.id), anchor:G.opt.anchor, target: usesTarget(st) ? G.opt.target : 0, needCode:(G.opt.shifts || []).length > 0,
+        shop:!!G.opt.shop, pt:isPT(st), hol:G.opt.hol, lk:locks()});
       G.checks[st.id] = r;
       n += r.issues.filter(i => i.sev === 'err').length;
     }
@@ -355,7 +434,7 @@ function Grid(root, opt){
       <span class="sg-note">${G.multi ? '點格子選取，選好按下面的「設定」' : '點格子設定那一天；點姓名可以整個月快速填入'}${matchMedia('(pointer:fine)').matches && !G.multi ? '；用滑鼠拖曳可以一次選好幾格' : ''}</span>`;
     const sps = o.sp || [], spl = $('.sg-spl');   // 特殊日：表頭標記＋上方說明
     spl.hidden = !sps.length;
-    spl.innerHTML = sps.length ? '<b>特殊日</b>' + sps.map(x => `<span class="sg-spi y-${x.y === 'm' ? 'm' : 'f'}">${+x.d} 日 ${esc(spText(x))}</span>`).join('') : '';
+    spl.innerHTML = sps.length ? '<b>特殊日</b>' + spRuns(sps).map(({a, b, x}) => `<span class="sg-spi y-${x.y === 'm' ? 'm' : 'f'}">${a === b ? a : `${a}–${b}`} 日 ${esc(spText(x))}</span>`).join('') : '';
     if (!o.staff.length) { sc.innerHTML = '<p class="sg-empty">這個部門目前沒有員工。請人資在看板的「班表」頁匯入員工名單。</p>'; $('.sg-issues').innerHTML = ''; return; }
     const hol = new Set(o.hol || []);
     const head = dds.map(dd => {
@@ -364,10 +443,19 @@ function Grid(root, opt){
     }).join('');
     // 日期上面一列：節日（國定假日、節慶）、會議，寫名稱，字和日期一樣大
     const spHead = dds.map(dd => {
-      const w = wday(dateOf(o.month, dd)), items = (hol.has(dd) ? [{t:'國定假日', y:'h'}] : []).concat(sps.filter(x => x.d === dd));
-      const tip = items.map(x => x.y === 'h' ? '國定假日' : spText(x)).join('、');
+      const w = wday(dateOf(o.month, dd)), items = (hol.has(dd) ? [{t: o.shop ? '雙倍薪' : '國定假日', y:'h'}] : []).concat(sps.filter(x => x.d === dd));
+      const tip = items.map(x => x.y === 'h' ? (o.shop ? '國定假日，雙倍薪' : '國定假日') : spText(x)).join('、');
       return `<th scope="col" class="sg-spc${w === 0 ? ' wk' : ''}${w === 0 || w === 6 ? ' we' : ''}${hol.has(dd) ? ' hol' : ''}"${tip ? ` title="${esc(tip)}"` : ''}>${items.map(x => `<span class="sg-spt y-${x.y === 'm' ? 'm' : x.y === 'h' ? 'h' : 'f'}">${esc(x.t)}</span>`).join('')}</th>`;
     }).join('');
+    // 門市：管制休假另外一列，連續的日子畫成一條
+    const lk = locks(), hr = lk.length ? 3 : 2;
+    let lkRow = '';
+    if (lk.length) {
+      const cell = (a, b, on) => a > b ? '' : `<th colspan="${b - a + 1}" class="sg-lk${on ? ' on' : ''}"${on ? ` title="管制休假 ${a === b ? a : `${a}–${b}`} 日"` : ''}>${on ? `<span>${b - a >= 2 ? '管制休假' : '管制'}</span>` : ''}</th>`;
+      let at = 1;
+      for (const [a, b] of dayRuns(lk)) { lkRow += cell(at, a - 1, false) + cell(a, b, true); at = b + 1; }
+      lkRow = `<tr class="sg-lkrow"><th scope="row" colspan="2" class="sg-name sg-spn">管制休假</th>${lkRow}${cell(at, dds.length, false)}</tr>`;
+    }
     const tot = {work:0, bt:0, ot:0, total:0};
     const rows = o.staff.map(st => {
       const r = G.checks[st.id], errs = r.issues.filter(i => i.sev === 'err').length, warns = r.issues.length - errs;
@@ -381,7 +469,8 @@ function Grid(root, opt){
     const foot = o.staff.length > 1 ? `<tfoot><tr><th scope="row" colspan="2" class="sg-name"><div>合計（${o.staff.length} 人）</div></th><td colspan="${dds.length}" class="sg-ft"></td>${sumCells(tot)}<td class="sg-sum s4"><b>${fmtH(round2(tot.total))}</b></td></tr></tfoot>` : '';
     sc.innerHTML = `<table class="sg-t" style="--sg-days:${dds.length}"><caption class="sr-only">${esc(o.month)} 班表</caption>
       <colgroup><col class="sg-cn"><col class="sg-cl">${dds.map(() => '<col>').join('')}<col class="sg-cs1"><col class="sg-cs"><col class="sg-cs"><col class="sg-cs4"></colgroup><thead>
-      <tr class="sg-sprow"><th scope="row" colspan="2" class="sg-name sg-spn">節日・會議</th>${spHead}<th scope="col" rowspan="2" class="sg-sum s1">班表</th><th scope="col" rowspan="2" class="sg-sum s2">公差</th><th scope="col" rowspan="2" class="sg-sum s3">加班</th><th scope="col" rowspan="2" class="sg-sum s4">班表<br>＋公差</th></tr>
+      <tr class="sg-sprow"><th scope="row" colspan="2" class="sg-name sg-spn">節日・會議</th>${spHead}<th scope="col" rowspan="${hr}" class="sg-sum s1">班表</th><th scope="col" rowspan="${hr}" class="sg-sum s2">公差</th><th scope="col" rowspan="${hr}" class="sg-sum s3">加班</th><th scope="col" rowspan="${hr}" class="sg-sum s4">班表<br>＋公差</th></tr>
+      ${lkRow}
       <tr><th scope="col" colspan="2" class="sg-name">員工</th>${head}</tr></thead><tbody>${rows}</tbody>${foot}</table>`;
     sc.scrollLeft = keepX; sc.scrollTop = keepY;
     renderSelBar(); renderIssues();
@@ -408,6 +497,7 @@ function Grid(root, opt){
     const emptyLine = empty.length ? `<p class="sg-todo">還沒排：${empty.map(st => esc(st.name)).join('、')}${G.opt.readOnly ? '' : '。點左邊員工姓名，可以整個月一次快速填入'}</p>` : '';
     $('.sg-issues').innerHTML = head + tri + emptyLine + (list.length ? '<ul>' + list.map(st => `<li id="sg-i-${esc(st.id)}"><b>${esc(st.name)}</b><ul>${G.checks[st.id].issues.map(i => `<li class="${i.sev}">${i.sev === 'err' ? '✕ ' : '△ '}${esc(i.text)}</li>`).join('')}</ul></li>`).join('') + '</ul>' : '')
       + `<p class="sg-rule">規則（四週變形工時）：每 4 週正常工時不超過 ${LIMITS.cycle} 小時、例假＋休息日至少 ${LIMITS.off} 天、每 2 週至少 ${LIMITS.rest2w} 天例假；每天正常工時不超過 ${LIMITS.day} 小時、含加班不超過 ${LIMITS.dayAll} 小時。4 週週期從 ${md(isDate(G.opt.anchor) ? G.opt.anchor : DEFAULT_ANCHOR)}（${(isDate(G.opt.anchor) ? G.opt.anchor : DEFAULT_ANCHOR).slice(0, 4)} 年）起算，跨月的週期會連同上、下個月的班表一起檢查。公差也算工時。</p>
+      ${G.opt.shop ? `<p class="sg-rule">門市規則：正職連續上班不超過 ${SHOP.ftMax} 天，連 ${SHOP.ftTell} 天以上請跟區店長報告；兼職（工讀）連續不超過 ${SHOP.ptMax} 天、一天不超過 ${SHOP.ptDay} 小時、不排國定假日（雙倍薪）、不排公差；管制休假期間不請假。</p>` : ''}
       <p class="sg-rule">最後四欄：班表＝上班時數（扣掉上班中的公差）；公差＝整天公差＋上班中的公差；加班；班表＋公差（正職要等於應排時數，補／特休不算在內）。</p>`;
   }
 
@@ -567,7 +657,7 @@ function Grid(root, opt){
         <label>休息日<select class="sg-inp" name="x">${[0,6,1,2,3,4,5].map(w => `<option value="${w}"${w === 0 ? ' selected' : ''}>週${WD[w]}</option>`).join('')}</select></label>
       </div>
       <label class="sg-check"><input type="checkbox" name="blank" checked>只填還沒排的日子（已經排好的不動）</label>
-      ${hol ? `<label class="sg-check"><input type="checkbox" name="hol" checked>人資標的國定假日（${G.opt.hol.map(d => +d).join('、')} 日）排「國定假日」</label>` : ''}
+      ${hol ? `<label class="sg-check"><input type="checkbox" name="hol"${G.opt.shop && !isPT(st) ? '' : ' checked'}>人資標的國定假日（${daysText(G.opt.hol, '、')} 日）排「國定假日」${G.opt.shop ? '<br><small>門市正職預設照常排班；兼職不排國定假日（雙倍薪）</small>' : ''}</label>` : ''}
       ${G.opt.staff.length > 1 ? `<label class="sg-check"><input type="checkbox" name="all">部門所有員工都用這個班（${G.opt.staff.length} 人）</label>` : ''}
       <p class="sg-err" role="alert"></p>
       <div class="sg-acts"><span class="sg-sp"></span><button type="button" class="sg-btn" data-g="close">取消</button><button type="submit" class="sg-btn primary">填入</button></div>
@@ -719,7 +809,7 @@ function Grid(root, opt){
 window.SchedCore = {
   pad, esc, KINDS, KIND_LABEL, LEAVES, WD, DEFAULT_ANCHOR, LIMITS,
   isMonth, isDate, daysIn, dateOf, wday, addDays, diffDays, shiftMonth, md, ddList,
-  parseTime, tShow, fmtH, hDec, shiftBrief, cleanDay, cleanDays, hoursOf, spanMins, shiftText, dayText, checkStaff, usesTarget, Grid, timed, SP_TYPES, cleanSp, spText,
+  parseTime, tShow, fmtH, hDec, shiftBrief, cleanDay, cleanDays, hoursOf, spanMins, shiftText, dayText, checkStaff, usesTarget, SHOP, isPT, lockDays, parseDays, dayRuns, daysText, spRuns, Grid, timed, SP_TYPES, cleanSp, spText,
   cleanCode, cleanShifts, shiftsFor, shiftCode, sameShift, APOLLO_HEAD, APOLLO_STATUS, APOLLO_DEF, apolloRows
 };
 })();

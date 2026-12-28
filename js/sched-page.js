@@ -107,7 +107,8 @@ function render(){
   const [y, m] = o.month.split('-'), [cls, label] = statusOf(o);
   const info = [
     o.target ? `本月正職應排 <b>${SC.fmtH(o.target)}</b> 小時` : '',
-    o.hol.length ? `國定假日：${o.hol.map(d => +d).join('、')} 日` : '',
+    o.hol.length ? `國定假日${o.shop ? '（雙倍薪）' : ''}：${SC.daysText(o.hol, '、')} 日` : '',
+    o.shop && SC.lockDays(o.lk, spAll(o), o.month).length ? `管制休假：${SC.daysText(SC.lockDays(o.lk, spAll(o), o.month), '、')} 日` : '',
     o.last && o.last.at ? `最後修改：${esc(o.last.by)} ${when(o.last.at)}` : ''
   ].filter(Boolean).join('　・　');
   main.innerHTML = `
@@ -116,12 +117,13 @@ function render(){
     ${o.lock ? '<p class="sp-locked">人資已經鎖定這個月的班表，只能查看；需要調整請聯絡人資。</p>' : ''}
     ${info ? `<p class="sp-info">${info}</p>` : ''}
     ${o.lock ? '' : stepsHTML()}
+    ${o.lock ? '' : noteHTML(o)}
     ${o.lock ? '' : `<details class="sp-spd" id="sp-spd"${st.spOpen ? ' open' : ''}><summary>標示門市的特殊日（節慶、會議）</summary><div id="sp-spbody"></div></details>`}
     <div id="sp-grid"></div>
     ${o.lock ? '' : `<div class="sp-save" id="sp-save"></div>`}`;
   renderSp();
   st.grid = SC.Grid($('#sp-grid'), {
-    month:o.month, staff:o.staff, data:clone(o.data), ctx:o.ctx, anchor:o.anchor, target:o.target, hol:o.hol, readOnly:o.lock, shifts:o.shifts || [], sp:spAll(o),
+    month:o.month, staff:o.staff, data:clone(o.data), ctx:o.ctx, anchor:o.anchor, target:o.target, hol:o.hol, shop:!!o.shop, lk:o.lk || [], readOnly:o.lock, shifts:o.shifts || [], sp:spAll(o),
     onChange: changes => { for (const c of changes) { const s = st.dirty.get(c.sid) || {}; s[c.dd] = c.v; st.dirty.set(c.sid, s); } st.msg = ''; renderSave(); },
     onIssues: n => { st.errs = n; },
     onToast: toast
@@ -136,6 +138,12 @@ function stepsHTML(){
       <li><b>點某一天的格子</b>：改那一天（請假、換班、公差）。要改好幾天就按「多選幾天一起設定」。</li>
       <li>填好按最下面的<b>「送出給人資」</b>。還沒填完可以先按「儲存」，下次打開連結接著排。</li>
     </ol><p class="sp-sub">下面「工時檢查」會自動檢查四週變形工時；有紅色 ✕ 的請先改好再送出。</p></details>`;
+}
+/* 門市主管排班前要確認的項目（v130；人資在看板「班表設定 → 門市規則」寫） */
+function noteHTML(o){
+  const list = String(o.note || '').split('\n').map(x => x.trim()).filter(Boolean);
+  if (!o.shop || !list.length) return '';
+  return `<details class="sp-steps" id="sp-note"${lsGet('sch_note') !== 'closed' ? ' open' : ''}><summary>排班表請確認（${list.length} 項）</summary><ul>${list.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>`;
 }
 /* 特殊日：人資標的（全公司）＋這個部門自己標的；部門自己標的在這裡新增、刪除，馬上存 */
 const spAll = o => SC.cleanSp(o.spCo, o.month).concat(SC.cleanSp(o.spOwn, o.month).map(x => Object.assign(x, {who:'本部門'}))).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
@@ -196,7 +204,7 @@ async function save(send){
     st.busy = '';
     const [cls, label] = statusOf(st.info), s = $('#sp-st');
     if (s) { s.className = 'sp-st ' + cls; s.textContent = label; }
-    st.grid.set({data:clone(st.info.data), ctx:st.info.ctx, target:st.info.target, hol:st.info.hol, shifts:st.info.shifts || [], sp:spAll(st.info)});
+    st.grid.set({data:clone(st.info.data), ctx:st.info.ctx, target:st.info.target, hol:st.info.hol, shop:!!st.info.shop, lk:st.info.lk || [], shifts:st.info.shifts || [], sp:spAll(st.info)});
   } catch (e) {
     st.busy = '';
     if (e.code === 'locked' && e.info) { st.info = e.info; st.dirty.clear(); render(); toast(e.message); return; }
@@ -234,7 +242,7 @@ $('#sp').addEventListener('click', e => {
   }
 });
 $('#sp').addEventListener('submit', e => { if (e.target.id === 'sp-login') { e.preventDefault(); if (!st.busy) login(); } });
-$('#sp').addEventListener('toggle', e => { if (e.target.id === 'sp-spd') st.spOpen = e.target.open; else if (e.target.id === 'sp-steps') lsSet('sch_steps', e.target.open ? '' : 'closed'); }, true);
+$('#sp').addEventListener('toggle', e => { if (e.target.id === 'sp-spd') st.spOpen = e.target.open; else if (e.target.id === 'sp-note') lsSet('sch_note', e.target.open ? '' : 'closed'); else if (e.target.id === 'sp-steps') lsSet('sch_steps', e.target.open ? '' : 'closed'); }, true);
 $('#sp').addEventListener('change', e => { if (e.target.id === 'sp-who') lsSet('sch_who', e.target.value.trim()); });
 window.addEventListener('beforeunload', e => { if (dirtyN()) { e.preventDefault(); e.returnValue = ''; } });
 window.addEventListener('hashchange', () => location.reload());
