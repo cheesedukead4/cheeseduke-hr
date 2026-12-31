@@ -3,6 +3,7 @@
  * 在 LINE 群組傳「改班」→ 機器人給的連結（12 小時有效）。一頁改完：上面選部門、人、月份，下面整個月一天一列，
  * 點日期就地改（上班／公差／休息日／例假／國定假日／請假、上下班時間、休息、其中公差、加班、備註），最後按一次「儲存」。
  * 讀 POST action=lfInfo，存 POST action=lfSave（雲端後端 Code.gs「LINE 填寫表」段落；寫入規則和 LINE 打字、按鈕一樣）。
+ * v133（2027-01-01，使用者：「只要有按班別的不可以自己輸入時間」）：部門有班別時，上班要選班別、時間照班別，不能自己打；公差可以不選班別、自己填（再按一次班別取消）。
  * 工時加總、四週變形檢查用 sched-core.js（和看板同一套）。
  */
 (function () {
@@ -55,11 +56,13 @@ function allDays(){
   for (const dd of SC.ddList(st.m)) { const d = dayOf(dd); if (d) out[`${st.m}-${dd}`] = d; }
   return out;
 }
+/** 這個部門可以選的班別（有設定時間的） */
+const shiftsOf = () => (st.view.shifts || []).filter(x => x.s && x.e);
 /** 這天預設的上下班：同一個月最近一天有時間的上班日，沒有就 9-18 休 1 */
 function lastTimes(dd){
-  const dds = SC.ddList(st.m);
-  for (let i = dds.indexOf(dd) - 1; i >= 0; i--) { const d = dayOf(dds[i]); if (d && SC.timed(d.k) && d.s && d.e) return {s:d.s, e:d.e, b:d.b || 0, c:d.c}; }
-  for (const x of dds) { const d = dayOf(x); if (d && SC.timed(d.k) && d.s && d.e) return {s:d.s, e:d.e, b:d.b || 0, c:d.c}; }
+  const dds = SC.ddList(st.m), pick = d => { const f = SC.fixedShift(shiftsOf(), d.c); return f ? {s:f.s, e:f.e, b:f.b || 0, c:f.c} : {s:d.s, e:d.e, b:d.b || 0, c:d.c}; };   // 有班別的照班別時間
+  for (let i = dds.indexOf(dd) - 1; i >= 0; i--) { const d = dayOf(dds[i]); if (d && SC.timed(d.k) && d.s && d.e) return pick(d); }
+  for (const x of dds) { const d = dayOf(x); if (d && SC.timed(d.k) && d.s && d.e) return pick(d); }
   return {s:'09:00', e:'18:00', b:1};
 }
 function short(d){
@@ -127,21 +130,24 @@ function viewHTML(v){
     <ul class="lf-days">${rows}</ul>`;
 }
 function editorHTML(dd, d){
-  const k = d ? d.k : '', timedK = d && SC.timed(d.k), v = st.view;
-  const shifts = (v.shifts || []).filter(x => x.s && x.e);
+  const k = d ? d.k : '', timedK = d && SC.timed(d.k);
+  const shifts = shiftsOf(), fix = timedK && SC.fixedShift(shifts, d.c), typed = timedK && !fix && !(d.k === 'w' && shifts.length && !st.view.shifts.some(x => x.c === d.c));   // typed：可以自己填時間
+  const old = fix && d.s && d.e && !SC.sameShift(fix, d);
   const bOpts = BRK.concat(timedK && d.b && !BRK.includes(d.b) ? [d.b] : []);
   return `<div class="lf-ed" data-ed="${dd}">
     <div class="lf-kinds" role="group" aria-label="這天是">${KINDS.map(([kk, t]) => `<button type="button" data-k="${kk}" aria-pressed="${k === kk}">${t}</button>`).join('')}<button type="button" data-k="" class="lf-clr" aria-pressed="false">清空</button></div>
     ${timedK ? `
-      ${shifts.length ? `<div class="lf-shs" role="group" aria-label="班別">${shifts.slice(0, 12).map(x => `<button type="button" data-sh="${esc(x.c)}" aria-pressed="${d.c === x.c}">${esc(x.c)} ${tShow(x.s)}-${tShow(x.e)}</button>`).join('')}</div>` : ''}
+      ${shifts.length ? `<div class="lf-shs" role="group" aria-label="班別">${shifts.map(x => `<button type="button" data-sh="${esc(x.c)}" aria-pressed="${d.c === x.c}">${esc(x.c)} ${tShow(x.s)}-${tShow(x.e)}</button>`).join('')}</div>` : ''}
+      ${typed ? '' : `<p class="sg-fix">${d.s && d.e ? `<b>${esc(SC.timeText(d))}</b><small>${old ? `這天的時間以前改過，和班別不一樣；再按一次班別，就會改成 ${esc(SC.shiftText(fix))}` : fix ? '照班別的時間，不能自己改' : '還沒選班別，請按上面的班別'}</small>` : '<b>請按上面的班別</b><small>上下班時間會自動帶入</small>'}</p>`}
+      ${d.k === 'B' && fix ? '<p class="lf-sub">公差可以不選班別：再按一次班別取消，就能自己填時間。</p>' : ''}
       <div class="lf-grid">
-        <label>上班<input type="time" data-f="s" value="${d.s || ''}" step="300"></label>
+        ${typed ? `<label>上班<input type="time" data-f="s" value="${d.s || ''}" step="300"></label>
         <label>下班<input type="time" data-f="e" value="${d.e || ''}" step="300"></label>
-        <label>休息<select data-f="b">${bOpts.map(b => `<option value="${b}"${(d.b || 0) === b ? ' selected' : ''}>${brkLabel(b)}</option>`).join('')}</select></label>
+        <label>休息<select data-f="b">${bOpts.map(b => `<option value="${b}"${(d.b || 0) === b ? ' selected' : ''}>${brkLabel(b)}</option>`).join('')}</select></label>` : ''}
         ${d.k === 'w' ? `<label>其中公差（小時）<input type="number" inputmode="decimal" min="0" max="12" step="0.5" data-f="bt" value="${d.bt || ''}" placeholder="0"></label>` : ''}
         <label>加班（小時）<input type="number" inputmode="decimal" min="0" max="12" step="0.5" data-f="ot" value="${d.ot || ''}" placeholder="0"></label>
       </div>
-      <p class="lf-hours">${d.s && d.e ? `這天 ${fmtH(SC.hoursOf(d))} 小時${d.bt ? `（其中公差 ${fmtH(Math.min(d.bt, SC.hoursOf(d)))}）` : ''}` : '請選上下班時間'}</p>` : ''}
+      <p class="lf-hours">${d.s && d.e ? `這天 ${fmtH(SC.hoursOf(d))} 小時${d.bt ? `（其中公差 ${fmtH(Math.min(d.bt, SC.hoursOf(d)))}）` : ''}` : typed ? '請選上下班時間' : ''}</p>` : ''}
     ${k === 'L' ? `<div class="lf-grid">
         <label>假別<select data-f="lt">${SC.LEAVES.map(l => `<option${(d.lt || '特休') === l ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
         <label>時數（空白＝整天）<input type="number" inputmode="decimal" min="0" max="24" step="0.5" data-f="lv" value="${d.lv || ''}"></label>
@@ -176,7 +182,8 @@ function changeKind(dd, k){
   const d = dayOf(dd);
   if (!k) { setDay(dd, null); return; }
   if (k === 'w' || k === 'B') {
-    const base = d && SC.timed(d.k) ? d : lastTimes(dd);
+    let base = d && SC.timed(d.k) ? d : lastTimes(dd);
+    if (k === 'w' && shiftsOf().length && !base.c) base = {};   // 有班別的部門：上班一定要選班別，不帶沒班別的時間
     setDay(dd, {k, s:base.s, e:base.e, b:base.b, c:base.c, n: d && d.n});
   } else if (k === 'L') setDay(dd, {k:'L', lt: d && d.k === 'L' ? d.lt : '特休', lv: d && d.k === 'L' ? d.lv : 0, n: d && d.n});
   else setDay(dd, {k, n: d && d.n});
@@ -190,14 +197,16 @@ function changeField(dd, f, val){
 }
 function copyDay(dd, dir){
   const dds = SC.ddList(st.m), i = dds.indexOf(dd);
-  if (dir === 'prev') { if (i <= 0) { toast('這是這個月第一天'); return; } const p = dayOf(dds[i - 1]); setDay(dd, p ? Object.assign({}, p) : null); toast(`${+dd} 日和 ${+dds[i - 1]} 日一樣了`); }
-  else { if (i >= dds.length - 1) { toast('這是這個月最後一天'); return; } const cur = dayOf(dd); setDay(dds[i + 1], cur ? Object.assign({}, cur) : null); st.open = dds[i + 1]; toast(`已複製到 ${+dds[i + 1]} 日`); }
+  const same = d => { const f = d && SC.timed(d.k) && SC.fixedShift(shiftsOf(), d.c); return d ? Object.assign({}, d, f ? {s:f.s, e:f.e, b:f.b || 0} : {}) : null; };   // 有班別的：時間照班別，不把以前改過的時間複製出去
+  if (dir === 'prev') { if (i <= 0) { toast('這是這個月第一天'); return; } const p = dayOf(dds[i - 1]); setDay(dd, same(p)); toast(`${+dd} 日和 ${+dds[i - 1]} 日一樣了`); }
+  else { if (i >= dds.length - 1) { toast('這是這個月最後一天'); return; } const cur = dayOf(dd); setDay(dds[i + 1], same(cur)); st.open = dds[i + 1]; toast(`已複製到 ${+dds[i + 1]} 日`); }
 }
 async function save(){
   if (st.busy || !dirtyN()) return;
   st.bad = {};
-  for (const [dd, d] of Object.entries(st.edits)) if (d && SC.timed(d.k) && (!d.s || !d.e)) st.bad[dd] = 1;
-  if (Object.keys(st.bad).length) { toast(`有 ${Object.keys(st.bad).length} 天上班沒填好上下班時間（紅框）`); st.open = Object.keys(st.bad)[0]; rerenderKeepScroll(); return; }
+  const need = shiftsOf().length > 0;
+  for (const [dd, d] of Object.entries(st.edits)) if (d && SC.timed(d.k) && (!d.s || !d.e || (need && d.k === 'w' && !d.c))) st.bad[dd] = 1;
+  if (Object.keys(st.bad).length) { toast(`有 ${Object.keys(st.bad).length} 天上班${need ? '還沒選班別' : '沒填好上下班時間'}（紅框）`); st.open = Object.keys(st.bad)[0]; rerenderKeepScroll(); return; }
   st.busy = 'save'; renderBar();
   try {
     const j = await api('lfSave', {m:st.m, sid:st.sid, set:st.edits});
@@ -223,7 +232,9 @@ main.addEventListener('click', e => {
   const kb = t.closest('[data-k]');
   if (kb && dd) { changeKind(dd, kb.dataset.k); rerenderKeepScroll(`#lf-d${dd} [data-k="${kb.dataset.k}"]`); return; }
   const sh = t.closest('[data-sh]');
-  if (sh && dd) { const x = st.view.shifts.find(y => y.c === sh.dataset.sh); const d = dayOf(dd) || {k:'w'}; if (x) setDay(dd, Object.assign({}, d, {c:x.c, s:x.s, e:x.e, b:x.b || 0})); rerenderKeepScroll(); return; }
+  if (sh && dd) { const x = st.view.shifts.find(y => y.c === sh.dataset.sh); const d = dayOf(dd) || {k:'w'};
+    if (x && d.k === 'B' && d.c === x.c) setDay(dd, Object.assign({}, d, {c:''}));   // 公差：再按一次取消班別
+    else if (x) setDay(dd, Object.assign({}, d, {c:x.c, s:x.s, e:x.e, b:x.b || 0})); rerenderKeepScroll(); return; }
   const cp = t.closest('[data-copy]');
   if (cp && dd) { copyDay(dd, cp.dataset.copy); rerenderKeepScroll(); return; }
   const a = t.closest('[data-a]');

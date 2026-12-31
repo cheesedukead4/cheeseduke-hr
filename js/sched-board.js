@@ -549,7 +549,7 @@ function renderShifts(){
   const timed = list.filter(x => x.s && x.e).length;
   el.querySelector('.sc-sum').textContent = `班別設定（${list.length ? `${list.length} 種，已填時間 ${timed} 種` : '還沒設定'}）`;
   document.getElementById('sc-shift-body').innerHTML = `
-    <p class="sc-sub">班別代碼要和 Apollo 的「班次代碼」一樣（匯入 Apollo 的上班日一定要有班次代碼）。在「班別時間」填好上班、下班、休息，主管排班時點那個班別就會自動帶入，時間還可以再調整。「選部門、勾班別」指定每個部門能用哪些班別。改班別設定不會改到已經排好的日子。</p>
+    <p class="sc-sub">班別代碼要和 Apollo 的「班次代碼」一樣（匯入 Apollo 的上班日一定要有班次代碼）。在「班別時間」填好上班、下班、休息，主管排班時點那個班別就會照這個時間，不能自己打（要不同的時間請在這裡加一個班別）。「選部門、勾班別」指定每個部門能用哪些班別。改班別設定不會改到已經排好的日子。</p>
     ${c ? `<details class="sc-impd"${B.shImp || B.impOpen ? ' open' : ''}><summary>貼上 Apollo 班次清單（新增或整批更新）</summary><div class="sc-imp">
       <p class="sc-sub">把 Apollo「班表匯入範本」的「班次代碼」工作表（班次代碼、班次名稱）<b>整張連標題列一起複製</b>貼到這裡；也可以多加「上班、下班、休息、適用部門」欄，一次把時間填好。休息可以是小時、分鐘或 12:00-13:00。代碼一樣的會更新，貼上的沒有時間就保留原本的。</p>
       <textarea class="inp" id="sc-sh-paste" data-keep="1" rows="3" placeholder="班次代碼	班次名稱	上班	下班	休息&#10;A099	研發7點(休半小)	7:00	14:30	0.5"></textarea>
