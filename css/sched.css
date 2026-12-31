@@ -318,6 +318,8 @@ details.sc-card[open] > .sc-sum{margin-bottom:10px}
 .sc-ap-h:focus{outline:none}
 .sc-ap p{margin:6px 0}
 .sc-ap ul,.sc-ap ol{margin:6px 0;padding-left:22px}
+.sc-ap-bar{height:8px;margin:8px 0;border-radius:999px;background:var(--col);overflow:hidden}
+.sc-ap-bar i{display:block;height:100%;border-radius:999px;background:var(--accent);transition:width .3s}
 .sc-ap-note{font-size:13px;color:var(--ink-2)}
 .sc-ap-btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .sc-ap-tw{max-height:300px;overflow:auto;margin:6px 0;border:1px solid var(--line);border-radius:8px;background:var(--surface)}

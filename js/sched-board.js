@@ -1144,6 +1144,7 @@ function onAct(act, el){
     case 'ap-shre': if (!apBusy()) openApollo(true); break;
     case 'ap-go': sendApollo('import'); break;
     case 'ap-check': sendApollo('check'); break;
+    case 'ap-rest': sendApollo('import', true); break;
     case 'ap-close': if (B.ap && B.ap.st !== 'busy') { B.ap = null; render(); } break;
     case 'lv-read': lvRead(); break;
     case 'lv-apply': lvApply(); break;
@@ -1350,6 +1351,8 @@ function apolloData(){
   if (skip.noCode.length) warn.push(`上班沒有班次代碼、沒匯出 ${skip.noCode.length} 天：${skip.noCode.slice(0, 6).map(esc).join('、')}${skip.noCode.length > 6 ? '…' : ''}`);
   if (skip.noTime.length) warn.push(`上班沒有上下班時間、沒匯出 ${skip.noTime.length} 天`);
   if (skip.off) warn.push(`國定假日／請假照設定不匯出 ${skip.off} 天`);
+  const blank = list.map(p => ({name:p.name, n:SC.ddList(m).filter(dd => !p.days[dd]).length, any:Object.keys(p.days).length > 0})), none = blank.filter(x => !x.any).length, some = blank.filter(x => x.any && x.n);
+  if (none || some.length) warn.push(`沒填的日子不會送，Apollo 上原本的班會留著：${[none ? `整個月都沒填 ${none} 人` : '', some.length ? `${some.slice(0, 6).map(x => `${esc(x.name)} ${x.n} 天`).join('、')}${some.length > 6 ? `…共 ${some.length} 人` : ''}` : ''].filter(Boolean).join('；')}`);
   if (notLocked.length) warn.push(`還沒鎖定的部門：${notLocked.map(esc).join('、')}（部門之後再改，要重新匯出）`);
   return {m, dept, rows, warn, people:new Set(rows.map(r => r[0])).size};
 }
@@ -1649,11 +1652,11 @@ async function openApollo(force){
   B.ap = {st:'confirm', d, ext, extErr:pong && !pong.ok ? pong : null};
   if (ext && verN(ext.version) >= verN(AP19) && d.rows.some(r => r[4])) {   // 小幫手 1.9.0：先對照 Apollo 每個人的適用班次
     const c = B.shChk;
-    if (!force && c && Date.now() - c.at < 5 * 60000) B.ap.sh = shCheck(d, c.res, c.at);
+    if (!force && c && Date.now() - c.at < 30 * 60000) B.ap.sh = shCheck(d, c.res, c.at);
     else {
       const id = rid('sh');
       Object.assign(B.ap, {st:'shchk', shId:id, prog:'小幫手在 Apollo 讀每個人的適用班別（人多時要 10–30 秒）…'}); render();
-      const r = await extCall({id, t:'shifts'}, 3 * 60000, t => { if (B.ap && B.ap.shId === id) { B.ap.prog = t; apRefresh(); } });
+      const r = await extCall({id, t:'shifts', keep:true}, 3 * 60000, t => { if (B.ap && B.ap.shId === id) { B.ap.prog = t; apRefresh(); } });
       if (r && r.ok && r.stage === 'shifts') B.shChk = {at:Date.now(), res:r};
       if (!B.ap || B.ap.shId !== id) return;
       B.ap.st = 'confirm';
@@ -1665,32 +1668,80 @@ async function openApollo(force){
   const b = document.querySelector('#sc-top [data-sc="ap-go"]') || document.querySelector('#sc-top .sc-ap');
   if (b) b.focus();
 }
-async function sendApollo(mode){
+/* v134（2027-01-01，使用者：「班表推送到阿波羅這個過程太久了」）：照人分批送，一批最多 AP_CHUNK 筆，一個人不會拆成兩批；看得到進度，
+ * 有錯的人跳過、其他人照常匯入；中途停下來時，已經匯入的留著，可以「接著送剩下的」。小幫手 1.14.1 以前也適用（只是每批要重開 Apollo 分頁）。 */
+const AP_CHUNK = 100, AP_WAIT = 110000, AP_WAIT15 = 250000;   // 小幫手 1.15.0 自己每一步 90 秒會停（開分頁＋檢查＋寫入最多約 4 分鐘），一定會回；以前的卡住就不會回
+/** idx（第幾筆）照人分批 → [[第幾筆…], …] */
+function apBatches(d, idx){
+  const by = new Map(), out = [];
+  for (const i of idx) { const k = d.rows[i][0]; if (!by.has(k)) by.set(k, []); by.get(k).push(i); }
+  for (const one of by.values()) { const last = out[out.length - 1]; if (last && last.length + one.length <= AP_CHUNK) last.push(...one); else out.push(one.slice()); }
+  return out;
+}
+const apPeople = (d, idx) => new Set(idx.map(i => d.rows[i][0])).size;
+/** 送一批給小幫手；沒有回應也整理成同樣的格式 */
+async function apSend(d, idx, mode, part, keep, onProg, ver){
+  try {
+    const rows = idx.map(i => d.rows[i]), b64 = await b64Of(await apolloBlob(rows));
+    const r = await extCall({id:rid('ap'), t:'import', mode, keep, file:{name:apolloName(d), b64}, expect:{n:rows.length, people:apPeople(d, idx), month:d.m, dept:d.dept, part}}, verN(ver) >= verN('1.15.0') ? AP_WAIT15 : AP_WAIT, onProg);
+    if (r === undefined) return {ok:false, need:'timeout', message:'小幫手一直沒有回應，先停下來', steps:['把 Apollo 的分頁關掉，等 5 分鐘（小幫手會自己恢復），再按「接著送」；急的話，到 Chrome 的「擴充功能」把 104 小幫手按「重新載入」，再重新整理這一頁。', '同一份再送一次，只會用一樣的內容蓋過去，不會重複。']};
+    return r || {ok:false, need:'odd', message:'小幫手的回應看不懂', steps:['重新整理這個頁面再按一次。']};
+  } catch (err) {
+    return {ok:false, need:'error', message:'產生匯入檔失敗：' + (err && err.message || err), steps:['要連網路載入 Excel 產生程式，請稍後再試。']};
+  }
+}
+/** rest＝接著送上次沒送完的 */
+async function sendApollo(mode, rest){
   const a = B.ap;
   if (!a || !a.d || a.st === 'busy' || !can()) return;
-  const d = a.d, id = rid('ap');
-  B.ap = {st:'busy', d, ext:a.ext, mode, id, prog:'產生匯入檔…'}; render();
+  const d = a.d, id = rid('ap'), t0 = Date.now(), all = d.rows.map((x, i) => i);
+  const done = rest && a.r && a.r.done ? a.r.done.slice() : [], todo = rest && a.r && a.r.left && a.r.left.length ? a.r.left : all;
+  const people = apPeople(d, all), mine = () => B.ap && B.ap.id === id;
+  B.ap = {st:'busy', d, ext:a.ext, mode, id, prog:'產生匯入檔…', pct:0}; render();
+  const prog = (t, pct) => { if (mine()) { B.ap.prog = t; B.ap.pct = pct; apRefresh(); } };
   let r;
-  try {
-    const b64 = await b64Of(await apolloBlob(d.rows));
-    r = await extCall({id, t:'import', mode, file:{name:apolloName(d), b64}, expect:{n:d.rows.length, people:d.people, month:d.m, dept:d.dept}}, 6 * 60000);
-  } catch (err) {
-    r = {ok:false, need:'error', message:'產生匯入檔失敗：' + (err && err.message || err), steps:['要連網路載入 Excel 產生程式，請稍後再試。']};
+  if (mode === 'check') r = await apSend(d, all, 'check', '', false, t => prog(t, 0), a.ext && a.ext.version);
+  else {
+    const queue = apBatches(d, todo), total = queue.length, first = done.length, errors = [], wrong = [];
+    let bad = null, sum = 0;
+    for (let b = 0; b < queue.length && !bad; b++) {
+      let idx = queue[b];
+      while (idx.length && !bad) {
+        const have = apPeople(d, done), say = t => prog(`${people > 1 ? `已匯入 ${have}／${people} 人，` : ''}${total > 1 ? `第 ${b + 1}／${total} 批：` : ''}${t}`, done.length / all.length);
+        say('產生匯入檔…');
+        const x = await apSend(d, idx, 'import', total > 1 ? `${b + 1}/${total}` : '', b < total - 1, say, a.ext && a.ext.version);
+        if (!mine()) return;
+        if (x.ok && x.stage === 'imported') { done.push(...idx); idx = []; }
+        else if (x.stage === 'errors' && Array.isArray(x.errors)) {   // 第幾筆換成整份的第幾筆；有錯的人拿掉，同一批其他人再送一次
+          const map = x.errors.map(([no, why]) => { const k = parseInt(no, 10); return [k >= 1 && idx[k - 1] !== undefined ? String(idx[k - 1] + 1) : '', why]; });
+          const who = new Set(map.filter(([no]) => no).map(([no]) => d.rows[no - 1][0]));
+          errors.push(...map); sum += Number(x.total) || map.length;
+          if (!who.size || map.some(([no]) => !no)) { bad = x; break; }   // 整份檔案的問題：不用再試
+          wrong.push(...idx.filter(i => who.has(d.rows[i][0])));
+          idx = idx.filter(i => !who.has(d.rows[i][0]));
+        } else bad = x;
+      }
+    }
+    const got = new Set(done.concat(wrong)), left = all.filter(i => !got.has(i)), n = done.length, p = apPeople(d, done), q = apPeople(d, wrong), secs = Math.max(1, Math.round((Date.now() - t0) / 1000));
+    const part = n ? `已匯入 ${n} 筆（${p} 人）` : '';
+    if (errors.length) r = {ok:false, stage:'errors', errors, total:sum, message:n ? `Apollo ${part}；${q} 人有錯，沒有匯入` : `Apollo 檢查有 ${sum} 個錯誤，整批都沒有匯入`};
+    else if (bad) r = Object.assign({}, bad, {ok:false, part});
+    else r = {ok:true, stage:'imported', n, people:p, message:`Apollo ${part}`};
+    Object.assign(r, {done, left, secs});
+    if (errors.length && bad && bad.stage !== 'errors') r.stop = bad.message;
+    if (n > first) {
+      const prev = Array.isArray(monthCfg(d.m).ap) ? monthCfg(d.m).ap : [];
+      saveMonthCfg({ap:prev.slice(-4).concat([{at:Date.now(), by:me(), dept:d.dept || '', n:n - first, people:p}])}, d.m);
+    }
+    if (r.ok) toast(r.message);
   }
-  if (!B.ap || B.ap.id !== id) return;
-  if (r === undefined) r = {ok:false, need:'timeout', message:'小幫手 6 分鐘都沒有回應', steps:['看一下小幫手打開的 Apollo 分頁停在哪裡。', '到 Apollo 看這個月的班有沒有匯入；沒有的話再按一次「送到 Apollo」。']};
-  if (!r) r = {ok:false, need:'odd', message:'小幫手的回應看不懂', steps:['重新整理這個頁面再按一次。']};
+  if (!mine()) return;
   B.ap = {st:'done', d, ext:a.ext, mode, id, r, at:Date.now()};
-  if (r.ok && r.stage === 'imported') {
-    const prev = Array.isArray(monthCfg(d.m).ap) ? monthCfg(d.m).ap : [];
-    saveMonthCfg({ap:prev.slice(-4).concat([{at:Date.now(), by:me(), dept:d.dept || '', n:r.n, people:r.people}])}, d.m);
-    toast(r.message);
-  }
   render();
   const h = document.querySelector('#sc-top .sc-ap-h');
   if (h) h.focus();
 }
-/** 適用班次對照：班表每一筆的班次代碼要在 Apollo 這個人的 codes 裡（不在＝Apollo 會回「非人員適用班次」整批不匯入）
+/** 適用班次對照：班表每一筆的班次代碼要在 Apollo 這個人的 codes 裡（不在＝Apollo 會回「非人員適用班次」這個人不匯入）
  *  回 { at, bad:[{no,name,code,group,fix:[含這個班次的班別],days}], missing:[工號 Apollo 沒有], noCode:[Apollo 沒有的班次代碼], unsure:[read:false／known:false 的人] } */
 function shCheck(d, res, at){
   const people = new Map((Array.isArray(res.people) ? res.people : []).map(p => [String(p && p.no || '').trim(), p]));
@@ -1725,7 +1776,7 @@ function shHTML(sh){
   if (sh.bad.length) fix.push('非人員適用班次：到 Apollo 人員基本資料把適用班別加上含這個班次的班別；或在看板把這幾天改成他能用的班次。');
   if (sh.missing.length) fix.push('工號不存在：看板「員工名單」的工號和 Apollo 不一樣，或這個人在 Apollo 已經離職。');
   if (sh.noCode.length) fix.push('班次代碼錯誤：到「班別設定」確認代碼和 Apollo 的班次代碼一模一樣。');
-  return `<div class="sc-shchk need"><p><b>先對照 Apollo 適用班次，有 ${n} 個問題</b>${ago}：沒改的話 Apollo 會整批不匯入。</p><ul class="sc-ap-errs">${items.join('')}</ul><p><b>怎麼改：</b></p><ul>${fix.map(f => `<li>${esc(f)}</li>`).join('')}</ul>${unsure}<p class="sc-sub">在 Apollo 改好後按「再檢查一次」。</p>${re}</div>`;
+  return `<div class="sc-shchk need"><p><b>先對照 Apollo 適用班次，有 ${n} 個問題</b>${ago}：沒改的話，有問題的人 Apollo 不會匯入，其他人照常匯入。</p><ul class="sc-ap-errs">${items.join('')}</ul><p><b>怎麼改：</b></p><ul>${fix.map(f => `<li>${esc(f)}</li>`).join('')}</ul>${unsure}<p class="sc-sub">在 Apollo 改好後按「再檢查一次」。</p>${re}</div>`;
 }
 function apCounts(rows){
   const lab = Object.fromEntries(SC.APOLLO_STATUS), n = {};
@@ -1780,7 +1831,7 @@ function apHTML(){
   if (a.st === 'ping') return box('', `${head}<p role="status">正在找這個瀏覽器裡的小幫手…</p>`, false);
   const sum = `<p>要匯入 <b>${d.rows.length} 筆</b>（${d.people} 人）：${apCounts(d.rows)}。</p>`;
   if (a.st === 'shchk') return box('', `${head}${sum}<p role="status" aria-live="polite"><b>先對照 Apollo 適用班次：</b>${esc(a.prog || '')}</p>`);
-  const note = `<p class="sc-ap-note">Apollo 會以這份為準：同一個人同一天已經有的班會被蓋掉；檔案裡沒有的日子（例如照設定不匯出的請假）不會動。只要有一筆錯，Apollo 整批都不會匯入。</p>`;
+  const note = `<p class="sc-ap-note">Apollo 會以這份為準：同一個人同一天已經有的班會被蓋掉；沒填的日子、照設定不匯出的請假不會送，Apollo 原本的班會留著。有錯的人不會匯入，其他人照常匯入。</p>`;
   const goBtns = `<div class="sc-ap-btns"><button class="btn primary" type="button" data-sc="ap-go">確認送出，匯入 Apollo</button><button class="btn" type="button" data-sc="ap-check">只檢查，不匯入</button><button class="btn" type="button" data-sc="ap-close">取消</button></div>`;
   if (a.st === 'confirm') {
     if (!a.ext) {
@@ -1791,8 +1842,9 @@ function apHTML(){
     const ext = a.ext, lg = ext.login === 'ok' ? `Apollo ${when(ext.loginAt)} 確認有登入` : ext.login === 'logged_out' ? 'Apollo 上次發現沒有登入（送出時會打開 Apollo 讓你登入）' : 'Apollo 登入狀態還不確定（沒登入時會打開 Apollo 讓你登入）';
     return box(a.sh && !a.sh.err && (a.sh.bad.length || a.sh.missing.length || a.sh.noCode.length) ? 'need' : '', `${head}${sum}${warnList(d.warn)}${shHTML(a.sh)}${note}<p class="sc-sub">小幫手 ${esc(ext.version || '')} 已連上・${lg}${ext.busy ? '・正在送另一份' : ''}${verN(ext.version) < verN(AP19) ? '・小幫手更新到 1.9.0 後，送出前會先對照每個人的適用班次' : ''}。</p>${goBtns}`);
   }
-  if (a.st === 'busy') return box('', `${head}${sum}<p role="status" aria-live="polite"><b>${a.mode === 'check' ? '檢查中' : '送出中'}：</b>${esc(a.prog || '')}</p><p class="sc-sub">請不要關掉這個頁面和小幫手打開的 Apollo 分頁。</p>`, false);
-  const r = a.r || {}, t = when(a.at);
+  if (a.st === 'busy') return box('', `${head}${sum}<p role="status" aria-live="polite"><b>${a.mode === 'check' ? '檢查中' : '送出中'}：</b>${esc(a.prog || '')}</p>${a.mode === 'check' ? '' : `<div class="sc-ap-bar" role="progressbar" aria-label="匯入進度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round((a.pct || 0) * 100)}"><i style="width:${Math.max(3, Math.round((a.pct || 0) * 100))}%"></i></div>`}<p class="sc-sub">請不要關掉這個頁面和小幫手打開的 Apollo 分頁。</p>`, false);
+  const r = a.r || {}, t = when(a.at) + (r.secs ? `，花了 ${r.secs} 秒` : '');
+  const nLeft = r.left && r.left.length && r.done ? apPeople(d, r.left) : 0, rest = nLeft && (r.done.length || ['slow', 'uncertain', 'timeout'].includes(r.need)) ? `<button class="btn primary" type="button" data-sc="ap-rest">接著送${r.done.length ? '剩下的' : ''} ${nLeft} 人</button>` : '';
   if (r.ok && r.stage === 'imported') return box('ok', `${head}<p role="status"><b>✓ ${esc(r.message)}</b>（${t}）</p><p class="sc-sub">可以到 Apollo「個人班表」或報表中心抽查幾個人。部門之後再改班表，要再送一次。</p>`);
   if (r.ok && r.stage === 'checked') {
     const sample = (r.sample || []).map(s => `<tr>${s.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('');
@@ -1801,10 +1853,10 @@ function apHTML(){
   if (r.stage === 'errors') {
     const errs = r.errors || [], g = apErrGroups(d, errs);
     const more = (r.total || 0) > errs.length ? `<p class="sc-sub">Apollo 一共回了 ${r.total} 個錯誤，這裡只整理前 ${errs.length} 個。</p>` : '';
-    return box('need', `${head}<p role="status"><b>${esc(r.message)}</b>（${t}）</p><ul class="sc-ap-errs">${g.items.join('')}</ul>${g.fixes.length ? `<p><b>怎麼改：</b></p><ul>${g.fixes.map(f => `<li>${esc(f)}</li>`).join('')}</ul>` : ''}${more}<details class="sc-ap-more"><summary>每一筆的錯誤（${errs.length} 筆）</summary><div class="sc-ap-tw"><table class="sc-ap-t"><thead><tr><th>Apollo 第幾筆</th><th>看板對照</th><th>原因</th></tr></thead><tbody>${apErrRows(d, errs)}</tbody></table></div></details><p class="sc-sub">改好後再按一次「送到 Apollo」（可以先按「只檢查，不匯入」）。</p><div class="sc-ap-btns"><button class="btn" type="button" data-sc="ap-open">再送一次</button></div>`);
+    return box('need', `${head}<p role="status"><b>${esc(r.message)}</b>（${t}）</p><ul class="sc-ap-errs">${g.items.join('')}</ul>${g.fixes.length ? `<p><b>怎麼改：</b></p><ul>${g.fixes.map(f => `<li>${esc(f)}</li>`).join('')}</ul>` : ''}${more}<details class="sc-ap-more"><summary>每一筆的錯誤（${errs.length} 筆）</summary><div class="sc-ap-tw"><table class="sc-ap-t"><thead><tr><th>Apollo 第幾筆</th><th>看板對照</th><th>原因</th></tr></thead><tbody>${apErrRows(d, errs)}</tbody></table></div></details>${nLeft ? `<p>${r.stop ? esc(r.stop) + '；' : ''}還有 ${nLeft} 人還沒送。</p>` : ''}<p class="sc-sub">改好後再按一次「送到 Apollo」（可以先按「只檢查，不匯入」）。</p><div class="sc-ap-btns">${rest}<button class="btn" type="button" data-sc="ap-open">再送一次</button></div>`);
   }
   const steps = r.steps || [];
-  return box('need', `${head}<p role="status"><b>${esc(r.message || '沒有完成')}</b>（${t}）</p>${steps.length ? `<p>請你：</p><ol>${steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}<div class="sc-ap-btns"><button class="btn" type="button" data-sc="ap-open">再試一次</button></div>`);
+  return box('need', `${head}<p role="status"><b>${esc(r.message || '沒有完成')}</b>（${t}）</p>${r.part ? `<p>${esc(r.part)}，還有 ${nLeft} 人沒送。</p>` : ''}${steps.length ? `<p>請你：</p><ol>${steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}<div class="sc-ap-btns">${rest}<button class="btn" type="button" data-sc="ap-open">${rest ? '重新開始' : '再試一次'}</button></div>`);
 }
 function csv(rows){ return '﻿' + rows.map(r => r.map(v => { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }).join(',')).join('\r\n'); }
 function download(name, text){
