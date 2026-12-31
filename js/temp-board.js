@@ -561,7 +561,7 @@ function linkHtml(ev){
       <button class="btn sm${cf === 'regen' ? ' danger-solid' : ''}" type="button" data-tb="regen">${cf === 'regen' ? '確定換新？舊的 QR Code 馬上不能用' : '換新的 QR Code'}</button>
       ${off ? '' : `<button class="btn sm danger" type="button" data-tb="off">${cf === 'off' ? '確定停用簽到？' : '停用簽到'}</button>`}
     </div>
-    ${hint('tb-link', '一個檔期一個 QR Code；公司同事、外包、移工都掃這一張。連結不用登入，簽到頁不會列出名單。', '本人打自己的名字（空白不管）。名單上沒有的名字，第一次按「上班」會請他確認名字、選公司同事／外包／移工，自動加進名單（同一支手機一天最多加 5 個名字）；按「下班」打錯名字不會新增，同一支手機打錯 5 次鎖 15 分鐘。同一個名字換一支手機簽，會問他是不是同一個人。只靠名字就能幫別人代簽，所以每一筆都記下是哪一支手機按的，同一支手機同一天幫好幾個人簽，「今天」「統計」會標出來。時薪、金額不會出現在簽到頁。QR Code 外流（例如被拍照傳出去）就按「換新的 QR Code」，舊的馬上失效，再重新印海報。檔期結束後簽到頁就不能再簽「上班」；不用了可以停用。上下班時間用系統收到的時間，本人不能改。')}`;
+    ${hint('tb-link', '一個檔期一個 QR Code；公司同事、外包、移工都掃這一張。連結不用登入，簽到頁不會列出名單。', '簽到頁右上角可以切換越南語（手機是越南語的會自動切），移工下班用選項目、填數量，存進總表的還是中文；海報上也有一行越南語。本人打自己的名字（空白不管）。名單上沒有的名字，第一次按「上班」會請他確認名字、選公司同事／外包／移工，自動加進名單（同一支手機一天最多加 5 個名字）；按「下班」打錯名字不會新增，同一支手機打錯 5 次鎖 15 分鐘。同一個名字換一支手機簽，會問他是不是同一個人。只靠名字就能幫別人代簽，所以每一筆都記下是哪一支手機按的，同一支手機同一天幫好幾個人簽，「今天」「統計」會標出來。時薪、金額不會出現在簽到頁。QR Code 外流（例如被拍照傳出去）就按「換新的 QR Code」，舊的馬上失效，再重新印海報。檔期結束後簽到頁就不能再簽「上班」；不用了可以停用。上下班時間用系統收到的時間，本人不能改。')}`;
 }
 function poster(ev){
   const url = linkOf(ev.t), svg = TC.qrSvg(url, {label:'簽到 QR Code'});
@@ -572,12 +572,13 @@ function poster(ev){
     .band{background:#0F3F25;color:#F5EDD8;padding:12px;border-bottom:5px solid #C9A050;font-size:22px;font-weight:700;letter-spacing:.15em;-webkit-print-color-adjust:exact;print-color-adjust:exact}
     h1{font-size:34px;color:#0F3F25;margin:22px 0 2px;font-family:"Noto Serif TC","PMingLiU",serif} .sub{font-size:19px;margin:0;color:#4F4331}
     .big{font-size:30px;font-weight:700;margin:18px 0 0;letter-spacing:.1em}
+    .vi{font-size:17px;margin:4px 0 0;font-family:"Noto Sans","Segoe UI",Roboto,Arial,sans-serif}
     .qr{width:112mm;height:112mm;margin:10px auto 6px} .qr svg{width:100%;height:100%;display:block}
     ol{display:inline-block;text-align:left;font-size:21px;line-height:1.9;margin:6px auto 0;padding-left:1.4em}
     .note{font-size:14px;color:#4F4331;margin:14px 0 0} .url{font-family:Consolas,monospace;font-size:10px;color:#6B5D47;word-break:break-all;margin:6px 16px 0}
     @media screen{body{padding-bottom:30px} .pbtn{margin:16px;font-size:18px;padding:10px 24px}} @media print{.pbtn{display:none}}
   </style></head><body><div class="band">起士公爵｜檔期簽到</div><h1>${esc(ev.name)}</h1><p class="sub">${esc(ev.place || '')}${ev.place ? '・' : ''}${rangeText(ev, md)}</p>
-  <p class="big">上班、休息、離開、下班都要掃</p><div class="qr">${svg}</div>
+  <p class="big">上班、休息、離開、下班都要掃</p><p class="vi" lang="vi">Tiếng Việt: quét mã QR, rồi bấm nút "Tiếng Việt" ở góc trên bên phải</p><div class="qr">${svg}</div>
   <ol><li>用手機相機掃上面的 QR Code</li><li>輸入自己的名字</li><li>按「上班」，再按「確定」</li><li>休息、中途離開、回來都要再掃一次打卡</li><li>按「下班」，填今天做了什麼</li><li>要看自己的打卡：按「出勤紀錄」</li></ol>
   <p class="note">時間以系統收到的時間為準。按錯或忘了簽，請找現場負責人。<br>公司同事來支援：Apollo 的上下班卡照常要打。</p><p class="url">${esc(url)}</p>
   <button class="pbtn" type="button" onclick="window.print()">列印</button></body></html>`);

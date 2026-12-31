@@ -84,7 +84,7 @@
 .tp-monh .ob-b2{margin:0}
 .tp-mt{margin:6px 0 0}
 .tp-days{list-style:none;margin:10px 0 0;padding:0}
-.tp-days li{border-top:1px solid var(--line)}
+.tp-days > li{border-top:1px solid var(--line)}
 .tp-days summary,.tp-days li > p{display:flex;align-items:center;gap:12px;min-height:48px;margin:0;font-size:16px;font-variant-numeric:tabular-nums}
 .tp-days summary{cursor:pointer;list-style:none}
 .tp-days summary::-webkit-details-marker{display:none}
@@ -94,10 +94,28 @@
 .tp-days em{margin-left:auto;font-style:normal;font-weight:700}
 .tp-days details[open]{padding-bottom:14px}
 .tp-acts.one{grid-template-columns:1fr}
-@media (max-width:360px){.tp-fs .ap-opts{grid-template-columns:1fr 1fr}}
+/* v132：越南語切換（右上角）；越南語字比較長，按鈕縮小字、下面留小字中文；外包、移工選項目＋填數量 */
+.tp-lang{flex:none;margin-left:auto;min-height:44px;padding:6px 14px;border:1px solid var(--cd-gold);border-radius:999px;background:transparent;color:var(--band-ink);font:700 15px/1.2 var(--font);white-space:nowrap;cursor:pointer}
+.tp-lang[hidden]{display:none}
+.tp-lang:focus-visible{outline:3px solid var(--cd-gold);outline-offset:2px}
+.tp small[lang]{display:block;font-size:13px;font-weight:500;letter-spacing:.05em;line-height:1.3}
+html[lang="vi"] .tp-btn{letter-spacing:0;font-size:20px;line-height:1.2;padding:8px 6px}
+html[lang="vi"] .tp-btn.tp-s{font-size:17px}
+html[lang="vi"] .tp-pk{font-size:18px;line-height:1.3}
+html[lang="vi"] .tp-fs .ap-opts label{white-space:normal;text-align:center;line-height:1.25;padding:6px 8px}
+html[lang="vi"] .ap-top b{letter-spacing:.04em}
+html[lang="vi"] .tp-days summary{gap:8px;font-size:15px;white-space:nowrap}
+html[lang="vi"] .tp-days summary b,html[lang="vi"] .tp-days li > p b{min-width:4.6em}
+.tp-nums .ap-hint{margin:0 0 8px}
+.tp-fs .ap-opts.one{grid-template-columns:1fr}
+.tp-num{display:grid;grid-template-columns:1fr 6.5em;gap:8px}
+.tp-fs .tp-num .tp-q{position:static;opacity:1;pointer-events:auto;width:100%;height:auto;min-width:0;min-height:48px;border:1px solid var(--control);border-radius:12px;background:var(--surface);color:var(--ink);padding:8px 10px;font-size:18px;text-align:center}
+.tp-fs .tp-num .tp-q:focus-visible{outline:3px solid var(--cd-green);outline-offset:2px}
+.tp-nums .ap-opts label:has(input:checked)::before{content:"✓";font-weight:700}
+@media (max-width:360px){.tp-fs .ap-opts{grid-template-columns:1fr 1fr}.tp-fs .ap-opts.one{grid-template-columns:1fr}html[lang="vi"] .tp-days summary{white-space:normal}}
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]) .tp-fs .ap-opts label:has(input:focus-visible){outline-color:var(--cd-gold)}
-  :root:not([data-theme="light"]) .tp-minebtn:focus-visible,:root:not([data-theme="light"]) .tp-days summary:focus-visible{outline-color:var(--cd-gold)}
+  :root:not([data-theme="light"]) .tp-num .tp-q:focus-visible,:root:not([data-theme="light"]) .tp-minebtn:focus-visible,:root:not([data-theme="light"]) .tp-days summary:focus-visible{outline-color:var(--cd-gold)}
   :root:not([data-theme="light"]) .tp-btn.tp-in.next,:root:not([data-theme="light"]) .tp-btn.tp-restend.next,:root:not([data-theme="light"]) .tp-btn.tp-back.next{background:var(--cd-gold);border-color:var(--cd-gold);color:var(--cd-green-dark)}
   :root:not([data-theme="light"]) .tp-btn.tp-out.next,:root:not([data-theme="light"]) .tp-btn.tp-rest.next,:root:not([data-theme="light"]) .tp-btn.tp-away.next{background:var(--cd-gold-light);border-color:var(--cd-gold-light);color:var(--cd-green-dark)}
   :root:not([data-theme="light"]) .tp-ok{background:var(--cd-gold);color:var(--cd-green-dark)!important}
