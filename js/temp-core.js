@@ -20,6 +20,8 @@
  * v128（同一天，使用者：「改成休息、中途離開也要打卡」「工作內容 下班再填寫」）：
  *   休息、中途離開現場打卡，存在 rec.seg: [{ t: 'brk'|'lv', a, b, f: 1 本人補填的 }]；分鐘數從打卡算（只算上下班之間、已經按結束的）。
  *   rec.brk、rec.lv 有值就照它（人事改的）；沒打休息卡，滿 4 小時自動扣 30 分。跟雲端後端 tmpCalc_ 一樣。
+ * v131（2026-12-31，使用者：「今天做了什麼請再新增〔宅配〕〔裝袋〕，只需要寫支援項目即可，不用寫數量」）：
+ *   公司支援下班用選的支援項目，在看板「檔期設定」調（_cfg.jobs，所有檔期共用）；沒設過用 JOBS（同雲端後端 TMP_JOBS_）。
  * 時間：一律用台灣時間（UTC+8，沒有夏令時間），紀錄存毫秒。
  */
 (function (root) {
@@ -57,6 +59,9 @@ function minWage(cfg, year){
   for (const k of Object.keys(t)) { const y = +k, v = +t[k]; if (y <= year && y > by && v > 0) { by = y; best = v; } }
   return best;
 }
+const JOBS = ['折黃金盒', '裝盒', '宅配', '裝袋'];
+/** 下班可以選的支援項目 */
+const jobsOf = cfg => cfg && Array.isArray(cfg.jobs) ? cfg.jobs.map(x => String(x == null ? '' : x).trim()).filter(Boolean) : JOBS.slice();
 const rateOf = (ev, w) => w && w.inner ? 0 : Number(w && w.rate) > 0 ? Number(w.rate) : (Number(ev && ev.rate) > 0 ? Number(ev.rate) : 0);
 const hrs = min => Math.round(min / 60 * 100) / 100;
 const fmtH = min => { const h = hrs(min); return String(h); };
@@ -343,7 +348,7 @@ function qrSvg(text, opt){
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges" role="img" aria-label="${opt && opt.label ? String(opt.label).replace(/[&<>"]/g, '') : '簽到 QR Code'}"><rect width="${n}" height="${n}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
 }
 
-const TC = {kindOf, hm, sheetRows, segsOf, segOpen, segMin, lvSet, TZ, pad, isDate, dayOf, hmOf, msOf, addDays, md, wd, daysOf, weekOf, RULE, MIN_WAGE, minWage, rateOf, hrs, fmtH, money, brkSet, dayCalc, summary,
+const TC = {JOBS, jobsOf, kindOf, hm, sheetRows, segsOf, segOpen, segMin, lvSet, TZ, pad, isDate, dayOf, hmOf, msOf, addDays, md, wd, daysOf, weekOf, RULE, MIN_WAGE, minWage, rateOf, hrs, fmtH, money, brkSet, dayCalc, summary,
   nameKey, nameBase, findByName, sameNames, sharedDevices,
   qr, qrSvg, _qrInternals:{ECC_PER_BLOCK, NUM_BLOCKS, rawModules, dataCodewords, gfMul, rsDivisor, rsRemainder}};
 if (typeof module === 'object' && module.exports) module.exports = TC; else root.TempCore = TC;

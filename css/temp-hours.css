@@ -1,0 +1,20 @@
+/* 起士公爵｜支援時數主管唯讀頁（temp-hours.html，v131）— 表格、按鈕沿用 ot.css */
+.th-m.otv-f{min-width:150px}
+.th-sum{margin:4px 0 12px;font-size:16px}
+.th-sum b{color:var(--accent);font-size:19px;font-variant-numeric:tabular-nums}
+.th-tabs{display:flex;gap:8px;margin:0 0 10px}
+.th-tabs .otv-b[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.th-none{padding:26px 0;color:var(--ink-2);text-align:center}
+.ot-table.th-who{min-width:0}
+.th-who th[scope="row"]{text-align:left;font-weight:500}
+.th-n{border:0;background:none;padding:8px 4px;margin:-6px 0;min-height:40px;font-weight:700;color:var(--accent);cursor:pointer;text-align:left}
+.th-det td{text-align:left!important;white-space:normal!important;background:var(--col)}
+.th-det ul{list-style:none;margin:0;padding:0}
+.th-det li{padding:7px 4px;border-top:1px solid var(--line);line-height:1.55}
+.th-det li:first-child{border-top:0}
+.th-det li span{color:var(--ink-3);font-size:14px}
+.ot-table.th-all{min-width:860px}
+.th-all tbody th{font-weight:700;background:var(--surface);position:sticky;left:0}
+.th-all td small{margin-left:4px;color:var(--ink-3)}
+.ot-table .th-j{text-align:left;white-space:normal;min-width:180px}
+@media (max-width:640px){.th-who th,.th-who td{padding:6px 8px}}

@@ -22,6 +22,9 @@
  * v128（同一天，使用者：「改成休息、中途離開也要打卡」「工作內容 下班再填寫」，雲端後端第 54 版）：
  *   休息、中途離開現場打卡，存 seg: [{ t: 'brk'|'lv', a, b, f: 1 本人補填回來時間 }]，分鐘數從打卡算；人事在「修改」填 brk、lv 就照人事的（打卡紀錄不動）。
  *   「今天」看得到誰在休息、誰離開；休息／離開沒按結束的會標出來。
+ * v131（2026-12-31，使用者：「讓同仁檢核自己今天打卡紀錄…去「出勤紀錄」查詢」「主管需要看支援的時數與資料」「新增〔宅配〕〔裝袋〕…不用寫數量」，雲端後端第 56 版）：
+ *   簽到頁有「出勤紀錄」（本人看自己的）；總表最下面有主管唯讀連結（tmp 的 { id: '_view', t, on, at, by }，temp-hours.html，只有公司支援的時數，沒有時薪）；
+ *   公司支援下班用選的支援項目（_cfg.jobs，「檔期設定」調），不用寫數量；外包、移工照舊要寫數量。
  * 人事在這裡：建檔期、名單、看今天誰到了、補登／修改（一定要寫原因，本人按的原始時間不動）、統計時數和應付薪資、匯出 Excel、印 QR Code 海報。
  * 權限：temp（檔期臨時工）。沒有這個權限看不到這一頁（時薪、金額只有人事看得到；公開簽到頁不列名單）。
  * 計算規則在 temp-core.js（滿 4 小時扣 30 分休息、超過 8 小時照勞基法 ×1.34／×1.67、基本工資提醒）。
@@ -45,6 +48,10 @@ const newToken = () => { const a = new Uint8Array(16); crypto.getRandomValues(a)
 const today = () => dayOf(Date.now());
 const OPEN_MS = 16 * 3600000;   // 同 Code.gs TMP_OPEN_MS_：昨天上班、16 小時內還能自己簽退
 const linkOf = t => new URL('temp.html#t=' + t, location.href.replace(/#.*$/, '')).href;
+/** 主管唯讀連結（沒有或停用回傳 null） */
+const viewLink = () => { const l = ST.get('tmp', '_view'); return l && l.on !== false && /^[0-9a-f]{32}$/.test(l.t || '') ? l : null; };
+const viewUrl = t => new URL('temp-hours.html#t=' + t, location.href.replace(/#.*$/, '')).href;
+const JOB_HEAD = k => k === 'inner' ? '支援項目，不用寫數量' : '須包含做什麼＆數量';
 const when = ts => { if (!ts) return ''; const d = new Date(ts); return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const dmd = d => `${md(d)}（${wd(d)}）`;
 const num = v => { const n = Number(String(v == null ? '' : v).replace(/[,\s元]/g, '')); return isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : ''; };
@@ -215,20 +222,29 @@ function sheetHtml(ev){
     <div class="pv-seg tb-kinds" role="group" aria-label="總表分頁">${['inner', 'temp', 'mig'].map(x => `<button class="pv-tab" type="button" data-tb="kind|${x}" aria-pressed="${x === k}">${esc(sheetName(ev, m, x))}${all[x].rows.length ? `<span>${all[x].rows.length}</span>` : ''}</button>`).join('')}</div>
     <datalist id="tb-depts">${deptList().map(d => `<option value="${esc(d)}">`).join('')}</datalist>
     <div class="tb-scroll tb-sheet"><table class="tb-tbl"><caption>${esc(ev.name)}${k === 'temp' ? '（外包）' : k === 'mig' ? '（移工）' : ''}</caption>
-      <thead><tr><th scope="col">日期</th><th scope="col">夥伴</th><th scope="col">簽到時間</th><th scope="col">簽退時間</th><th scope="col">休息時間</th><th scope="col">暫離時間</th><th scope="col">部門</th><th scope="col">總時數</th><th scope="col">工作內容<br><small>（須包含做什麼＆數量）</small></th><th scope="col"><span class="vh">動作</span></th></tr></thead>
+      <thead><tr><th scope="col">日期</th><th scope="col">夥伴</th><th scope="col">簽到時間</th><th scope="col">簽退時間</th><th scope="col">休息時間</th><th scope="col">暫離時間</th><th scope="col">部門</th><th scope="col">總時數</th><th scope="col">工作內容<br><small>（${JOB_HEAD(k)}）</small></th><th scope="col"><span class="vh">動作</span></th></tr></thead>
       <tbody>${S.rows.map(row).join('') || `<tr><td colspan="10" class="tb-none">${+m.slice(5)} 月還沒有${k === 'temp' ? '外包' : k === 'mig' ? '移工' : '公司同事'}的紀錄。</td></tr>`}</tbody>
       ${S.rows.length ? `<tfoot><tr class="tb-total"><th scope="row" colspan="2">合計 ${S.rows.length} 筆・${S.people} 人</th><td colspan="5">${S.open ? `<span class="tb-warn">${S.open} 筆還沒簽退，沒算進去</span>` : ''}</td><td class="tb-t">${TC.hm(S.work)}</td><td colspan="2"></td></tr></tfoot>` : ''}</table></div>
     <div class="tb-form tb-add"><label class="tb-f">忘了簽到？補一筆<input class="inp" type="date" id="tb-m-date" data-keep="1" value="${esc(today().slice(0, 7) === m ? today() : m + '-01')}"></label>
       <label class="tb-f wide">夥伴<select class="inp" id="tb-m-who" data-keep="1"><option value="">選名字</option>${ws.filter(w => TC.kindOf(w) === k).map(w => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join('')}</select></label>
       <button class="btn" type="button" data-tb="mrow">補登</button></div>
-    ${hint('tb-sheet', '總時數＝簽退－簽到－休息－暫離。工作內容、部門可以直接在表格裡改。', '休息、暫離是本人現場打卡算出來的，工作內容是按「下班」時填的；標「自動」的是沒打休息卡，滿 4 小時自動算 30 分；標「沒按結束」的請按「修改」填分鐘數。時間要改請按「修改」，要寫原因。第一次簽到時選「公司同事」「外包」「移工」，就會放進對應的分頁；選錯了到「名單」→「更多」改身分。')}`;
+    ${hint('tb-sheet', '總時數＝簽退－簽到－休息－暫離。工作內容、部門可以直接在表格裡改。', '休息、暫離是本人現場打卡算出來的，工作內容是按「下班」時填的（公司同事選支援項目，外包和移工寫做了什麼、做了多少）；標「自動」的是沒打休息卡，滿 4 小時自動算 30 分；標「沒按結束」的請按「修改」填分鐘數。時間要改請按「修改」，要寫原因。第一次簽到時選「公司同事」「外包」「移工」，就會放進對應的分頁；選錯了到「名單」→「更多」改身分。')}
+    ${viewHtml()}`;
+}
+/** 主管唯讀連結：不用登入就能看公司支援的時數（所有檔期） */
+function viewHtml(){
+  const l = viewLink(), cf = B.conf;
+  return `<div class="tb-view"><h3 class="tb-h3">主管唯讀連結</h3>
+    <p class="tb-sub">給需要看支援時數的主管（例如物流、物管）。用手機或電腦打開就能看<b>公司同事</b>每個人、每一筆的支援時數和項目，可以選月份，<b>不用登入、不能改</b>；看不到時薪、金額，也不列外包和移工。所有檔期共用一個連結。連結等於鑰匙，只給主管；外流了就按「換新連結」。</p>
+    ${l ? `<div class="tb-acts"><input class="inp tb-vurl" id="tb-v-url" readonly value="${esc(viewUrl(l.t))}" aria-label="主管唯讀連結"><button class="btn sm primary" type="button" data-tb="vcopy">複製</button><a class="btn sm" href="${esc(viewUrl(l.t))}" target="_blank" rel="noopener">開啟</a></div>
+    <div class="tb-acts"><button class="btn sm${cf === 'vnew' ? ' danger-solid' : ''}" type="button" data-tb="vnew">${cf === 'vnew' ? '確定換新？舊的連結馬上打不開' : '換新連結'}</button><button class="btn sm danger" type="button" data-tb="voff">${cf === 'voff' ? '確定停用？主管就打不開了' : '停用連結'}</button></div>`
+    : '<div class="tb-acts"><button class="btn sm primary" type="button" data-tb="vnew">產生主管連結</button></div>'}</div>`;
 }
 async function exportSheet(){
   const ev = curEv(); if (!ev || !window.HRSched || !HRSched.xlsxBook) { toast('匯出功能還沒載入，請重新整理'); return; }
   const m = sheetMonth(ev), ws = workersAll(ev), recs = recsOf(ev), day = 1440, min = ms => { const t = hmOf(ms); return (+t.slice(0, 2) * 60 + +t.slice(3)) / day; };
-  const HEAD = ['日期', '夥伴', '簽到時間', '簽退時間', '休息時間', '暫離時間', '部門', '總時數', '工作內容（須包含做什麼＆數量）'];
   const sheets = ['inner', 'temp', 'mig'].map(k => {
-    const S = TC.sheetRows(ev, ws, recs, m, k), rows = [HEAD.map(v => ({v, s:'head'}))];
+    const S = TC.sheetRows(ev, ws, recs, m, k), rows = [['日期', '夥伴', '簽到時間', '簽退時間', '休息時間', '暫離時間', '部門', '總時數', `工作內容（${JOB_HEAD(k)}）`].map(v => ({v, s:'head'}))];
     S.rows.forEach(({rec:r, w, c}) => {
       const n = rows.length + 2, ok = !c.miss, over = r.out > 0 ? Math.round((Date.parse(dayOf(r.out)) - Date.parse(r.date)) / 86400000) : 0;
       rows.push([{v:Date.parse(r.date + 'T00:00:00Z') / 86400000 + 25569, s:'date'}, {v:w.name, s:'text'}, {v:r.in > 0 ? min(r.in) : '', s:'time'}, {v:r.out > 0 ? min(r.out) : '', s:'time'},
@@ -532,7 +548,7 @@ function linkHtml(ev){
       <div class="tb-qr-img">${qr}</div>
       <div class="tb-qr-side">
         <p><b>${esc(ev.name)}</b>${ev.place ? `<br>${esc(ev.place)}` : ''}</p>
-        <ol class="tb-steps"><li>用手機相機掃 QR Code</li><li>輸入自己的名字</li><li>按「上班」，再按「確定」</li><li>休息、中途離開、回來都要再掃一次打卡</li><li>按「下班」，填做了什麼、做了多少</li></ol>
+        <ol class="tb-steps"><li>用手機相機掃 QR Code</li><li>輸入自己的名字</li><li>按「上班」，再按「確定」</li><li>休息、中途離開、回來都要再掃一次打卡</li><li>按「下班」，填今天做了什麼</li><li>要看自己的打卡：按「出勤紀錄」</li></ol>
         <div class="tb-acts">
           <button class="btn primary" type="button" data-tb="poster">列印海報</button>
           <button class="btn" type="button" data-tb="copy">複製連結</button>
@@ -562,7 +578,7 @@ function poster(ev){
     @media screen{body{padding-bottom:30px} .pbtn{margin:16px;font-size:18px;padding:10px 24px}} @media print{.pbtn{display:none}}
   </style></head><body><div class="band">起士公爵｜檔期簽到</div><h1>${esc(ev.name)}</h1><p class="sub">${esc(ev.place || '')}${ev.place ? '・' : ''}${rangeText(ev, md)}</p>
   <p class="big">上班、休息、離開、下班都要掃</p><div class="qr">${svg}</div>
-  <ol><li>用手機相機掃上面的 QR Code</li><li>輸入自己的名字</li><li>按「上班」，再按「確定」</li><li>休息、中途離開、回來都要再掃一次打卡</li><li>按「下班」，填做了什麼、做了多少</li></ol>
+  <ol><li>用手機相機掃上面的 QR Code</li><li>輸入自己的名字</li><li>按「上班」，再按「確定」</li><li>休息、中途離開、回來都要再掃一次打卡</li><li>按「下班」，填今天做了什麼</li><li>要看自己的打卡：按「出勤紀錄」</li></ol>
   <p class="note">時間以系統收到的時間為準。按錯或忘了簽，請找現場負責人。<br>公司同事來支援：Apollo 的上下班卡照常要打。</p><p class="url">${esc(url)}</p>
   <button class="pbtn" type="button" onclick="window.print()">列印</button></body></html>`);
   w.document.close();
@@ -581,6 +597,11 @@ function setHtml(ev){
       <label class="tb-f">預設時薪（元）<input class="inp" id="tb-e-rate" data-e="rate" value="${esc(ev.rate || '')}" inputmode="decimal"></label>
     </div>
     <p class="tb-err" id="tb-e-err" role="alert" hidden></p>
+    <h3 class="tb-h3">支援項目（所有檔期共用）</h3>
+    <p class="tb-sub">公司同事按「下班」時選的項目，可以選好幾個，不用寫數量；沒有列的他可以在「其他」自己寫。外包、移工還是自己寫做了什麼、做了多少。</p>
+    <ul class="tb-items">${TC.jobsOf(c).map((j, i) => `<li>${esc(j)}<button type="button" data-tb="jobdel|${i}" aria-label="拿掉「${esc(j)}」">✕</button></li>`).join('') || '<li class="tb-sub">沒有項目，同事下班時自己寫。</li>'}</ul>
+    <div class="tb-form tb-add"><label class="tb-f">新增項目<input class="inp" id="tb-j-name" data-keep="1" maxlength="20" placeholder="例如 貼標籤"></label>
+      <button class="btn" type="button" data-tb="jobadd">加入</button></div>
     <h3 class="tb-h3">基本工資時薪（所有檔期共用）</h3>
     <div class="tb-form">${years.map(y => `<label class="tb-f">${y} 年<input class="inp" id="tb-mw-${y}" data-mw="${y}" value="${esc((c.minWage || {})[y] || '')}" inputmode="decimal" placeholder="${TC.MIN_WAGE[y] || ''}"></label>`).join('')}</div>
     <p class="tb-sub">空白＝用內建的（2026 年 196 元、2027 年 205 元，勞動部公告）。每年勞動部公告新的基本工資後，在這裡填下一年的。時薪低於當年基本工資，名單和統計會標紅提醒。</p>
@@ -619,7 +640,7 @@ function openEdit(d, wid){
         </div>
         ${TC.segsOf(r).length ? `<p class="tb-sub"><b>打卡：${esc(segText(r))}</b></p>` : ''}
         <p class="tb-sub">休息、暫離空白＝照本人打卡（沒打休息卡，滿 4 小時自動扣 30 分）；要改才填分鐘數。暫離＝中途離開、不算支援的時間。下班空白＝還沒下班。${r.brk0 != null || r.lv0 != null ? `本人填的：休息 ${esc(r.brk0 || 0)} 分、暫離 ${esc(r.lv0 || 0)} 分。` : ''}</p>
-        <label class="tb-f">工作內容（做什麼＋數量）<input class="inp" id="tbm-job" maxlength="200" value="${esc(r.job || '')}" placeholder="例如 折黃金盒 72、裝盒 120"></label>
+        <label class="tb-f">工作內容（${TC.kindOf(w) === 'inner' ? '支援項目' : '做什麼＋數量'}）<input class="inp" id="tbm-job" maxlength="200" value="${esc(r.job || '')}" placeholder="例如 ${TC.kindOf(w) === 'inner' ? '裝盒、宅配' : '折黃金盒 72、裝盒 120'}"></label>
         <label class="tb-f">原因（改時間、休息、暫離一定要寫）<input class="inp" id="tbm-why" maxlength="80" placeholder="例如 忘了簽退，現場負責人確認 18:00 下班"></label>
         <label class="tb-chk"><input type="checkbox" id="tbm-void"${r.void ? ' checked' : ''}> 作廢這一天（按錯、其實沒上班；不算時數和薪資，紀錄還留著）</label>
         <p class="tb-err" id="tbm-err" role="alert" hidden></p>
@@ -820,6 +841,25 @@ function onAct(a, el){
     const base = TC.nameKey(name), hit = ST.list('staff').filter(s => s && s.id && s.on !== false && TC.nameKey(s.name) === base);
     if (addInner(Object.assign({name, mig:true}, hit.length === 1 ? {sid:hit[0].id, dept:String(hit[0].dept || '').slice(0, 20)} : null))) { i.value = ''; render(); const j = document.getElementById('tb-g-name'); if (j) j.focus(); }
   }
+  else if (k === 'vnew') {
+    if (viewLink() && !confirm2('vnew')) return;
+    ST.save('tmp', {id:'_view', t:newToken(), on:true, at:Date.now(), by:me()}); toast('已產生主管連結（舊的連結失效）'); render();
+  }
+  else if (k === 'voff') { const l = viewLink(); if (!l || !confirm2('voff')) return; ST.save('tmp', Object.assign({}, l, {on:false, at:Date.now(), by:me()})); toast('已停用主管連結，主管打不開了'); render(); }
+  else if (k === 'vcopy') { const l = viewLink(); if (l) (navigator.clipboard ? navigator.clipboard.writeText(viewUrl(l.t)) : Promise.reject()).then(() => toast('已複製主管連結'), () => toast('沒辦法自動複製，請手動選取連結複製')); }
+  else if (k === 'jobadd' || k === 'jobdel') {
+    const c = cfg(), js = TC.jobsOf(c), i = document.getElementById('tb-j-name');
+    if (k === 'jobdel') js.splice(+x, 1);
+    else {
+      const v = (i ? i.value : '').trim().replace(/\s+/g, ' ').replace(/、/g, '／').slice(0, 20);
+      if (!v) { toast('請輸入項目名稱'); if (i) i.focus(); return; }
+      if (js.includes(v)) { toast(`已經有「${v}」了`); return; }
+      js.push(v); i.value = '';
+    }
+    ST.save('tmp', Object.assign({}, c, {id:'_cfg', jobs:js, at:Date.now(), by:me()}));
+    toast('已儲存支援項目'); render();
+    const j = document.getElementById('tb-j-name'); if (j) j.focus();
+  }
   else if (k === 'add') addOne();
   else if (k === 'addstaff') {
     const s = ST.get('staff', x); if (!s) return;
@@ -887,6 +927,7 @@ function bind(root){
     }
     if (e.key === 'Enter' && e.target.matches('#tb-a-name, #tb-a-rate')) { e.preventDefault(); addOne(); }
     if (e.key === 'Enter' && e.target.matches('#tb-i-name, #tb-i-dept')) { e.preventDefault(); onAct('add-inner'); }
+    if (e.key === 'Enter' && e.target.id === 'tb-j-name') { e.preventDefault(); onAct('jobadd'); }
     if (e.key === 'Enter' && e.target.id === 'tb-g-name') { e.preventDefault(); onAct('add-mig'); }
     if (e.key === 'Enter' && e.target.matches('.tb-cell')) { e.preventDefault(); e.target.blur(); }
     if (e.key === 'Enter' && e.target.id === 'tb-s-q') { e.preventDefault(); const f = document.querySelector('#tb-s-res [data-tb^="addstaff|"]'); if (f) f.click(); }

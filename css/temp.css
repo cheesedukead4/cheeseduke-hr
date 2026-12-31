@@ -66,9 +66,38 @@
 .tp-bk{grid-column:1/-1;margin:0;text-align:center}
 .tp-early{grid-column:1/-1;min-height:44px;border:0;background:none;color:var(--accent);font-size:16px;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 .tp-early:focus-visible{outline:3px solid var(--cd-green);outline-offset:2px;border-radius:8px}
+/* v131：支援項目多選、出勤紀錄 */
+.tp-items .ap-opts label:has(input:checked)::before{content:"✓";font-weight:700}
+.tp-job input[type="text"]{min-height:48px;font-size:17px!important}
+.tp-minebtn{width:100%;min-height:48px;margin-top:12px;border:1px solid var(--control);border-radius:12px;background:var(--surface);color:var(--accent);font-size:17px;font-weight:700;cursor:pointer}
+.tp-minebtn:disabled{opacity:.45;cursor:not-allowed}
+.tp-minebtn:focus-visible,.tp-days summary:focus-visible{outline:3px solid var(--cd-green);outline-offset:2px}
+.tp-done .tp-early{display:block;margin:6px auto 0}
+.tp-mine:focus{outline:none}
+.tp-mine h3{margin-top:12px;font-size:17px}
+.tp-none{margin:10px 0 0;color:var(--ink-2)}
+.tp-log{list-style:none;margin:10px 0 0;padding:0;border-left:3px solid var(--cd-gold)}
+.tp-log li{display:flex;align-items:baseline;gap:14px;padding:5px 0 5px 14px;font-size:17px}
+.tp-log b{min-width:3.4em;font-family:var(--mono);font-size:19px;font-weight:500;font-variant-numeric:tabular-nums}
+.tp-mine .tp-sum{margin:12px 0 0}
+.tp-monh{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.tp-monh .ob-b2{margin:0}
+.tp-mt{margin:6px 0 0}
+.tp-days{list-style:none;margin:10px 0 0;padding:0}
+.tp-days li{border-top:1px solid var(--line)}
+.tp-days summary,.tp-days li > p{display:flex;align-items:center;gap:12px;min-height:48px;margin:0;font-size:16px;font-variant-numeric:tabular-nums}
+.tp-days summary{cursor:pointer;list-style:none}
+.tp-days summary::-webkit-details-marker{display:none}
+.tp-days summary::after{content:"▾";color:var(--ink-3)}
+.tp-days details[open] summary::after{content:"▴"}
+.tp-days summary b,.tp-days li > p b{min-width:5.6em}
+.tp-days em{margin-left:auto;font-style:normal;font-weight:700}
+.tp-days details[open]{padding-bottom:14px}
+.tp-acts.one{grid-template-columns:1fr}
 @media (max-width:360px){.tp-fs .ap-opts{grid-template-columns:1fr 1fr}}
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]) .tp-fs .ap-opts label:has(input:focus-visible){outline-color:var(--cd-gold)}
+  :root:not([data-theme="light"]) .tp-minebtn:focus-visible,:root:not([data-theme="light"]) .tp-days summary:focus-visible{outline-color:var(--cd-gold)}
   :root:not([data-theme="light"]) .tp-btn.tp-in.next,:root:not([data-theme="light"]) .tp-btn.tp-restend.next,:root:not([data-theme="light"]) .tp-btn.tp-back.next{background:var(--cd-gold);border-color:var(--cd-gold);color:var(--cd-green-dark)}
   :root:not([data-theme="light"]) .tp-btn.tp-out.next,:root:not([data-theme="light"]) .tp-btn.tp-rest.next,:root:not([data-theme="light"]) .tp-btn.tp-away.next{background:var(--cd-gold-light);border-color:var(--cd-gold-light);color:var(--cd-green-dark)}
   :root:not([data-theme="light"]) .tp-ok{background:var(--cd-gold);color:var(--cd-green-dark)!important}

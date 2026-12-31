@@ -15,7 +15,12 @@
  *   多四個打卡：休息（rest）→ 休息結束（restend）、中途離開（away）→ 回來了（back）；下班只填工作內容。
  *   忘了按結束：按「休息結束」時可以選「早就回來了」填時間；直接按下班會先問幾點回來（bk，看板會標「補填」）。
  *   det 是 1（後端還是第 53 版）照 v127 的填寫方式；部署後就不會再用到（formHtml 裡 det 1 的部分可以拿掉）。
- * 這支手機記：上次打的名字、上次按的是哪個（猜下一個要按哪個、是不是還在休息），裝置代碼（看板看得出同一支手機幫好幾個人簽）。
+ * v131（2026-12-31，使用者：「讓同仁檢核自己今天打卡紀錄，像Apollo那樣，打卡完可以去「出勤紀錄」查詢」「今天做了什麼請再新增〔宅配〕〔裝袋〕，
+ *   只需要寫支援項目即可，不用寫數量」，雲端後端第 56 版，tmpInfo 回 det: 3、jobs 支援項目）：
+ *   「出勤紀錄」（tmpMine）：今天每一次打卡、時數、支援項目，和這個月、上個月每一天；只有用這個名字簽到過的手機看得到，只能看不能改。
+ *   公司支援下班用選的（jobs 可以多選，加「其他」自己寫），不用寫數量；外包、移工照舊寫做了什麼、做了多少。
+ *   這支手機不知道他是誰（例如換了手機）就先給選的，後端回 need_num 再請他補數量。
+ * 這支手機記：上次打的名字、上次按的是哪個（猜下一個要按哪個、是不是還在休息）、身分，裝置代碼（看板看得出同一支手機幫好幾個人簽）。
  */
 (function () {
 'use strict';
@@ -40,14 +45,19 @@ const DEV = (() => {
 })();
 /** 這支手機幫哪些名字按過什麼（猜下一個要按哪個；最多記 20 個名字） */
 const lastMap = () => { try { const j = JSON.parse(lsGet(LAST_KEY) || '{}'); return j && typeof j === 'object' && !Array.isArray(j) ? j : {}; } catch { return {}; } };
-const st = {info:null, err:'', n:lsGet(ME_KEY), ask:'', seg:null, note:'', bkOn:false, bk:'', pick:null, nw:null, same:null, dept:null, f:null, busy:'', msg:'', done:null, skew:0, loading:false};
+const st = {info:null, err:'', n:lsGet(ME_KEY), ask:'', seg:null, note:'', bkOn:false, bk:'', pick:null, nw:null, same:null, dept:null, f:null, busy:'', msg:'', done:null, mine:null, skew:0, loading:false};
 const panel = () => !!(st.ask || st.pick || st.nw || st.same || st.dept);
 /** 回到「輸入名字、選按鈕」 */
 const reset = () => { st.ask = ''; st.seg = null; st.note = ''; st.bkOn = false; st.bk = ''; st.pick = null; st.nw = null; st.same = null; st.dept = null; };
 /** 下班要填的：job 工作內容；bkm、bk 休息／離開忘了按結束時問幾點回來；brk、lv 只有第 53 版後端用（選的分鐘數，'x'＝其他，看 brkX、lvX）；n 是誰的 */
-const newForm = n => ({n:nk(n), brk:'', brkX:'', lv:'0', lvX:'', bkm:'', bk:'', job:'', noNum:false});
-const det = () => st.info ? Number(st.info.det) || 0 : 0;   // 0 第 52 版以前、1 第 53 版（下班填分鐘數）、2 第 54 版（休息、離開打卡）
+/** pick、other：公司支援選的項目和自己寫的；num：後端說要寫數量（外包、移工） */
+const newForm = n => ({n:nk(n), brk:'', brkX:'', lv:'0', lvX:'', bkm:'', bk:'', job:'', noNum:false, pick:[], other:'', num:false});
+const det = () => st.info ? Number(st.info.det) || 0 : 0;   // 0 第 52 版以前、1 第 53 版（下班填分鐘數）、2 第 54 版（休息、離開打卡）、3 第 56 版（出勤紀錄、支援項目用選的）
 const askForm = () => st.ask === 'out' && det() > 0;
+/** 支援項目（看板設定的） */
+const jobs = () => Array.isArray((st.info || {}).jobs) ? st.info.jobs.map(String) : [];
+/** 下班用選的：公司支援（還不知道身分也先用選的）；外包、移工要寫數量 */
+const byItem = () => det() > 2 && !(st.f && st.f.num) && !['temp', 'mig'].includes((lastMap()[nk(st.n)] || {}).kd);
 /** 每一種打卡：btn 按鈕、q 確認那句、done 完成 */
 const ACT = {
   in:{btn:'上班', q:'上班', done:'上班簽到完成'}, out:{btn:'下班', q:'下班', done:'下班簽到完成'},
@@ -70,8 +80,8 @@ const md = d => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
 const wd = d => WD[new Date(d + 'T00:00:00Z').getUTCDay()];
 const clean = s => String(s || '').replace(/\s+/g, ' ').trim();
 const nk = s => clean(s).replace(/\s+/g, '').toLowerCase();
-function remember(n, k, hm){
-  const m = lastMap(); if (k) m[nk(n)] = {k, at:nowMs(), hm:hm || ''}; else delete m[nk(n)];
+function remember(n, k, hm, kd){   // kd 身分（inner／temp／mig）：沒給就留著上次的
+  const m = lastMap(), old = m[nk(n)] || {}; if (k) m[nk(n)] = {k, at:nowMs(), hm:hm || '', kd:kd || old.kd || ''}; else delete m[nk(n)];
   const o = {}; Object.keys(m).filter(x => m[x] && m[x].at).sort((a, b) => m[b].at - m[a].at).slice(0, 20).forEach(x => { o[x] = m[x]; });
   lsSet(LAST_KEY, JSON.stringify(o));
 }
@@ -118,9 +128,17 @@ function formHtml(lock){
   return `<section class="ap-sec tp-pick tp-form" aria-labelledby="tp-form-h">
       <h2 id="tp-form-h" tabindex="-1">${esc(clean(st.n))}，下班前填一下</h2>
       ${det() === 1 ? opts('brk', '沒有休息', '休息多久？（吃飯、休息）') + opts('lv', '沒有', '有沒有中途離開？（回去做別的事）') : still}
-      <div class="ap-f tp-job"><label for="tp-job">今天做了什麼、做了多少？</label>
-        <textarea id="tp-job" rows="2" maxlength="200" placeholder="例如：折黃金盒 72、裝盒 120"${dis}>${esc(F.job)}</textarea></div>
+      ${byItem() ? itemsHtml(dis) : `<div class="ap-f tp-job"><label for="tp-job">今天做了什麼、做了多少？</label>
+        <textarea id="tp-job" rows="2" maxlength="200" placeholder="例如：折黃金盒 72、裝盒 120"${dis}>${esc(F.job)}</textarea></div>`}
     </section>`;
+}
+/** 公司支援：選今天支援的項目（可以好幾個），沒有的自己寫；不用寫數量 */
+function itemsHtml(dis){
+  const F = st.f, js = jobs();
+  return `${js.length ? `<fieldset class="tp-fs tp-items"><legend>今天支援了哪些項目？（可以選好幾個）</legend><div class="ap-opts two">
+      ${js.map(j => `<label><input type="checkbox" name="tp-item" value="${esc(j)}"${F.pick.includes(j) ? ' checked' : ''}${dis}> ${esc(j)}</label>`).join('')}</div></fieldset>` : ''}
+      <div class="ap-f tp-job"><label for="tp-other">${js.length ? '其他（上面沒有的才寫）' : '今天支援了什麼？'}</label>
+        <input type="text" id="tp-other" maxlength="100" autocomplete="off" enterkeyhint="done" placeholder="例如：貼標籤" value="${esc(F.other)}"${dis}></div>`;
 }
 /** 讀填的內容；有問題回傳 { err, sel }，沒問題回傳要送的 { job, bk }（第 53 版後端是 { brk, lv, job }） */
 function readForm(){
@@ -136,9 +154,16 @@ function readForm(){
     if (F[k] === 'x' && (!/^\d{1,3}$/.test(t) || +t < 1 || +t > max)) return {err:`${name}請填分鐘數，例如 45`, sel:`#tp-${k}X`};
     o[k] = F[k] === 'x' ? +t : +F[k];
   }
+  if (byItem()) {
+    o.job = jobs().filter(j => F.pick.includes(j)).concat(clean(F.other) || []).join('、');
+    return o.job ? {o} : jobs().length ? {err:'請選今天支援了哪些項目', sel:'input[name="tp-item"]'} : {err:'請寫今天支援了什麼', sel:'#tp-other'};
+  }
   o.job = clean(F.job);
   if (!o.job) return {err:'請寫今天做了什麼、做了多少', sel:'#tp-job'};
-  if (!/[\d０-９一二三四五六七八九十百千半]/.test(o.job) && !F.noNum) { F.noNum = true; return {err:'還沒寫數量（例如：裝盒 120）。真的沒有數量，再按一次「確定」就好', sel:'#tp-job'}; }
+  if (!/[\d０-９一二三四五六七八九十百千半]/.test(o.job)) {
+    if (!F.noNum) { F.noNum = true; return {err:'還沒寫數量（例如：裝盒 120）。真的沒有數量，再按一次「確定」就好', sel:'#tp-job'}; }
+    o.nn = 1;
+  }
   return {o};
 }
 /** 下面的按鈕：上班、下班；第 54 版多休息、中途離開（休息中換成「休息結束」） */
@@ -168,6 +193,7 @@ function draw(box){
     return;
   }
   const I = st.info, ev = I.ev, today = I.today;
+  if (st.mine) { renderMine(box, ev); return; }
   if (st.done) { renderDone(box, ev); return; }
   const range = ev.start && ev.end ? `${md(ev.start)}–${md(ev.end)}` : ev.start ? `${md(ev.start)} 起` : '';
   const n = clean(st.n), lock = !!st.busy;
@@ -182,6 +208,7 @@ function draw(box){
       <h2><label for="tp-n">輸入你的名字</label></h2>
       <div class="ap-f tp-nf"><input type="text" id="tp-n" value="${esc(st.n)}" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" placeholder="例如：王小明"${lock || panel() ? ' disabled' : ''}></div>
       <p class="ap-hint">打你的全名，每次都要打一模一樣。第一次簽到會請你選身分。${det() > 1 ? '<b>休息、中途離開也要打卡</b>，回來再按一次。' : ''}</p>
+      ${det() > 2 && !panel() ? `<button class="tp-minebtn" type="button" data-tp="mine"${lock ? ' disabled' : ''}>出勤紀錄（看我的打卡）</button>` : ''}
     </section>
     ${askForm() ? formHtml(lock) : ''}
     ${st.dept ? `<section class="ap-sec tp-pick" aria-labelledby="tp-dept-h">
@@ -237,8 +264,74 @@ function renderDone(box, ev){
     ${d.inner ? '<p class="tp-apollo"><b>Apollo 的上下班卡照常要打。</b>這裡只統計檔期支援的時數，不會寫進 Apollo。</p>' : ''}
     <p class="tp-ev-s">${esc(ev.name)}</p>
     <button class="ap-btn" type="button" data-tp="ok">完成</button>
+    ${det() > 2 ? '<button class="tp-early" type="button" data-tp="mine">看我的出勤紀錄</button>' : ''}
   </section>`;
   const el = $('#tp-done'); if (el) el.focus();
+}
+
+/* ---------- 出勤紀錄：本人看自己的打卡（只能看） ---------- */
+const SEG_LOG = {brk:['開始休息', '休息結束'], lv:['中途離開', '回來了']};
+/** 一天的每一次打卡：<li>時間、動作</li> */
+function logHtml(x){
+  const l = [];
+  l.push(x.in ? [x.in, '上班'] : ['—', '沒有上班打卡']);
+  for (const s of x.seg || []) {
+    l.push([s.a, SEG_LOG[s.t][0]]);
+    if (s.b) l.push([s.b, SEG_LOG[s.t][1] + (s.f ? '（自己補填的時間）' : '')]);
+  }
+  if (x.out) l.push([x.out, `下班${x.x ? '（隔天）' : ''}`]);
+  return `<ol class="tp-log">${l.map(([t, a]) => `<li><b>${esc(t)}</b><span>${esc(a)}</span></li>`).join('')}</ol>`;
+}
+/** 一天的時數、項目；now＝現在還在上班的那一筆 */
+function daySum(x, now){
+  const k = (x.seg || []).find(s => !s.b), L = [];
+  if (x.min >= 0) L.push(`總共 <b>${dur(x.min)}</b>`, `休息 ${x.brk ? dur(x.brk) : '沒有'}${x.auto && x.brk ? '（沒打休息卡，自動算）' : ''}・中途離開 ${x.lv ? dur(x.lv) : '沒有'}`);
+  else if (now) L.push(k ? `<b>${k.t === 'brk' ? '休息中' : '離開中'}</b>，回來要再打卡` : '<b>還沒打下班卡</b>');
+  else L.push('<b>少一次打卡，時數還沒算</b>，請找現場負責人或人資補');
+  if (x.job) L.push(esc(x.job));
+  if (x.fix) L.push('人資更正過這一天的時間');
+  return `<p class="tp-sum">${L.join('<br>')}</p>`;
+}
+function renderMine(box, ev){
+  const M = st.mine, d = M.data, back = `<button class="ap-btn" type="button" data-tp="mine-x">回到打卡</button>`;
+  let h = '';
+  if (d) {
+    const t = d.day, cur = d.m === d.months[0], mt = `${d.m.slice(0, 4)} 年 ${+d.m.slice(5)} 月`;
+    const live = x => !!t && x.d === t.d && !x.out && !!x.in;
+    h = `<section class="ap-sec tp-mine" id="tp-mine" tabindex="-1" aria-labelledby="tp-mine-h">
+      <h2 id="tp-mine-h">${esc(d.name)}的出勤紀錄</h2>
+      <h3>${t && t.d !== d.today ? `昨天 ${md(t.d)}（${wd(t.d)}）上班，還沒下班` : `今天 ${md(d.today)}（${wd(d.today)}）`}</h3>
+      ${!t ? '<p class="tp-none">今天還沒有打卡。</p>' : t.void ? '<p class="tp-none">人資把今天的紀錄作廢了，不算時數。</p>' : logHtml(t) + daySum(t, live(t))}
+    </section>
+    <section class="ap-sec tp-mine" aria-labelledby="tp-mon-h">
+      <div class="tp-monh"><h2 id="tp-mon-h">${mt}</h2><button class="ob-b2" type="button" data-tp="mine-m" data-m="${esc(d.months[cur ? 1 : 0])}"${M.busy ? ' disabled' : ''}>${cur ? '看上個月' : '看這個月'}</button></div>
+      <p class="tp-mt">${d.tot.days} 天・共 <b>${dur(d.tot.min)}</b></p>
+      ${d.days.length ? `<ul class="tp-days">${d.days.map(x => `<li>${x.void ? `<p><b>${md(x.d)}（${wd(x.d)}）</b><span>人資作廢，不算時數</span></p>`
+        : `<details><summary><b>${md(x.d)}（${wd(x.d)}）</b><span>${esc(x.in || '—')}–${x.out ? esc(x.out) : ''}</span><em>${x.min >= 0 ? dur(x.min) : live(x) ? '上班中' : '少打卡'}</em></summary>${logHtml(x)}${daySum(x, live(x))}</details>`}</li>`).join('')}</ul>` : '<p class="tp-none">這個月還沒有紀錄。</p>'}
+    </section>`;
+  } else {
+    h = `<section class="ap-sec tp-mine" id="tp-mine" tabindex="-1" aria-labelledby="tp-mine-h"><h2 id="tp-mine-h">出勤紀錄</h2>
+      ${M.busy ? '<p class="tp-none" role="status">讀取中…</p>' : `<p class="tp-err" role="alert">${esc(M.err)}</p>`}</section>`;
+  }
+  box.innerHTML = `${h}
+    ${d && M.err ? `<p class="tp-err" role="alert">${esc(M.err)}</p>` : ''}
+    <p class="ap-hint tp-inner">只能看、不能改。時間不對、忘了打卡，請找現場負責人或人資更正。這裡只有「${esc(ev.name)}」的紀錄，不是 Apollo 的。</p>
+    <div class="tp-acts one">${back}</div>`;
+}
+/** 讀出勤紀錄；m 月份（空＝這個月） */
+async function openMine(name, m){
+  const old = st.mine && st.mine.data && m ? st.mine.data : null;
+  st.done = null; st.msg = ''; reset(); st.n = name; const me = st.mine = {busy:true, data:old, err:''}; render();
+  let r;
+  try { r = {data:await api('tmpMine', {n:name, d:DEV, m:m || ''})}; }
+  catch (e) {
+    if (st.mine === me && e.code === 'pick' && e.j && Array.isArray(e.j.choices)) { st.mine = null; st.pick = {k:'mine', choices:e.j.choices.map(String)}; render(); return; }
+    r = {data:old, err:e.code && !OLD.includes(e.code) ? e.message : '讀不到紀錄，請確認網路後再試一次。'};
+  }
+  if (st.mine !== me) return;   // 等的時候已經按「回到打卡」或換月份
+  if (r.data) st.n = r.data.name;
+  st.mine = Object.assign({busy:false, err:''}, r); render();
+  const el = $('#tp-mine'); if (el) { el.focus({preventScroll:true}); if (!m) window.scrollTo(0, 0); }
 }
 
 /** 按「上班」／「下班」：先檢查有打名字，再顯示一次「○○○，上班？」讓本人確認 */
@@ -266,9 +359,9 @@ function go(){
 async function punch(k, name, extra){
   st.busy = k; st.msg = ''; render();
   try {
-    const j = await api('tmpPunch', Object.assign({n:name, k, d:DEV, v:3}, extra || {}));
+    const j = await api('tmpPunch', Object.assign({n:name, k, d:DEV, v:4}, extra || {}));
     lsSet(ME_KEY, j.name || name);
-    remember(j.name || name, j.k || k, j.at);
+    remember(j.name || name, j.k || k, j.at, 'mig' in j ? (j.mig ? 'mig' : j.inner ? 'inner' : 'temp') : '');   // 第 54 版以前不分公司支援和移工
     st.n = j.name || name;
     const old = extra && 'brk' in extra ? extra : null;   // 第 53 版後端：回覆裡沒有 brk、lv，用填的
     st.done = {k:j.k || k, name:j.name || name, at:j.at, in:j.in, from:j.from || '', y:j.y, dup:!!j.dup, inner:!!j.inner, added:!!j.added, message:j.message || '',
@@ -287,6 +380,11 @@ async function punch(k, name, extra){
       else { st.ask = SEG_END[s.t]; st.note = e.message; }
       render();
       const i = e.code === 'seg_open' && $('input[name="tp-bkm"]'); if (i) { i.focus(); i.closest('fieldset').scrollIntoView({block:'center'}); }
+      return;
+    }
+    if (e.code === 'need_num' && st.f) {   // 外包、移工：請他補數量（選好的項目先帶進去）
+      reset(); st.ask = 'out'; st.seg = was.seg; st.f.n = nk(name); st.f.num = true; st.f.noNum = true; st.f.job = (extra && extra.job) || ''; st.busy = ''; st.msg = e.message;
+      render(); const i = $('#tp-job'); if (i) { i.focus(); i.closest('.ap-f').scrollIntoView({block:'center'}); }
       return;
     }
     if (e.code === 'no_seg') remember(name, 'in');   // 這支手機記錯了（在別支手機按過結束、或人事改過）
@@ -311,7 +409,13 @@ document.addEventListener('click', e => {
   if (ACT[a]) ask(a);
   else if (a === 'early') { st.bkOn = true; st.msg = ''; render(); const i = $('#tp-bk'); if (i) i.focus(); }
   else if (a === 'go') go();
-  else if (a === 'pick') punch(st.pick.k, b.dataset.n, st.pick.x);
+  else if (a === 'mine') {
+    const i = $('#tp-n'), n = st.done ? st.done.name : clean(i ? i.value : st.n);
+    if (n) openMine(n); else { st.msg = '請先輸入你的名字'; render(); const j = $('#tp-n'); if (j) j.focus(); }
+  }
+  else if (a === 'mine-m') openMine(st.mine.data.name, b.dataset.m);
+  else if (a === 'mine-x') { st.mine = null; st.msg = ''; render(); window.scrollTo(0, 0); }
+  else if (a === 'pick') { if (st.pick.k === 'mine') openMine(b.dataset.n); else punch(st.pick.k, b.dataset.n, st.pick.x); }
   else if (a === 'dept') punch(st.dept.k, st.dept.name, Object.assign({}, st.dept.x, {dp:b.dataset.v}));
   else if (a === 'nw') punch(st.nw.k, st.nw.name, {nw:b.dataset.v});
   else if (a === 'same') punch(st.same.k, st.same.n, {same:1});
@@ -328,8 +432,10 @@ document.addEventListener('click', e => {
 function formInput(t){
   if (t.id === 'tp-bk') { st.bk = t.value; if (st.msg) { st.msg = ''; const e = document.querySelector('.tp-err'); if (e) e.remove(); } return true; }
   const F = st.f, m = F && /^tp-(brk|lv)$/.exec(t.name || ''), x = F && /^tp-(brk|lv)X$/.exec(t.id || '');
-  if (!F || !(m || x || t.id === 'tp-job' || t.id === 'tp-bkF' || t.name === 'tp-bkm')) return false;
+  if (!F || !(m || x || t.id === 'tp-job' || t.id === 'tp-other' || t.name === 'tp-item' || t.id === 'tp-bkF' || t.name === 'tp-bkm')) return false;
   if (t.name === 'tp-bkm') { F.bkm = t.value; const p = $('#tp-bkm-x'); if (p) p.hidden = t.value !== 't'; if (t.value === 't') $('#tp-bkF').focus(); }
+  else if (t.name === 'tp-item') F.pick = F.pick.filter(x => x !== t.value).concat(t.checked ? t.value : []);
+  else if (t.id === 'tp-other') F.other = t.value;
   else if (t.id === 'tp-bkF') F.bk = t.value;
   else if (m) { F[m[1]] = t.value; const p = $(`#tp-${m[1]}-x`); if (p) p.hidden = t.value !== 'x'; if (t.value === 'x') $(`#tp-${m[1]}X`).focus(); }
   else if (x) F[x[1] + 'X'] = t.value;
@@ -345,12 +451,12 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.id === 'tp-n') { e.preventDefault(); ask(guessNext()); }
-  else if (e.key === 'Enter' && /^tp-((brk|lv)X|bk|bkF)$/.test(e.target.id || '')) { e.preventDefault(); go(); }
+  else if (e.key === 'Enter' && /^tp-((brk|lv)X|bk|bkF|other)$/.test(e.target.id || '')) { e.preventDefault(); go(); }
   else if (e.key === 'Escape' && panel() && !st.busy) { reset(); render(); const i = $('#tp-n'); if (i) i.focus(); }
 });
 // 時鐘每 15 秒更新；切回這個分頁時重新讀（檔期是否開放、時間校正）
 setInterval(() => { const c = $('#tp-clock'); if (c) c.textContent = tw(nowMs()).slice(11, 16); }, 15000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && st.info && !st.busy && !st.done && !panel()) load(true); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && st.info && !st.busy && !st.done && !st.mine && !panel()) load(true); });
 render();
 if (T) load();
 })();
